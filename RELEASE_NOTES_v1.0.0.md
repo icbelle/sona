@@ -29,7 +29,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\Sona-Setup-1.0.0.exe
 0e25c9a28a4c31ac7c5e10d9fdc3f258e4a13b15c82bb939115afb22fcad6627
 ```
 
-[Look up this hash on VirusTotal](https://www.virustotal.com/gui/file/0e25c9a28a4c31ac7c5e10d9fdc3f258e4a13b15c82bb939115afb22fcad6627) · A report may be unavailable.
+[View the VirusTotal report for this installer](https://www.virustotal.com/gui/file/0e25c9a28a4c31ac7c5e10d9fdc3f258e4a13b15c82bb939115afb22fcad6627?nocache=1)
 
 If the hash differs, do not run the file. This build is unsigned and Windows SmartScreen may display a warning. After verifying the installer, run it and choose **Continue with Google** in Sona.
 

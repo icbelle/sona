@@ -84,7 +84,7 @@ if ($actual -ne $expected) { throw 'Checksum mismatch. Do not run this installer
 
 3. If the checksum matches, run the custom Windows installer, open Sona and select **Continue with Google**.
 
-This build is **unsigned**. Windows may show a SmartScreen warning. The checksum identifies the file. You can also [look up its SHA-256 on VirusTotal](https://www.virustotal.com/gui/file/0e25c9a28a4c31ac7c5e10d9fdc3f258e4a13b15c82bb939115afb22fcad6627). A report may be unavailable.
+This build is **unsigned**. Windows may show a SmartScreen warning. The checksum identifies the file. You can also [view the VirusTotal report](https://www.virustotal.com/gui/file/0e25c9a28a4c31ac7c5e10d9fdc3f258e4a13b15c82bb939115afb22fcad6627?nocache=1).
 
 **Updates.** Sona checks GitHub Releases automatically. You decide when to install. When GitHub supplies a SHA-256 digest, Sona verifies the download against it and rejects a mismatch. If a digest is missing, verify the installer manually against the release notes.
 
