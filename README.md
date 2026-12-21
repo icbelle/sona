@@ -96,7 +96,7 @@ Switch between Google accounts with separate preferences and listening statistic
 2. Download [Sona-Setup-1.0.0.exe](https://github.com/icbelle/sona/releases/download/v1.0.0/Sona-Setup-1.0.0.exe). In the download folder, run this PowerShell check.
 
 ```powershell
-$expected = '0e25c9a28a4c31ac7c5e10d9fdc3f258e4a13b15c82bb939115afb22fcad6627'
+$expected = 'DA64A99B621A0F9418A2D6E65FA343402CEE7F0A6339DA7781FFCACF3D4A5F1B'
 $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath '.\Sona-Setup-1.0.0.exe').Hash
 if ($actual -ne $expected) { throw 'Checksum mismatch. Do not run this installer.' }
 'Checksum matches Sona v1.0.0'
@@ -105,7 +105,7 @@ if ($actual -ne $expected) { throw 'Checksum mismatch. Do not run this installer
 3. If the checksum matches and you trust the source, run the installer. This build is **unsigned**. If Windows SmartScreen flags it as an unrecognized app, select **More info → Run anyway** to continue.
 4. Open Sona and select **Continue with Google**.
 
-[VirusTotal · 0/67 Clean Scan](https://www.virustotal.com/gui/file/0e25c9a28a4c31ac7c5e10d9fdc3f258e4a13b15c82bb939115afb22fcad6627) for the v1.0.0 installer. Detection counts can change over time.
+
 
 **Updates.** Sona checks GitHub Releases automatically and lets you decide when to install. It verifies downloads against GitHub's SHA-256 digest when available and rejects mismatches. If the digest is missing, check the installer manually against the release notes.
 
