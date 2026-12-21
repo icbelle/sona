@@ -17,56 +17,76 @@
 
 ## A player that takes its colors from the record
 
-Play a track and watch its artwork set the palette across Home, the player and the queue. If you like your desktop to stay the same color, choose one of **16 static themes**. Search for a song or artist, paste a YouTube link or pick up where you left off.
+Album art sets the colors across Home, the player and the queue. Choose one of **16 static themes** if you prefer a consistent palette.
+
+Pin up to nine tracks to the **3×3 Quick Access** grid on Home. Use **Pin to sidebar** to keep favorite playlists at the top.
 
 <!-- clip: 01-home.mp4 | https://github.com/user-attachments/assets/REPLACE-01 -->
 
+### Find your next track
+
+Search with live suggestions, revisit your account's search history or paste a YouTube link. Browse **Explore** for new releases and select **Follow** on an artist's page to keep up with their music.
+
 ### From the first note to full screen
 
-Open **Now Playing** for a full-screen visualizer. Resonance uses a local Windows audio meter to follow the rhythm. Pause the song and the wave holds its place. Resume and it moves again. You can disable live effects or switch on **Performance mode**.
+Open **Now Playing** to watch Resonance follow the beat in full screen. The wave holds still when you pause and picks up where it left off when you resume.
 
-Live shader backgrounds target 30 FPS for smooth motion with less GPU work.
+Live shader backgrounds target 30 FPS to keep motion smooth and GPU use low. For lighter playback, choose **Performance mode** or turn off live effects.
 
 <!-- clip: 02-resonance.mp4 | https://github.com/user-attachments/assets/REPLACE-02 -->
 
 ### Choose where the controls live
 
-The **YouTube Music layout** keeps repeat and shuffle beside the volume control. The **Centered layout** groups them around Play and adds a lyrics shortcut. Pair either with a compact text sidebar or square cover thumbnails. The bottom bar slides into view when playback starts, stays on pause and hides when you clear the queue or sign out.
+The default **YouTube Music layout** keeps repeat and shuffle beside the volume control. The **Centered layout** groups them around Play and adds a lyrics shortcut. Pair either layout with a compact text sidebar or cover thumbnails.
+
+The player bar appears when playback starts, stays visible on pause and hides when you clear the queue or sign out. Control playback from other apps with the Windows media panel (SMTC) or your keyboard's media keys.
 
 <!-- clip: 03-layouts.mp4 | https://github.com/user-attachments/assets/REPLACE-03 -->
 
 | Key | Action | Key | Action |
 | --- | --- | --- | --- |
-| **Space** | Play, pause, or resume last track | **Ctrl + K** | Search |
+| **Space** | Play, pause, or resume last played track | **Ctrl + K** | Search |
 | **Left / Right** | Seek five seconds | **Ctrl + Left / Right** | Previous or next track |
-| **Up / Down** | Adjust volume | **M** | Mute or unmute |
+| **Up / Down** | Adjust volume (hold Shift for 0.5% steps at low volume) | **M** | Mute or unmute |
 | **F11** | Toggle full screen | **Esc** | Close Now Playing or dismiss search |
 
 ## Listen closely
 
-**Follow the words.** Synced lyrics keep the current line in view. Read ahead, jump back to the live line or switch between a song and its music video. Lyrics, videos and catalog access vary by track, region and account.
+**Synced lyrics** highlight the current line as the song plays. Turn on **Lyrics preview** in the right-hand queue panel and click the live card to open the full lyrics. You can hide the card with the same toggle.
+
+Switch between a song and its music video without leaving the player. Lyrics and videos vary by track, region and account.
 
 <!-- clip: 04-lyrics.mp4 | https://github.com/user-attachments/assets/REPLACE-04 -->
 
-**Shape the sound.** Pick a preset or tune ten equalizer bands from 31 Hz to 16 kHz in real time. The volume control uses a calibrated curve with logarithmic decibel adjustments for finer control at low levels. Optional loudness normalization helps even out changes between tracks.
+**Audio output.** Switch between speakers and headphones in **Settings > Audio Output Device**. The logarithmic volume control gives you finer adjustments at low levels.
+
+**Equalizer.** Pick a preset or tune ten bands from 31 Hz to 16 kHz in real time. Optional loudness normalization evens out volume changes between tracks.
 
 <!-- clip: 05-equalizer.mp4 | https://github.com/user-attachments/assets/REPLACE-05 -->
 
 ## Build a playlist, then change your mind
 
-**Playlists.** Create or edit a playlist, set it to Private, Unlisted or Public, and copy its link. Drag a still image or animated GIF onto the cover. Custom covers stay in your local Sona profile, so sharing the playlist keeps the original service artwork.
+Right-click tracks, playlists and cards to see available actions, or use the **⋮** menu. Add the current track to a playlist by dragging its cover onto the playlist.
+
+**Playlist editor.** Choose **Private**, **Unlisted** or **Public** and copy the playlist link to share it. Drop an image or animated GIF onto the cover to personalize it in Sona. Your custom artwork stays on this device.
 
 <!-- clip: 06-playlists.mp4 | https://github.com/user-attachments/assets/REPLACE-06 -->
 
-**Queue and offline playback.** Press and drag to reorder tracks, swipe to remove one and use **Undo** to bring it back. Smooth, tactile controls keep the list in place while you edit. The native libmpv engine prepares the next track during playback. Save eligible tracks or playlists locally and play them offline, including companion videos when available.
+**Up Next** offers mood filters such as **All**, **Deep Cuts**, **Popular**, **Familiar** and **Discover**. Drag tracks to reorder them, swipe to remove one or select **Undo** to bring it back. Use **+ Save** to turn the current queue into a playlist.
 
 <!-- clip: 07-queue.mp4 | https://github.com/user-attachments/assets/REPLACE-07 -->
 
+### Listen offline
+
+Download a single track or choose **Download All** for an album or playlist. Pause, resume, cancel or retry transfers in the download queue. Play saved tracks and available companion videos offline.
+
 ## Keep each account separate
 
-Switch between Google accounts without mixing their preferences or statistics. On the same device, signing back into the same account restores its saved settings and listening totals as long as you keep the local data.
+Switch between Google accounts with separate preferences and listening statistics. Give each profile a local display name and photo, or reset both to the Google defaults. Signing back in on the same device restores your settings and listening totals as long as you keep the local data.
 
-**Statistics** shows time listened alongside play counts. Rank tracks by either measure, explore daily and hourly patterns, compare artists and page through **Recent Sessions**. Filter by account or see combined totals. **Clear all data** opens a confirmation before erasing local listening history and statistics across accounts. It leaves your downloads, playlists and preferences in place.
+**Statistics.** Rank tracks by listening time or play count, compare artists and explore daily and hourly patterns. Filter by account, view combined totals or browse **Recent Sessions** page by page.
+
+**Clear all data** asks for confirmation before erasing local listening history and statistics across accounts. Your downloads, playlists and preferences stay in place.
 
 <!-- clip: 08-statistics.mp4 | https://github.com/user-attachments/assets/REPLACE-08 -->
 
@@ -82,18 +102,19 @@ if ($actual -ne $expected) { throw 'Checksum mismatch. Do not run this installer
 'Checksum matches Sona v1.0.0'
 ```
 
-3. If the checksum matches and you trust the source, run the installer. This build is **unsigned**. If Windows SmartScreen flags it as an unrecognized app, select **More info -> Run anyway** to continue.
+3. If the checksum matches and you trust the source, run the installer. This build is **unsigned**. If Windows SmartScreen flags it as an unrecognized app, select **More info → Run anyway** to continue.
 4. Open Sona and select **Continue with Google**.
 
 [VirusTotal · 0/67 Clean Scan](https://www.virustotal.com/gui/file/0e25c9a28a4c31ac7c5e10d9fdc3f258e4a13b15c82bb939115afb22fcad6627) for the v1.0.0 installer. Detection counts can change over time.
 
-**Updates.** Sona checks GitHub Releases automatically. You decide when to install. When GitHub supplies a SHA-256 digest, Sona verifies the download against it and rejects a mismatch. If a digest is missing, verify the installer manually against the release notes.
+**Updates.** Sona checks GitHub Releases automatically and lets you decide when to install. It verifies downloads against GitHub's SHA-256 digest when available and rejects mismatches. If the digest is missing, check the installer manually against the release notes.
 
 ## Privacy and feedback
 
-- **On your PC.** Sona keeps preferences, statistics, cached lyrics, custom covers and offline media in local storage. Sign-in credentials use OS-backed secure storage. The default data directory is `%LOCALAPPDATA%\ytmusic_client`. Diagnostic logs may appear under `%LOCALAPPDATA%\Sona\Logs`.
-- **Online.** Google sign-in uses WebView2. Search, streaming and library changes contact YouTube Music. Control playback reporting in **Settings > Report to YouTube watch history**. Clearing local statistics leaves your YouTube history intact. Lyrics may use LRCLIB. Update checks contact GitHub.
-- **Feedback.** Feedback is optional. You can send it anonymously from **Settings > Feedback** by leaving out contact details. Sona never attaches account data, access tokens or listening history.
+- **On your PC.** Sona stores preferences, statistics, cached lyrics, custom covers and offline media in `%LOCALAPPDATA%\ytmusic_client` by default. Windows protects sign-in credentials through secure storage. Diagnostic logs may appear under `%LOCALAPPDATA%\Sona\Logs`.
+- **Online.** Google sign-in uses WebView2, and search, streaming and library changes contact YouTube Music. Lyrics may come from LRCLIB. Update checks contact GitHub.
+- **Listening history.** Control playback reporting in **Settings > Report to YouTube watch history**. Clearing local statistics leaves your YouTube history intact.
+- **Feedback** is optional. In **Settings > Feedback**, leave the contact field blank to send an anonymous report. Sona never attaches account data, access tokens or listening history.
 
 <a name="build-from-source"></a>
 <details>
