@@ -25,12 +25,14 @@ final class AnalyticsState extends ChangeNotifier {
     resolveArtistProfile,
     List<SavedAccount> Function()? getAccounts,
     SavedAccount? Function()? getActiveAccount,
+    Set<String> Function()? getKnownAccountIds,
     Future<void> Function()? beforeClearData,
   }) : _now = now ?? DateTime.now {
     _settingsStore = settingsStore;
     _resolveArtistProfile = resolveArtistProfile;
     _getAccounts = getAccounts;
     _getActiveAccount = getActiveAccount;
+    _getKnownAccountIds = getKnownAccountIds;
     _beforeClearData = beforeClearData;
   }
 
@@ -44,6 +46,7 @@ final class AnalyticsState extends ChangeNotifier {
   _resolveArtistProfile;
   late final List<SavedAccount> Function()? _getAccounts;
   late final SavedAccount? Function()? _getActiveAccount;
+  late final Set<String> Function()? _getKnownAccountIds;
   late final Future<void> Function()? _beforeClearData;
 
   AppDatabase? _database;
@@ -73,6 +76,7 @@ final class AnalyticsState extends ChangeNotifier {
   bool get loadingSessionsPage => _loadingSessionsPage;
   List<ListeningSessionRecord> get pagedRecentSessions => _pagedRecentSessions;
   String? _lastScope;
+  Set<String>? _lastRefreshedAccountIds;
   String? _homeOwner;
   List<ListeningSessionRecord> _homeSessions = const [];
   List<ListeningSessionRecord> get homeSessions {
@@ -275,15 +279,101 @@ final class AnalyticsState extends ChangeNotifier {
     final savedIds = (_getAccounts?.call() ?? const <SavedAccount>[])
         .map((a) => a.id)
         .toSet();
-    // The profile loader already refreshes Home on account switches. Only
-    // losing the selected statistics account changes this filter.
-    if (!allAccounts && !savedIds.contains(_selectedAccountId)) {
+    final lostSelected = !allAccounts && !savedIds.contains(_selectedAccountId);
+    final savedSetChanged =
+        allAccounts &&
+        savedIds.isNotEmpty &&
+        _lastRefreshedAccountIds != null &&
+        (_lastRefreshedAccountIds!.length != savedIds.length ||
+            !_lastRefreshedAccountIds!.containsAll(savedIds));
+    // The profile loader already refreshes Home on account switches. Refresh
+    // statistics when the active filter disappears or the visible saved-account
+    // set changes after an initial refresh has completed.
+    if (lostSelected) {
       _selectedAccountId = null;
       _current = AnalyticsSummary.empty(timeframe: _timeframe);
       if (_database?.isOpen ?? false) unawaited(refresh());
+    } else if (savedSetChanged && (_database?.isOpen ?? false)) {
+      unawaited(refresh());
     }
     notifyListeners();
     return Future<void>.value();
+  }
+
+  /// Reassigns provisional listening records from [fromAccountId] to
+  /// [toAccountId] when a sign-in adopts a previously remembered account ID.
+  Future<void> adoptAccountId(String fromAccountId, String toAccountId) async {
+    final from = fromAccountId.trim();
+    final to = toAccountId.trim();
+    if (_disposed || from.isEmpty || to.isEmpty || from == to) return;
+    final dao = _analyticsDao;
+    if (dao != null && (_database?.isOpen ?? false)) {
+      try {
+        await dao.reassignAccountId(fromAccountId: from, toAccountId: to);
+      } catch (_) {
+        // Non-fatal migration.
+      }
+    }
+    final movedSec = _accountListeningSeconds.remove(from) ?? 0;
+    final movedRem = _accountListeningRemainderMs.remove(from) ?? 0;
+    if (movedSec > 0 || movedRem > 0) {
+      _accountListeningSeconds[to] =
+          (_accountListeningSeconds[to] ?? 0) + movedSec;
+      _accountListeningRemainderMs[to] =
+          (_accountListeningRemainderMs[to] ?? 0) + movedRem;
+      if (_accountListeningRemainderMs[to]! >= 1000) {
+        _accountListeningSeconds[to] =
+            (_accountListeningSeconds[to] ?? 0) +
+            (_accountListeningRemainderMs[to]! ~/ 1000);
+        _accountListeningRemainderMs[to] =
+            _accountListeningRemainderMs[to]! % 1000;
+      }
+      await _enqueueAccountListeningPersist();
+    }
+    if (!_disposed && (_database?.isOpen ?? false)) {
+      unawaited(refresh());
+    }
+  }
+
+  AnalyticsDao _scopedDao(AnalyticsDao dao) {
+    final filter = _selectedAccountId;
+    if (filter != null) return dao.forAccount(filter);
+    final accounts = _getAccounts?.call() ?? const <SavedAccount>[];
+    if (accounts.isEmpty) return dao;
+    return dao.forVisibleAccounts(accounts.map((a) => a.id));
+  }
+
+  Future<void> _reconcileOrphanedSingleAccount(AnalyticsDao dao) async {
+    final accounts = _getAccounts?.call() ?? const <SavedAccount>[];
+    if (accounts.length != 1) return;
+    final activeId = accounts.single.id.trim();
+    if (activeId.isEmpty) return;
+    final knownIds = _getKnownAccountIds?.call() ?? {activeId};
+    // Only merge orphaned pre-registry account IDs when no second distinct
+    // account has ever been registered on this device.
+    if (knownIds.length != 1 || !knownIds.contains(activeId)) return;
+    try {
+      await dao.reassignOrphanedAccountsTo(
+        targetAccountId: activeId,
+        protectedAccountIds: knownIds,
+      );
+    } catch (_) {
+      // Non-fatal reconciliation.
+    }
+    var mergedSeconds = 0;
+    final orphanedKeys = _accountListeningSeconds.keys
+        .where((id) => !knownIds.contains(id))
+        .toList(growable: false);
+    for (final key in orphanedKeys) {
+      mergedSeconds += _accountListeningSeconds.remove(key) ?? 0;
+      _accountListeningRemainderMs.remove(key);
+    }
+    if (mergedSeconds > 0) {
+      _accountListeningSeconds[activeId] =
+          (_accountListeningSeconds[activeId] ?? 0) + mergedSeconds;
+      _hadPersistedAccountListeningKey = true;
+      await _enqueueAccountListeningPersist();
+    }
   }
 
   Future<void> _maybeSeedLegacyAccountListening(
@@ -462,8 +552,7 @@ final class AnalyticsState extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final filter = _selectedAccountId;
-      final scoped = filter == null ? dao : dao.forAccount(filter);
+      final scoped = _scopedDao(dao);
       final (effFromMs, effToMs) = _effectiveRangeBounds();
       final total = await scoped.countRecentSessions(
         fromMs: effFromMs,
@@ -567,9 +656,15 @@ final class AnalyticsState extends ChangeNotifier {
     if (!_disposed) notifyListeners();
 
     try {
+      await _reconcileOrphanedSingleAccount(dao);
+      if (_disposed || request != _refreshId) {
+        return const CommandSuccess<void>();
+      }
       final active = _getActiveAccount?.call();
-      final filter = _selectedAccountId;
-      final scoped = filter == null ? dao : dao.forAccount(filter);
+      final savedIds = (_getAccounts?.call() ?? const <SavedAccount>[])
+          .map((a) => a.id)
+          .toSet();
+      final scoped = _scopedDao(dao);
       final (effFromMs, effToMs) = _effectiveRangeBounds();
       final summary = await scoped.loadSummary(
         timeframe: _timeframe,
@@ -597,6 +692,7 @@ final class AnalyticsState extends ChangeNotifier {
       if (_disposed || request != _refreshId) {
         return const CommandSuccess<void>();
       }
+      _lastRefreshedAccountIds = savedIds;
       _homeOwner = active?.id;
       _homeSessions = homeSessions;
       _current = summary;

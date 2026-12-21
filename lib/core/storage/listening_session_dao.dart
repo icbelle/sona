@@ -180,6 +180,7 @@ final class ListeningSessionDao {
     int? fromMs,
     int? toMs,
     String? accountId,
+    Set<String>? visibleAccountIds,
   }) async {
     final whereParts = <String>[
       "instr(e.video_id, ':') = 0",
@@ -189,6 +190,13 @@ final class ListeningSessionDao {
     if (accountId != null) {
       whereParts.add('a.account_id = ? AND a.provider = ?');
       args.addAll([accountId, 'youtubeMusic']);
+    } else if (visibleAccountIds != null && visibleAccountIds.isNotEmpty) {
+      final ids = visibleAccountIds.toList(growable: false);
+      final placeholders = List.filled(ids.length, '?').join(', ');
+      whereParts.add(
+        "(a.account_id IS NULL OR (a.provider = 'youtubeMusic' AND a.account_id IN ($placeholders)))",
+      );
+      args.addAll(ids);
     }
     if (fromMs != null) {
       whereParts.add('e.started_at_ms >= ?');
@@ -215,7 +223,12 @@ final class ListeningSessionDao {
     return rows.map(rowToSession).toList(growable: false);
   }
 
-  Future<int> countSessions({int? fromMs, int? toMs, String? accountId}) async {
+  Future<int> countSessions({
+    int? fromMs,
+    int? toMs,
+    String? accountId,
+    Set<String>? visibleAccountIds,
+  }) async {
     final whereParts = <String>[
       "instr(e.video_id, ':') = 0",
       "(a.provider IS NULL OR a.provider = 'youtubeMusic')",
@@ -224,6 +237,13 @@ final class ListeningSessionDao {
     if (accountId != null) {
       whereParts.add('a.account_id = ? AND a.provider = ?');
       args.addAll([accountId, 'youtubeMusic']);
+    } else if (visibleAccountIds != null && visibleAccountIds.isNotEmpty) {
+      final ids = visibleAccountIds.toList(growable: false);
+      final placeholders = List.filled(ids.length, '?').join(', ');
+      whereParts.add(
+        "(a.account_id IS NULL OR (a.provider = 'youtubeMusic' AND a.account_id IN ($placeholders)))",
+      );
+      args.addAll(ids);
     }
     if (fromMs != null) {
       whereParts.add('e.started_at_ms >= ?');
@@ -241,6 +261,45 @@ final class ListeningSessionDao {
       $whereClause
       ''', args);
     return (rows.first['total'] as num?)?.toInt() ?? 0;
+  }
+
+  /// Reassigns persisted `play_event_accounts` rows from [fromAccountId] to
+  /// [toAccountId] (for example when a provisional sign-in resolves to a
+  /// remembered canonical account ID).
+  Future<int> reassignAccountId({
+    required String fromAccountId,
+    required String toAccountId,
+  }) {
+    final from = fromAccountId.trim();
+    final to = toAccountId.trim();
+    if (from.isEmpty || to.isEmpty || from == to) {
+      return Future<int>.value(0);
+    }
+    return _db.db.rawUpdate(
+      'UPDATE play_event_accounts SET account_id = ? '
+      "WHERE provider = 'youtubeMusic' AND account_id = ?",
+      [to, from],
+    );
+  }
+
+  /// Reassigns orphaned legacy `play_event_accounts` rows (those whose
+  /// `account_id` is not in [protectedAccountIds]) to [targetAccountId].
+  Future<int> reassignOrphanedAccountsTo({
+    required String targetAccountId,
+    required Set<String> protectedAccountIds,
+  }) {
+    final target = targetAccountId.trim();
+    if (target.isEmpty) return Future<int>.value(0);
+    final protectedList = {
+      target,
+      ...protectedAccountIds,
+    }.where((id) => id.trim().isNotEmpty).toList(growable: false);
+    final placeholders = List.filled(protectedList.length, '?').join(', ');
+    return _db.db.rawUpdate(
+      'UPDATE play_event_accounts SET account_id = ? '
+      "WHERE provider = 'youtubeMusic' AND account_id NOT IN ($placeholders)",
+      [target, ...protectedList],
+    );
   }
 
   Future<List<PlaySegmentRecord>> findSegmentsForEvent(String eventId) async {

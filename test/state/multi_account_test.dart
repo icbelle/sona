@@ -686,6 +686,246 @@ void main() {
     expect(auth.activeAccount, isNull);
     expect(auth.status.isAuthenticated, isFalse);
   });
+
+  test('Single-account orphaned legacy rows reconcile into active account so All accounts and account filter match', () async {
+    final db = await AppDatabase.openInMemory();
+    addTearDown(db.close);
+    final settingsStore = SqliteSettingsStore(database: db);
+    final credStore = InMemoryCredentialStore();
+    final httpClient = MockClient((_) async => http.Response('{}', 200));
+    addTearDown(httpClient.close);
+
+    final app = AppState(
+      uiMode: UiMode.real,
+      database: db,
+      settingsStore: settingsStore,
+      credentialStore: credStore,
+      config: AppConfig(maxRetries: 0, bootstrapVisitorData: false),
+      httpClient: httpClient,
+      audioEngine: FakeAudioEngine(),
+    );
+    await app.init();
+    addTearDown(app.dispose);
+
+    await app.settings.addAccount(
+      SavedAccount(
+        id: 'active_solo',
+        displayName: 'Solo User',
+        handleOrEmail: '@solo_user',
+        authCredentials: 'SAPISID=solo_cookie',
+        addedAt: DateTime.utc(2026),
+      ),
+    );
+
+    final sessionDao = ListeningSessionDao(db);
+    final nowMs = DateTime.utc(2026, 12, 21, 14).millisecondsSinceEpoch;
+    // 16m under an orphaned pre-registry account ID + 40m under active_solo.
+    await sessionDao.insertCompletedSession(
+      ListeningSessionRecord(
+        id: 'evt_orphan_1',
+        accountId: 'legacy_orphan_9966',
+        provider: 'youtubeMusic',
+        videoId: 'vid_orphan',
+        title: 'Orphan Track',
+        artistLabel: 'Artist A',
+        startedAtMs: nowMs - 3600000,
+        endedAtMs: nowMs - 3600000 + 16 * 60000,
+        activeMs: 16 * 60000,
+        source: AnalyticsSource.home,
+        offline: false,
+        outcome: PlayEventOutcome.completed,
+        deviceId: db.deviceId,
+        appVersion: '1.0.0',
+        createdAtMs: nowMs - 3600000,
+        updatedAtMs: nowMs - 3600000,
+      ),
+    );
+    await sessionDao.insertCompletedSession(
+      ListeningSessionRecord(
+        id: 'evt_active_1',
+        accountId: 'active_solo',
+        provider: 'youtubeMusic',
+        videoId: 'vid_active',
+        title: 'Active Track',
+        artistLabel: 'Artist B',
+        startedAtMs: nowMs,
+        endedAtMs: nowMs + 40 * 60000,
+        activeMs: 40 * 60000,
+        source: AnalyticsSource.home,
+        offline: false,
+        outcome: PlayEventOutcome.completed,
+        deviceId: db.deviceId,
+        appVersion: '1.0.0',
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs,
+      ),
+    );
+
+    await app.analytics.refresh();
+    expect(app.analytics.current.activeListening.inMinutes, 56);
+    expect(app.analytics.current.plays, 2);
+
+    await app.analytics.selectAccount('active_solo');
+    expect(app.analytics.current.activeListening.inMinutes, 56);
+    expect(app.analytics.current.plays, 2);
+  });
+
+  test('Signing out of a second account hides its rows from All accounts without merging them into the remaining account', () async {
+    final db = await AppDatabase.openInMemory();
+    addTearDown(db.close);
+    final settingsStore = SqliteSettingsStore(database: db);
+    final credStore = InMemoryCredentialStore();
+    final httpClient = MockClient((_) async => http.Response('{}', 200));
+    addTearDown(httpClient.close);
+
+    final app = AppState(
+      uiMode: UiMode.real,
+      database: db,
+      settingsStore: settingsStore,
+      credentialStore: credStore,
+      config: AppConfig(maxRetries: 0, bootstrapVisitorData: false),
+      httpClient: httpClient,
+      audioEngine: FakeAudioEngine(),
+    );
+    await app.init();
+    addTearDown(app.dispose);
+
+    await app.settings.addAccount(_account('acc_one', '@one', 'cookie_one'));
+    await app.settings.addAccount(_account('acc_two', '@two', 'cookie_two'));
+    await app.settings.flushPendingPersistence();
+
+    final sessionDao = ListeningSessionDao(db);
+    final nowMs = DateTime.utc(2026, 12, 21, 16).millisecondsSinceEpoch;
+    await sessionDao.insertCompletedSession(
+      ListeningSessionRecord(
+        id: 'evt_one',
+        accountId: 'acc_one',
+        provider: 'youtubeMusic',
+        videoId: 'vid_one',
+        title: 'Song One',
+        artistLabel: 'Artist One',
+        startedAtMs: nowMs,
+        endedAtMs: nowMs + 40 * 60000,
+        activeMs: 40 * 60000,
+        source: AnalyticsSource.home,
+        offline: false,
+        outcome: PlayEventOutcome.completed,
+        deviceId: db.deviceId,
+        appVersion: '1.0.0',
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs,
+      ),
+    );
+    await sessionDao.insertCompletedSession(
+      ListeningSessionRecord(
+        id: 'evt_two',
+        accountId: 'acc_two',
+        provider: 'youtubeMusic',
+        videoId: 'vid_two',
+        title: 'Song Two',
+        artistLabel: 'Artist Two',
+        startedAtMs: nowMs + 1000,
+        endedAtMs: nowMs + 1000 + 16 * 60000,
+        activeMs: 16 * 60000,
+        source: AnalyticsSource.home,
+        offline: false,
+        outcome: PlayEventOutcome.completed,
+        deviceId: db.deviceId,
+        appVersion: '1.0.0',
+        createdAtMs: nowMs + 1000,
+        updatedAtMs: nowMs + 1000,
+      ),
+    );
+
+    await app.analytics.refresh();
+    expect(app.analytics.current.activeListening.inMinutes, 56);
+
+    // Sign out Account Two -> All accounts now matches Account One (40m)
+    // and never merges Account Two's 16m into Account One.
+    await app.settings.removeAccount('acc_two');
+    await app.analytics.refresh();
+    expect(app.analytics.current.activeListening.inMinutes, 40);
+    await app.analytics.selectAccount('acc_one');
+    expect(app.analytics.current.activeListening.inMinutes, 40);
+
+    // Sign back into Account Two -> canonical ID & 16m return intact.
+    await app.settings.addAccount(
+      SavedAccount(
+        id: 'acc_two_fresh_random',
+        displayName: 'Account acc_two',
+        handleOrEmail: '@two',
+        authCredentials: 'SAPISID=cookie_two_new',
+        addedAt: DateTime.utc(2026),
+      ),
+    );
+    expect(app.settings.activeAccount?.id, 'acc_two');
+    await app.analytics.selectAccount(null);
+    expect(app.analytics.current.activeListening.inMinutes, 56);
+  });
+
+  test('Handle-less Google account restores canonical ID via normalized name + avatar photo across sign-out and re-login', () async {
+    final db = await AppDatabase.openInMemory();
+    addTearDown(db.close);
+    final settingsStore = SqliteSettingsStore(database: db);
+    final credStore = InMemoryCredentialStore();
+
+    var avatarSize = 's96-c';
+    final mockHttp = MockClient((req) async {
+      if (req.url.path.endsWith('/account/account_menu')) {
+        return http.Response(
+          jsonEncode({
+            'activeAccountHeaderRenderer': {
+              'accountName': {'simpleText': 'No Handle Listener'},
+              'accountPhoto': {
+                'thumbnails': [
+                  {
+                    'url':
+                        'https://lh3.googleusercontent.com/a/stable_photo_hash=$avatarSize',
+                    'width': 96,
+                    'height': 96,
+                  },
+                ],
+              },
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+    addTearDown(mockHttp.close);
+
+    final app = AppState(
+      uiMode: UiMode.real,
+      database: db,
+      settingsStore: settingsStore,
+      credentialStore: credStore,
+      config: AppConfig(maxRetries: 0, bootstrapVisitorData: false),
+      httpClient: mockHttp,
+      audioEngine: FakeAudioEngine(),
+    );
+    await app.init();
+    addTearDown(app.dispose);
+
+    expect(
+      (await app.settings.importCookieHeader('SAPISID=first_cookie')).ok,
+      isTrue,
+    );
+    final originalId = app.settings.activeAccount!.id;
+    expect(app.settings.activeAccount!.handleOrEmail, isNull);
+
+    await app.settings.removeAccount(originalId);
+    await app.settings.flushPendingPersistence();
+
+    // Re-login returns the same Google photo with a different `=s...` size suffix.
+    avatarSize = 's128-c';
+    expect(
+      (await app.settings.importCookieHeader('SAPISID=second_cookie')).ok,
+      isTrue,
+    );
+    expect(app.settings.activeAccount?.id, originalId);
+  });
 }
 
 final class _FakeGoogleSignInLauncher implements GoogleSignInLauncher {

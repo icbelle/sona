@@ -22,6 +22,7 @@ final class SettingsState extends ChangeNotifier {
     this._fetchAccountProfile,
     this._fetchImportedAccountProfile,
     this._onAuthChanged,
+    this._onAccountIdAdopted,
     this._onSigningOutLastAccount,
     this._onThemeColorChanged,
     this._onEqualizerChanged,
@@ -51,6 +52,8 @@ final class SettingsState extends ChangeNotifier {
   })?
   _fetchImportedAccountProfile;
   final void Function(AuthStatus status)? _onAuthChanged;
+  final Future<void> Function(String fromAccountId, String toAccountId)?
+  _onAccountIdAdopted;
   final Future<void> Function()? _onSigningOutLastAccount;
   final void Function(TrackPalette? staticPalette)? _onThemeColorChanged;
   final Future<void> Function(EqualizerSettings eq)? _onEqualizerChanged;
@@ -71,6 +74,12 @@ final class SettingsState extends ChangeNotifier {
 
   List<SavedAccount> get accounts => _auth.accounts;
   SavedAccount? get activeAccount => _auth.activeAccount;
+  Set<String> get knownAccountIds => Set<String>.unmodifiable({
+    for (final account in accounts)
+      if (account.id.trim().isNotEmpty) account.id,
+    for (final id in _accountIdentities.values)
+      if (id.trim().isNotEmpty) id,
+  });
   bool get isSwitchingAccount => _isSwitchingAccount;
   bool get isSigningOutLastAccount => _signingOutLastAccount;
   bool get hasSignedInSession => accounts.isNotEmpty && !_signingOutLastAccount;
@@ -157,7 +166,18 @@ final class SettingsState extends ChangeNotifier {
     }
   }
 
-  static List<String> _identityKeysFor({
+  static String _normalizeAvatarIdentity(String? rawUrl) {
+    final trimmed = rawUrl?.trim() ?? '';
+    if (trimmed.isEmpty) return '';
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || uri.host.isEmpty) return trimmed.toLowerCase();
+    // Strip Google's dynamic photo sizing suffix (e.g. `=s96-c` or `=w120-h120`)
+    // so identical profile photos hash consistently across sessions.
+    final strippedPath = uri.path.replaceFirst(RegExp(r'=[^/]+$'), '');
+    return '${uri.host.toLowerCase()}$strippedPath';
+  }
+
+  static List<String> _primaryIdentityKeysFor({
     String? handleOrEmail,
     String? pageId,
   }) {
@@ -176,6 +196,34 @@ final class SettingsState extends ChangeNotifier {
       keys.add(
         sha256
             .convert(utf8.encode('youtubeMusic:page:$normalizedPageId'))
+            .toString(),
+      );
+    }
+    return keys;
+  }
+
+  static List<String> _fallbackIdentityKeysFor({
+    String? displayName,
+    String? avatarUrl,
+    bool allowNameOnly = false,
+  }) {
+    final normalizedName = displayName?.trim().toLowerCase() ?? '';
+    final normalizedAvatar = _normalizeAvatarIdentity(avatarUrl);
+    final keys = <String>[];
+    if (normalizedName.isNotEmpty && normalizedAvatar.isNotEmpty) {
+      keys.add(
+        sha256
+            .convert(
+              utf8.encode(
+                'youtubeMusic:profile:$normalizedName|$normalizedAvatar',
+              ),
+            )
+            .toString(),
+      );
+    } else if (allowNameOnly && normalizedName.isNotEmpty) {
+      keys.add(
+        sha256
+            .convert(utf8.encode('youtubeMusic:name:$normalizedName'))
             .toString(),
       );
     }
@@ -215,10 +263,24 @@ final class SettingsState extends ChangeNotifier {
     SavedAccount account, {
     Set<String> excludedIds = const {},
   }) {
-    for (final key in _identityKeysFor(
+    final primaryKeys = _primaryIdentityKeysFor(
       handleOrEmail: account.handleOrEmail,
       pageId: account.pageId,
-    )) {
+    );
+    for (final key in primaryKeys) {
+      final remembered = _accountIdentities[key];
+      if (remembered != null &&
+          remembered.isNotEmpty &&
+          !excludedIds.contains(remembered)) {
+        return remembered;
+      }
+    }
+    final fallbackKeys = _fallbackIdentityKeysFor(
+      displayName: account.displayName,
+      avatarUrl: account.avatarUrl,
+      allowNameOnly: primaryKeys.isEmpty,
+    );
+    for (final key in fallbackKeys) {
       final remembered = _accountIdentities[key];
       if (remembered != null &&
           remembered.isNotEmpty &&
@@ -236,10 +298,19 @@ final class SettingsState extends ChangeNotifier {
     var changed = false;
     for (final account in list) {
       if (account.id.trim().isEmpty) continue;
-      for (final key in _identityKeysFor(
+      final primaryKeys = _primaryIdentityKeysFor(
         handleOrEmail: account.handleOrEmail,
         pageId: account.pageId,
-      )) {
+      );
+      final allKeys = <String>[
+        ...primaryKeys,
+        ..._fallbackIdentityKeysFor(
+          displayName: account.displayName,
+          avatarUrl: account.avatarUrl,
+          allowNameOnly: primaryKeys.isEmpty,
+        ),
+      ];
+      for (final key in allKeys) {
         if (_accountIdentities[key] != account.id) {
           _accountIdentities[key] = account.id;
           changed = true;
@@ -771,6 +842,7 @@ final class SettingsState extends ChangeNotifier {
         }
         await _rememberAccountIdentities([updated]);
         if (adoptedPreviousProfile && !_disposed) {
+          await _onAccountIdAdopted?.call(account.id, targetId);
           await _activateProfile();
           _onAuthChanged?.call(_authStatus);
         }

@@ -10,14 +10,27 @@ import 'package:ytmusic_client/core/storage/app_database.dart';
 import 'package:ytmusic_client/core/storage/listening_session_dao.dart';
 
 final class AnalyticsDao {
-  AnalyticsDao(this._db, {DateTime Function()? now, this.accountId})
-    : _now = now ?? DateTime.now;
+  AnalyticsDao(
+    this._db, {
+    DateTime Function()? now,
+    this.accountId,
+    this.visibleAccountIds,
+  }) : _now = now ?? DateTime.now;
 
   final AppDatabase _db;
   final String? accountId;
+  final Set<String>? visibleAccountIds;
 
   AnalyticsDao forAccount(String id) =>
       AnalyticsDao(_db, now: _now, accountId: id);
+
+  AnalyticsDao forVisibleAccounts(Iterable<String> ids) => AnalyticsDao(
+    _db,
+    now: _now,
+    visibleAccountIds: Set<String>.unmodifiable(
+      ids.where((id) => id.trim().isNotEmpty),
+    ),
+  );
   final DateTime Function() _now;
 
   static (DateTime from, DateTime to, int? fromMs, int? toMs) resolveRange({
@@ -428,12 +441,36 @@ final class AnalyticsDao {
       fromMs: fromMs,
       toMs: toMs,
       accountId: accountId,
+      visibleAccountIds: visibleAccountIds,
     );
   }
 
   Future<int> countRecentSessions({int? fromMs, int? toMs}) {
-    return ListeningSessionDao(_db)
-        .countSessions(fromMs: fromMs, toMs: toMs, accountId: accountId);
+    return ListeningSessionDao(_db).countSessions(
+      fromMs: fromMs,
+      toMs: toMs,
+      accountId: accountId,
+      visibleAccountIds: visibleAccountIds,
+    );
+  }
+
+  Future<int> reassignAccountId({
+    required String fromAccountId,
+    required String toAccountId,
+  }) {
+    return ListeningSessionDao(
+      _db,
+    ).reassignAccountId(fromAccountId: fromAccountId, toAccountId: toAccountId);
+  }
+
+  Future<int> reassignOrphanedAccountsTo({
+    required String targetAccountId,
+    required Set<String> protectedAccountIds,
+  }) {
+    return ListeningSessionDao(_db).reassignOrphanedAccountsTo(
+      targetAccountId: targetAccountId,
+      protectedAccountIds: protectedAccountIds,
+    );
   }
 
   Future<void> clearAllData() {
@@ -498,6 +535,15 @@ final class AnalyticsDao {
         '${prefix}id IN (SELECT event_id FROM play_event_accounts WHERE account_id = ? AND provider = ?)',
       );
       args.addAll([accountId, 'youtubeMusic']);
+    } else if (visibleAccountIds != null && visibleAccountIds!.isNotEmpty) {
+      final ids = visibleAccountIds!.toList(growable: false);
+      final placeholders = List.filled(ids.length, '?').join(', ');
+      parts.add(
+        '(${prefix}id NOT IN (SELECT event_id FROM play_event_accounts WHERE event_id IS NOT NULL) '
+        'OR ${prefix}id IN (SELECT event_id FROM play_event_accounts WHERE provider = ? AND account_id IN ($placeholders)))',
+      );
+      args.add('youtubeMusic');
+      args.addAll(ids);
     }
     if (fromMs != null) {
       parts.add('${prefix}started_at_ms >= ?');

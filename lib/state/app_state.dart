@@ -216,6 +216,8 @@ final class AppState {
         palette.resetDefault();
       },
       onThemeColorChanged: palette.setStaticOverride,
+      onAccountIdAdopted: (fromId, toId) =>
+          analytics.adoptAccountId(fromId, toId),
       onAuthChanged: (status) {
         final active = settings.activeAccount;
         final reloadExplore =
@@ -380,6 +382,7 @@ final class AppState {
       resolveArtistProfile: searchAdapter.resolveArtistProfile,
       getAccounts: () => settings.accounts,
       getActiveAccount: () => settings.activeAccount,
+      getKnownAccountIds: () => settings.knownAccountIds,
       beforeClearData: () async {
         await appState._analyticsTracker?.discardActiveSession();
         await settings.clearLastPlayedTrack();

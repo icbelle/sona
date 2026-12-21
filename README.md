@@ -96,13 +96,13 @@ Switch between Google accounts with separate preferences and listening statistic
 2. Download [Sona-Setup-1.0.0.exe](https://github.com/icbelle/sona/releases/download/v1.0.0/Sona-Setup-1.0.0.exe). In the download folder, run this PowerShell check.
 
 ```powershell
-$expected = 'DA64A99B621A0F9418A2D6E65FA343402CEE7F0A6339DA7781FFCACF3D4A5F1B'
+$expected = '8CC2D6172EC2A6D501EED81E70B0E226BFEA765E58F278EFB6C8589D32B5ED4D'
 $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath '.\Sona-Setup-1.0.0.exe').Hash
 if ($actual -ne $expected) { throw 'Checksum mismatch. Do not run this installer.' }
 'Checksum matches Sona v1.0.0'
 ```
 
-**VirusTotal:** [Scan report](https://www.virustotal.com/gui/file/da64a99b621a0f9418a2d6e65fa343402cee7f0a6339da7781ffcacf3d4a5f1b)
+**VirusTotal:** [Scan report](https://www.virustotal.com/gui/file/8cc2d6172ec2a6d501eed81e70b0e226bfea765e58f278efb6c8589d32b5ed4d)
 
 3. If the checksum matches and you trust the source, run the installer. This build is **unsigned**. If Windows SmartScreen flags it as an unrecognized app, select **More info → Run anyway** to continue.
 4. Open Sona and select **Continue with Google**.
