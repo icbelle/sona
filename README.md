@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/sona-mark.svg" width="94" height="94" alt="Sona wave mark">
   <h1>Sona</h1>
-  <p><strong>A high-performance native YouTube Music client for Windows with a shader intro targeting 60 FPS and live visuals that follow the beat.</strong></p>
+  <p><strong>A native YouTube Music player for Windows with album-inspired themes and visuals that move to the beat.</strong></p>
   <p>
     <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/GPL--3.0-only-7956b7?style=flat-square"></a>
     <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-1769ac?style=flat-square">
@@ -25,7 +25,7 @@ Play a track and watch its artwork set the palette across Home, the player and t
 
 Open **Now Playing** for a full-screen visualizer. Resonance uses a local Windows audio meter to follow the rhythm. Pause the song and the wave holds its place. Resume and it moves again. You can disable live effects or switch on **Performance mode**.
 
-The opening shader follows the display refresh rate. Continuous backdrops use a separate, power-conscious clock capped at about 30 FPS during playback. Actual frame rates depend on your hardware and motion settings.
+Live shader backgrounds target 30 FPS for smooth motion with less GPU work.
 
 <!-- clip: 02-resonance.mp4 | https://github.com/user-attachments/assets/REPLACE-02 -->
 
@@ -37,7 +37,7 @@ The **YouTube Music layout** keeps repeat and shuffle beside the volume control.
 
 | Key | Action | Key | Action |
 | --- | --- | --- | --- |
-| **Space** | Play or pause | **Ctrl + K** | Search |
+| **Space** | Play, pause, or resume last track | **Ctrl + K** | Search |
 | **Left / Right** | Seek five seconds | **Ctrl + Left / Right** | Previous or next track |
 | **Up / Down** | Adjust volume | **M** | Mute or unmute |
 | **F11** | Toggle full screen | **Esc** | Close Now Playing or dismiss search |
@@ -82,21 +82,24 @@ if ($actual -ne $expected) { throw 'Checksum mismatch. Do not run this installer
 'Checksum matches Sona v1.0.0'
 ```
 
-3. If the checksum matches, run the custom Windows installer, open Sona and select **Continue with Google**.
+3. If the checksum matches and you trust the source, run the installer. This build is **unsigned**. If Windows SmartScreen flags it as an unrecognized app, select **More info -> Run anyway** to continue.
+4. Open Sona and select **Continue with Google**.
 
-This build is **unsigned**. Windows may show a SmartScreen warning. The checksum identifies the file. You can also [view the VirusTotal report](https://www.virustotal.com/gui/file/0e25c9a28a4c31ac7c5e10d9fdc3f258e4a13b15c82bb939115afb22fcad6627?nocache=1).
+[VirusTotal · 0/67 Clean Scan](https://www.virustotal.com/gui/file/0e25c9a28a4c31ac7c5e10d9fdc3f258e4a13b15c82bb939115afb22fcad6627) for the v1.0.0 installer. Detection counts can change over time.
 
 **Updates.** Sona checks GitHub Releases automatically. You decide when to install. When GitHub supplies a SHA-256 digest, Sona verifies the download against it and rejects a mismatch. If a digest is missing, verify the installer manually against the release notes.
 
 ## Privacy and feedback
 
 - **On your PC.** Sona keeps preferences, statistics, cached lyrics, custom covers and offline media in local storage. Sign-in credentials use OS-backed secure storage. The default data directory is `%LOCALAPPDATA%\ytmusic_client`. Diagnostic logs may appear under `%LOCALAPPDATA%\Sona\Logs`.
-- **Online.** Google sign-in uses WebView2. Search, streaming and library changes contact YouTube Music. Control playback reporting in **Settings > Report to YouTube watch history**. Clearing local statistics leaves your YouTube history intact. Lyrics may use LRCLIB. Update checks contact GitHub. The optional [PocketBase workbench](docs/POCKETBASE_SETUP.md) uses the server you configure.
-- **Your choice.** Open **Settings > Feedback** to report a bug or suggest a change. Sending a report shares its category, your message, optional contact details, app version and OS label through the [feedback worker](workers/sona-feedback/README.md) to Discord. Sona does not attach account credentials, listening history or logs. Leave private details out of your message.
+- **Online.** Google sign-in uses WebView2. Search, streaming and library changes contact YouTube Music. Control playback reporting in **Settings > Report to YouTube watch history**. Clearing local statistics leaves your YouTube history intact. Lyrics may use LRCLIB. Update checks contact GitHub.
+- **Feedback.** Feedback is optional. You can send it anonymously from **Settings > Feedback** by leaving out contact details. Sona never attaches account data, access tokens or listening history.
 
-## Build from source
+<a name="build-from-source"></a>
+<details>
+<summary><strong>Build from source</strong></summary>
 
-Use a Windows x64 machine with Git, the Flutter SDK (Dart `^3.14.2`), Visual Studio with **Desktop development with C++** and a Windows SDK, Rust with the MSVC toolchain, and WebView2. The installer also needs the .NET 8 SDK. The first build downloads native dependencies.
+On Windows x64, install Git, the Flutter SDK (Dart `^3.14.2`), Visual Studio with **Desktop development with C++**, the Windows SDK and WebView2. The `smtc_windows` plugin also requires Rust with the MSVC toolchain. The first build downloads native dependencies.
 
 ```powershell
 git clone https://github.com/icbelle/sona.git
@@ -108,15 +111,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tool\check.ps1
 flutter build windows --release
 ```
 
-Run `build\windows\x64\runner\Release\Sona.exe` with its support files in place. To produce `dist\Sona-Setup-1.0.0.exe`, run
+Run `build\windows\x64\runner\Release\Sona.exe` with its support files in place. To produce `dist\Sona-Setup-1.0.0.exe`, install the .NET 8 SDK and run
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tool\build_installer.ps1
 ```
 
-For builds you plan to distribute, use a clean checkout outside your user profile. Flutter and Rust can embed absolute build paths. Remap Rust source paths and inspect the installer payload before sharing it.
+See the [architecture](ARCHITECTURE.md), [contribution guide](CONTRIBUTING.md) and [security policy](SECURITY.md).
 
-See the [architecture](ARCHITECTURE.md), [contribution guide](CONTRIBUTING.md), [security policy](SECURITY.md) and [demo recording guide](docs/recording.md).
+</details>
 
 ## License
 

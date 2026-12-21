@@ -44,6 +44,6 @@ npm test
 ## Privacy & Pull Request Standards
 
 - Keep all user-facing strings, comments, and tests in clear English.
-- Never commit cookies, session tokens, Discord webhook URLs, personal emails, account names, or local machine paths.
+- Never commit cookies, session tokens, private webhook URLs, personal emails, account names, or local machine paths.
 - Use sanitized synthetic fixtures in tests (`*.example.invalid`).
 - By contributing, you agree that your contributions will be licensed under the [GNU General Public License v3.0 only](LICENSE).
