@@ -154,30 +154,127 @@ final class BrowseAdapter {
     }
   }
 
+  static const Set<String> _editablePlaylistIconTypes = {
+    'PLAYLIST_EDIT',
+    'DELETE',
+    'DELETE_OUTLINE',
+    'DELETE_SWEEP',
+    'TRASH',
+    'PLAYLIST_DELETE',
+    'EDIT',
+    'EDIT_OUTLINE',
+    'CREATE',
+    'PENCIL',
+  };
+
+  static bool _nodeIndicatesEditablePlaylist(Object? node) {
+    if (node is Map) {
+      if (node.containsKey('playlistEditorEndpoint') ||
+          node.containsKey('deletePlaylistServiceEndpoint') ||
+          node.containsKey('editPlaylistEndpoint') ||
+          node.containsKey('musicPlaylistEditHeaderRenderer') ||
+          node.containsKey('musicEditablePlaylistDetailHeaderRenderer')) {
+        return true;
+      }
+      final iconType = asNonEmptyString(node['iconType']);
+      if (iconType != null && _editablePlaylistIconTypes.contains(iconType)) {
+        return true;
+      }
+      for (final value in node.values) {
+        if (_nodeIndicatesEditablePlaylist(value)) return true;
+      }
+      return false;
+    }
+    if (node is List) {
+      for (final item in node) {
+        if (_nodeIndicatesEditablePlaylist(item)) return true;
+      }
+    }
+    return false;
+  }
+
+  static bool _hasDeleteConfirmationPayload(Object? node) {
+    if (node is Map) {
+      if (node.containsKey('removeFromGuideSectionAction') ||
+          node.containsKey('deletePlaylistAction') ||
+          node.containsKey('showToastCommand')) {
+        return true;
+      }
+      final notifText = asJsonMap(node['notificationTextRenderer']);
+      if (notifText != null &&
+          notifText['successResponseText'] != null &&
+          notifText['failureResponseText'] == null) {
+        return true;
+      }
+      final notifAction = asJsonMap(node['notificationActionRenderer']);
+      if (notifAction != null &&
+          notifAction['responseText'] != null &&
+          notifAction['failureResponseText'] == null) {
+        return true;
+      }
+      final browseEp = asJsonMap(node['browseEndpoint']);
+      final redirectBrowseId = asNonEmptyString(browseEp?['browseId']);
+      if (redirectBrowseId == likedPlaylistsBrowseId ||
+          redirectBrowseId == libraryLandingBrowseId) {
+        return true;
+      }
+      for (final value in node.values) {
+        if (_hasDeleteConfirmationPayload(value)) return true;
+      }
+      return false;
+    }
+    if (node is List) {
+      for (final item in node) {
+        if (_hasDeleteConfirmationPayload(item)) return true;
+      }
+    }
+    return false;
+  }
+
+  static bool _hasFailureResponseText(Object? node) {
+    if (node is Map) {
+      if (node['failureResponseText'] != null) return true;
+      for (final value in node.values) {
+        if (_hasFailureResponseText(value)) return true;
+      }
+      return false;
+    }
+    if (node is List) {
+      for (final item in node) {
+        if (_hasFailureResponseText(item)) return true;
+      }
+    }
+    return false;
+  }
+
   Future<bool> deletePlaylist(String id) async {
-    final result = await _client.post('playlist/delete', {'playlistId': id});
+    final trimmed = id.trim();
+    final cleanId = trimmed.startsWith('VL') ? trimmed.substring(2) : trimmed;
+    if (cleanId.isEmpty) return false;
+    final result = await _client.post('playlist/delete', {
+      'playlistId': cleanId,
+    });
     if (result['error'] != null ||
         result['errors'] != null ||
-        (result['playlistId'] != null && result['playlistId'] != id)) {
+        (result['playlistId'] != null && result['playlistId'] != cleanId) ||
+        _hasFailureResponseText(result)) {
       return false;
     }
     if (result['status'] != null) return result['status'] == 'STATUS_SUCCEEDED';
-    // Some Music responses carry only the success notification.
-    final confirmed = asJsonList(result['actions']).any((action) {
-      final renderer = asJsonMap(
-        asJsonMap(
-          asJsonMap(asJsonMap(action)?['addToToastAction'])?['item'],
-        )?['notificationTextRenderer'],
-      );
-      return renderer?['successResponseText'] != null &&
-          renderer?['failureResponseText'] == null;
-    });
-    if (confirmed) return true;
+    // WEB_REMIX delete responses may carry toast/notification actions,
+    // guide-removal actions, or a redirect command back to Library/Playlists.
+    if (_hasDeleteConfirmationPayload(result['actions']) ||
+        _hasDeleteConfirmationPayload(result['command']) ||
+        _hasDeleteConfirmationPayload(result['onResponseReceivedActions'])) {
+      return true;
+    }
     // A successful delete may return only responseContext. Verify against a
     // complete library response. A partial page or malformed body is inconclusive.
     if (result.isNotEmpty &&
         result['responseContext'] is! Map &&
-        result['actions'] is! List) {
+        result['actions'] is! List &&
+        result['command'] is! Map &&
+        result['onResponseReceivedActions'] is! List) {
       return false;
     }
     final check = await _client.post('browse', {
@@ -191,21 +288,22 @@ final class BrowseAdapter {
     bool hasKey(Object? value, String key) => value is Map
         ? value.containsKey(key) || value.values.any((v) => hasKey(v, key))
         : value is List && value.any((v) => hasKey(v, key));
+    // Reject only actual pagination continuations; ignore reloadContinuationData.
     if (hasKey(check, 'continuationItemRenderer') ||
-        hasKey(check, 'continuations')) {
+        hasKey(check, 'nextContinuationData')) {
       return false;
     }
     bool mentionsPlaylist(Object? value) => value is Map
         ? value.values.any(mentionsPlaylist)
         : value is List
         ? value.any(mentionsPlaylist)
-        : value == id || value == 'VL$id';
+        : value == cleanId || value == 'VL$cleanId';
     if (mentionsPlaylist(check['contents'])) return false;
     final playlists = parseLibraryPlaylistsResponse(check);
     return (playlists.isNotEmpty ||
             hasKey(check, 'musicNoResultsRenderer') ||
             hasKey(check, 'gridRenderer')) &&
-        playlists.every((p) => p.playlistId != id);
+        playlists.every((p) => p.playlistId != cleanId);
   }
 
   static String? _normalizePrivacyStatus(Object? raw) {
@@ -564,33 +662,7 @@ final class BrowseAdapter {
       final menu = asJsonMap(asJsonMap(renderer['menu'])?['menuRenderer']);
       final items = asJsonList(menu?['items']);
       if (items.isEmpty) return null;
-      for (final raw in items) {
-        final item = asJsonMap(raw);
-        if (item == null) continue;
-        final navItem = asJsonMap(item['menuNavigationItemRenderer']);
-        final srvItem = asJsonMap(item['menuServiceItemRenderer']);
-        final iconType =
-            asNonEmptyString(asJsonMap(navItem?['icon'])?['iconType']) ??
-            asNonEmptyString(asJsonMap(srvItem?['icon'])?['iconType']) ??
-            '';
-        if (iconType == 'PLAYLIST_EDIT' ||
-            iconType == 'DELETE' ||
-            iconType == 'EDIT') {
-          return true;
-        }
-        final navEp = asJsonMap(navItem?['navigationEndpoint']);
-        final srvEp = asJsonMap(srvItem?['serviceEndpoint']);
-        if (navEp?['playlistEditorEndpoint'] != null ||
-            srvEp?['deletePlaylistServiceEndpoint'] != null) {
-          return true;
-        }
-        final confirm = asJsonMap(navEp?['confirmDialogEndpoint']);
-        if (confirm != null &&
-            confirm.toString().contains('deletePlaylistServiceEndpoint')) {
-          return true;
-        }
-      }
-      return false;
+      return _nodeIndicatesEditablePlaylist(items);
     }
 
     void inspectTwoRow(Map<String, dynamic> renderer) {
@@ -880,16 +952,18 @@ final class BrowseAdapter {
     }
 
     final topHeader = asJsonMap(json['header']);
-    if (topHeader?['musicEditablePlaylistDetailHeaderRenderer'] != null) {
+    final detailHeader =
+        asJsonMap(topHeader?['musicDetailHeaderRenderer']) ??
+        asJsonMap(topHeader?['musicResponsiveHeaderRenderer']) ??
+        asJsonMap(topHeader?['musicEditablePlaylistDetailHeaderRenderer']);
+    if (topHeader?['musicEditablePlaylistDetailHeaderRenderer'] != null ||
+        (detailHeader != null &&
+            _nodeIndicatesEditablePlaylist(detailHeader))) {
       isEditablePlaylist = true;
     } else if (topHeader?['musicDetailHeaderRenderer'] != null ||
         topHeader?['musicResponsiveHeaderRenderer'] != null) {
       isEditablePlaylist ??= false;
     }
-    final detailHeader =
-        asJsonMap(topHeader?['musicDetailHeaderRenderer']) ??
-        asJsonMap(topHeader?['musicResponsiveHeaderRenderer']) ??
-        asJsonMap(topHeader?['musicEditablePlaylistDetailHeaderRenderer']);
     if (detailHeader != null) {
       inspectHeader(detailHeader);
       final innerHeader = asJsonMap(detailHeader['header']);
@@ -910,7 +984,11 @@ final class BrowseAdapter {
           map['musicResponsiveHeaderRenderer'],
         );
         if (responsiveHeader != null) {
-          isEditablePlaylist ??= false;
+          if (_nodeIndicatesEditablePlaylist(responsiveHeader)) {
+            isEditablePlaylist = true;
+          } else {
+            isEditablePlaylist ??= false;
+          }
           inspectHeader(responsiveHeader);
           continue;
         }

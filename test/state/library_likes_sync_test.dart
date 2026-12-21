@@ -199,6 +199,163 @@ void main() {
       ),
       isFalse,
     );
+
+    // Real WEB_REMIX delete responses: command redirect, guide removal, and
+    // reloadContinuationData in FEmusic_liked_playlists must all succeed cleanly.
+    response = {
+      'responseContext': {},
+      'command': {
+        'browseEndpoint': {'browseId': 'FEmusic_liked_playlists'},
+      },
+    };
+    expect(await adapter.deletePlaylist('VLPLredirect'), isTrue);
+    expect(requests.last['playlistId'], 'PLredirect');
+
+    response = {
+      'responseContext': {},
+      'actions': [
+        {
+          'removeFromGuideSectionAction': {'guideEntryId': 'VLPLguide'},
+        },
+      ],
+    };
+    expect(await adapter.deletePlaylist('PLguide'), isTrue);
+
+    response = {'responseContext': {}};
+    libraryPage = {
+      'contents': {
+        'sectionListRenderer': {
+          'continuations': [
+            {
+              'reloadContinuationData': {'continuation': 'reload_token'},
+            },
+          ],
+          'contents': [
+            {
+              'gridRenderer': {'items': []},
+            },
+          ],
+        },
+      },
+    };
+    expect(await adapter.deletePlaylist('PLreload'), isTrue);
+
+    // Menu editability detection handles confirmDialogEndpoint nested under
+    // menuServiceItemRenderer.serviceEndpoint as well as responsive headers.
+    final parsedLibrary = BrowseAdapter.parseLibraryPlaylistsResponse({
+      'contents': {
+        'singleColumnBrowseResultsRenderer': {
+          'tabs': [
+            {
+              'tabRenderer': {
+                'content': {
+                  'sectionListRenderer': {
+                    'contents': [
+                      {
+                        'gridRenderer': {
+                          'items': [
+                            {
+                              'musicTwoRowItemRenderer': {
+                                'title': {
+                                  'runs': [
+                                    {'text': 'My Owned Mix'},
+                                  ],
+                                },
+                                'navigationEndpoint': {
+                                  'browseEndpoint': {
+                                    'browseId': 'VLPLowned123',
+                                  },
+                                },
+                                'menu': {
+                                  'menuRenderer': {
+                                    'items': [
+                                      {
+                                        'menuServiceItemRenderer': {
+                                          'icon': {
+                                            'iconType': 'DELETE_OUTLINE',
+                                          },
+                                          'serviceEndpoint': {
+                                            'confirmDialogEndpoint': {
+                                              'content': {
+                                                'confirmDialogRenderer': {
+                                                  'confirmButton': {
+                                                    'buttonRenderer': {
+                                                      'serviceEndpoint': {
+                                                        'deletePlaylistServiceEndpoint':
+                                                            {
+                                                              'playlistId':
+                                                                  'PLowned123',
+                                                            },
+                                                      },
+                                                    },
+                                                  },
+                                                },
+                                              },
+                                            },
+                                          },
+                                        },
+                                      },
+                                    ],
+                                  },
+                                },
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(parsedLibrary, hasLength(1));
+    expect(parsedLibrary.single.isEditable, isTrue);
+    expect(parsedLibrary.single.canManage, isTrue);
+
+    final parsedResponsiveOwned = BrowseAdapter.parsePlaylistBrowseResponse({
+      'contents': {
+        'twoColumnBrowseResultsRenderer': {
+          'tabs': [
+            {
+              'tabRenderer': {
+                'content': {
+                  'sectionListRenderer': {
+                    'contents': [
+                      {
+                        'musicResponsiveHeaderRenderer': {
+                          'title': {
+                            'runs': [
+                              {'text': 'My Owned Mix'},
+                            ],
+                          },
+                          'buttons': [
+                            {
+                              'buttonRenderer': {
+                                'icon': {'iconType': 'EDIT'},
+                                'navigationEndpoint': {
+                                  'playlistEditorEndpoint': {
+                                    'playlistId': 'PLowned123',
+                                  },
+                                },
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(parsedResponsiveOwned.isEditablePlaylist, isTrue);
   });
 
   group('LibraryState bidirectional VLLM likes sync', () {

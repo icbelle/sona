@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -186,6 +187,92 @@ void main() {
       expect(result!.cover, gifFile.uri.toString());
 
       // Dismiss active toast cleanly before test teardown.
+      toasts.dismissAll();
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'Create playlist accepts window-wide drops including JFIF files and browser data:image URIs',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final dir = Directory.systemTemp.createTempSync('sona_create_drop_test');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final pngBytes = img.encodePng(img.Image(width: 6, height: 6));
+      final dataUri = 'data:image/png;base64,${base64Encode(pngBytes)}';
+      final jfifFile = File.fromUri(dir.uri.resolve('photo.jfif'));
+      jfifFile.writeAsBytesSync(img.encodeJpg(img.Image(width: 6, height: 6)));
+
+      expect(isSupportedCoverFilePath(jfifFile.path), isTrue);
+      expect(isSupportedCoverDropCandidate(dataUri), isTrue);
+
+      final toasts = AppToastController();
+      addTearDown(toasts.dispose);
+      PlaylistEdit? result;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppToastHost(
+            controller: toasts,
+            child: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () async {
+                    result = await showPlaylistEditor(
+                      context,
+                      AppStrings.en,
+                      youtubeCreate: true,
+                    );
+                  },
+                  child: const Text('Open Create'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Create'));
+      await tester.pumpAndSettle();
+
+      // Drop near the outer corner of the window (outside the small cover box):
+      // modal acceptWindowDrop must still accept it cleanly.
+      const cornerPoint = Offset(12, 12);
+      NativeFileDropDispatcher.debugDispatchDragEnter(cornerPoint, [dataUri]);
+      await tester.pump();
+      expect(find.text(AppStrings.en.dropCoverHint), findsOneWidget);
+
+      await tester.runAsync(() async {
+        NativeFileDropDispatcher.debugDispatchDrop(cornerPoint, [dataUri]);
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+      });
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.en.dropCoverHint), findsNothing);
+
+      // Now replace with a .jfif dropped onto the dialog and submit.
+      await tester.runAsync(() async {
+        NativeFileDropDispatcher.debugDispatchDrop(cornerPoint, [
+          jfifFile.path,
+        ]);
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+      });
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('playlist-edit-title')),
+        'Dropped Cover List',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('playlist-edit-submit')));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.name, 'Dropped Cover List');
+      expect(result!.cover, jfifFile.uri.toString());
       toasts.dismissAll();
       await tester.pump();
     },

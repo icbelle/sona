@@ -44,6 +44,7 @@ Future<PlaylistEdit?> showPlaylistEditor(
     _ => null,
   };
   var cover = initialCover;
+  var loadingDroppedCover = false;
   var privacy = normalizedInitialPrivacy ?? 'PRIVATE';
   var privacyChanged = false;
   var name = title ?? '';
@@ -76,19 +77,49 @@ Future<PlaylistEdit?> showPlaylistEditor(
       }
 
       Future<void> applyCoverPath(
-        String path,
+        String rawInput,
         void Function(VoidCallback fn) refresh,
       ) async {
+        final trimmed = rawInput.trim();
+        if (trimmed.isEmpty) return;
+        final isDataImage =
+            trimmed.startsWith('data:image/') && trimmed.contains(';base64,');
+        final uri = isDataImage ? null : Uri.tryParse(trimmed);
+        final isHttps =
+            uri != null && uri.isScheme('https') && uri.host.isNotEmpty;
+        if (isHttps && dialog.mounted) {
+          refresh(() => loadingDroppedCover = true);
+        }
         try {
-          if (path.trim().isEmpty) return;
-          final file = File(path.trim());
+          final String localPath;
+          if (isDataImage) {
+            localPath = await materializeDataImageUriToTemp(trimmed);
+          } else if (isHttps) {
+            localPath = await downloadDroppedCoverToTemp(trimmed);
+          } else if (uri != null && uri.isScheme('file')) {
+            localPath = File.fromUri(uri).path;
+          } else {
+            localPath = trimmed;
+          }
+          final file = File(localPath);
           if (!await file.exists()) {
             throw const FormatException();
           }
           if (dialog.mounted) {
-            refresh(() => cover = file.uri.toString());
+            refresh(() {
+              cover = file.uri.toString();
+              loadingDroppedCover = false;
+            });
           }
+        } on FormatException {
+          if (dialog.mounted) {
+            refresh(() => loadingDroppedCover = false);
+          }
+          showNotice(strings.unsupportedCoverFormat);
         } catch (_) {
+          if (dialog.mounted) {
+            refresh(() => loadingDroppedCover = false);
+          }
           showNotice(strings.writeFailure);
         }
       }
@@ -109,6 +140,7 @@ Future<PlaylistEdit?> showPlaylistEditor(
           final accent = AppPaletteColors.of(innerCtx).accent;
           return FileDropZone(
             key: const Key('playlist-cover-drop-zone'),
+            acceptWindowDrop: true,
             onFileDropped: (path) => unawaited(applyCoverPath(path, refresh)),
             onUnsupportedFile: () => showNotice(strings.unsupportedCoverFormat),
             builder: (_, isDragHovering) => AlertDialog(
@@ -187,11 +219,15 @@ Future<PlaylistEdit?> showPlaylistEditor(
                                     key: const Key('playlist-cover-pick'),
                                     icon: const Icon(SonaIcons.image, size: 18),
                                     label: Text(strings.chooseCover),
-                                    onPressed: () =>
-                                        unawaited(pickCoverFile(refresh)),
+                                    onPressed: loadingDroppedCover
+                                        ? null
+                                        : () =>
+                                              unawaited(pickCoverFile(refresh)),
                                   ),
                                 Text(
-                                  strings.playlistCoverLocalHint,
+                                  loadingDroppedCover
+                                      ? strings.loading
+                                      : strings.playlistCoverLocalHint,
                                   style: const TextStyle(
                                     fontSize: 11,
                                     color: AppColors.textMuted,

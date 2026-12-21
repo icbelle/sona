@@ -8,16 +8,38 @@ const Set<String> kSupportedCoverFileExtensions = {
   '.png',
   '.jpg',
   '.jpeg',
+  '.jfif',
   '.webp',
   '.gif',
+  '.bmp',
+  '.ico',
+  '.tif',
+  '.tiff',
 };
 
 /// Returns `true` when [path] ends with a supported local image/GIF extension.
 bool isSupportedCoverFilePath(String path) {
-  final lower = path.trim().toLowerCase();
+  final trimmed = path.trim();
+  if (trimmed.isEmpty) return false;
+  final uri = Uri.tryParse(trimmed);
+  final target = uri != null && uri.isScheme('file') ? uri.path : trimmed;
+  final lower = target.toLowerCase();
   final dot = lower.lastIndexOf('.');
   if (dot < 0 || dot >= lower.length - 1) return false;
   return kSupportedCoverFileExtensions.contains(lower.substring(dot));
+}
+
+/// Returns `true` when [candidate] is either a supported local image/GIF path
+/// or an `https://` URL dropped from a web browser/app.
+bool isSupportedCoverDropCandidate(String candidate) {
+  final trimmed = candidate.trim();
+  if (trimmed.isEmpty) return false;
+  if (isSupportedCoverFilePath(trimmed)) return true;
+  if (trimmed.startsWith('data:image/') && trimmed.contains(';base64,')) {
+    return true;
+  }
+  final uri = Uri.tryParse(trimmed);
+  return uri != null && uri.isScheme('https') && uri.host.isNotEmpty;
 }
 
 /// Coordinates native Windows OLE file drag-and-drop events from
@@ -130,17 +152,20 @@ final class NativeFileDropDispatcher {
   }
 }
 
-/// Receives native OS image/GIF file drops within its rendered bounds.
+/// Receives native OS image/GIF file drops within its rendered bounds
+/// (or anywhere in the window when [acceptWindowDrop] is `true`, e.g. modal dialogs).
 final class FileDropZone extends StatefulWidget {
   const FileDropZone({
     super.key,
     required this.onFileDropped,
     this.onUnsupportedFile,
+    this.acceptWindowDrop = false,
     required this.builder,
   });
 
   final ValueChanged<String> onFileDropped;
   final VoidCallback? onUnsupportedFile;
+  final bool acceptWindowDrop;
   final Widget Function(BuildContext context, bool isDragHovering) builder;
 
   @override
@@ -165,6 +190,7 @@ final class _FileDropZoneState extends State<FileDropZone> {
 
   bool _containsGlobalPoint(Offset globalPosition) {
     if (!mounted) return false;
+    if (widget.acceptWindowDrop) return true;
     final renderObj = context.findRenderObject();
     if (renderObj is! RenderBox || !renderObj.hasSize) return false;
     final local = renderObj.globalToLocal(globalPosition);
@@ -177,7 +203,7 @@ final class _FileDropZoneState extends State<FileDropZone> {
   }
 
   void _onDragEnter(Offset globalPosition, List<String> paths) {
-    _dragHasSupportedFile = paths.any(isSupportedCoverFilePath);
+    _dragHasSupportedFile = paths.any(isSupportedCoverDropCandidate);
     _setHover(_dragHasSupportedFile && _containsGlobalPoint(globalPosition));
   }
 
@@ -195,7 +221,7 @@ final class _FileDropZoneState extends State<FileDropZone> {
     _dragHasSupportedFile = false;
     _setHover(false);
     if (!inside || paths.isEmpty) return false;
-    final supported = paths.where(isSupportedCoverFilePath).firstOrNull;
+    final supported = paths.where(isSupportedCoverDropCandidate).firstOrNull;
     if (supported != null) {
       widget.onFileDropped(supported);
     } else {

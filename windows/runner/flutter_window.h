@@ -56,9 +56,11 @@ class FlutterWindow : public Win32Window {
       google_auth_channel_;
   std::unique_ptr<GoogleAuthWindow> google_auth_window_;
 
-  // Native OLE IDropTarget for dragging local images/GIFs into Sona dialogs.
+  // Native OLE IDropTarget for dragging local/browser images & GIFs into Sona dialogs.
   HWND drop_target_hwnd_ = nullptr;
   WindowFileDropTarget* drop_target_ = nullptr;
+  HWND frame_drop_target_hwnd_ = nullptr;
+  WindowFileDropTarget* frame_drop_target_ = nullptr;
 
   bool is_fullscreen_ = false;
   bool saved_was_maximized_ = false;
