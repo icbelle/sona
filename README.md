@@ -15,6 +15,10 @@
   </p>
 </div>
 
+<p align="center">
+  <img src="docs/media/sona-preview.gif" alt="Sona desktop player preview" width="820" />
+</p>
+
 ## A player that takes its colors from the record
 
 Album art sets the colors across Home, the player and the queue. Choose one of **16 static themes** if you prefer a consistent palette.
