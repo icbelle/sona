@@ -102,6 +102,8 @@ if ($actual -ne $expected) { throw 'Checksum mismatch. Do not run this installer
 'Checksum matches Sona v1.0.0'
 ```
 
+**VirusTotal:** [Scan report](https://www.virustotal.com/gui/file/da64a99b621a0f9418a2d6e65fa343402cee7f0a6339da7781ffcacf3d4a5f1b)
+
 3. If the checksum matches and you trust the source, run the installer. This build is **unsigned**. If Windows SmartScreen flags it as an unrecognized app, select **More info → Run anyway** to continue.
 4. Open Sona and select **Continue with Google**.
 
