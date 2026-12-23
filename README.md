@@ -5,12 +5,12 @@
   <p>
     <a href="LICENSE"><img alt="GPL-3.0-only" src="https://img.shields.io/badge/GPL--3.0-only-7956b7?style=flat-square"></a>
     <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-1769ac?style=flat-square">
-    <a href="https://github.com/icbelle/sona/releases/tag/v1.0.0"><img alt="v1.0.0" src="https://img.shields.io/badge/release-v1.0.0-207966?style=flat-square"></a>
+    <a href="https://github.com/icbelle/sona/releases/tag/v1.0.1"><img alt="v1.0.1" src="https://img.shields.io/badge/release-v1.0.1-207966?style=flat-square"></a>
   </p>
   <p>
-    <strong><a href="https://github.com/icbelle/sona/releases/download/v1.0.0/Sona-Setup-1.0.0.exe">Download v1.0.0</a></strong>
+    <strong><a href="https://github.com/icbelle/sona/releases/download/v1.0.1/Sona-Setup-1.0.1.exe">Download v1.0.1</a></strong>
     &nbsp; &middot; &nbsp; <a href="#install-and-verify">Verify the installer</a>
-    &nbsp; &middot; &nbsp; <a href="RELEASE_NOTES_v1.0.0.md">Release notes</a>
+    &nbsp; &middot; &nbsp; <a href="CHANGELOG.md">Release notes</a>
     &nbsp; &middot; &nbsp; <a href="#build-from-source">Build from source</a>
   </p>
 </div>
@@ -97,16 +97,16 @@ Switch between Google accounts with separate preferences and listening statistic
 ## Install and verify
 
 1. On **Windows 10 or 11 x64**, make sure the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) is installed.
-2. Download [Sona-Setup-1.0.0.exe](https://github.com/icbelle/sona/releases/download/v1.0.0/Sona-Setup-1.0.0.exe). In the download folder, run this PowerShell check.
+2. Download [Sona-Setup-1.0.1.exe](https://github.com/icbelle/sona/releases/download/v1.0.1/Sona-Setup-1.0.1.exe). In the download folder, run this PowerShell check.
 
 ```powershell
-$expected = '8CC2D6172EC2A6D501EED81E70B0E226BFEA765E58F278EFB6C8589D32B5ED4D'
-$actual = (Get-FileHash -Algorithm SHA256 -LiteralPath '.\Sona-Setup-1.0.0.exe').Hash
+$expected = '59D8D6B98C155CA8F95E89876433F413A445E2C1276E28203672F3240D794349'
+$actual = (Get-FileHash -Algorithm SHA256 -LiteralPath '.\Sona-Setup-1.0.1.exe').Hash
 if ($actual -ne $expected) { throw 'Checksum mismatch. Do not run this installer.' }
-'Checksum matches Sona v1.0.0'
+'Checksum matches Sona v1.0.1'
 ```
 
-**VirusTotal:** [Scan report](https://www.virustotal.com/gui/file/8cc2d6172ec2a6d501eed81e70b0e226bfea765e58f278efb6c8589d32b5ed4d)
+**VirusTotal:** [Scan report](https://www.virustotal.com/gui/file/59d8d6b98c155ca8f95e89876433f413a445e2c1276e28203672f3240d794349)
 
 3. If the checksum matches and you trust the source, run the installer. This build is **unsigned**. If Windows SmartScreen flags it as an unrecognized app, select **More info → Run anyway** to continue.
 4. Open Sona and select **Continue with Google**.
@@ -131,14 +131,14 @@ On Windows x64, install Git, the Flutter SDK (Dart `^3.14.2`), Visual Studio wit
 ```powershell
 git clone https://github.com/icbelle/sona.git
 cd sona
-git switch --detach v1.0.0
+git switch --detach v1.0.1
 flutter doctor -v
 flutter pub get
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tool\check.ps1
 flutter build windows --release
 ```
 
-Run `build\windows\x64\runner\Release\Sona.exe` with its support files in place. To produce `dist\Sona-Setup-1.0.0.exe`, install the .NET 8 SDK and run
+Run `build\windows\x64\runner\Release\Sona.exe` with its support files in place. To produce `dist\Sona-Setup-1.0.1.exe`, install the .NET 8 SDK and run
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tool\build_installer.ps1
