@@ -4,6 +4,25 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-23
+
+### Added
+- **Smooth pause/resume fade & gapless playback**: smooth ~150 ms audio gain fade on pause/resume (enabled by default in General settings, hardened against rapid toggling and track switches) paired with `mpv` gapless audio and ~15–20 s next-track stream pre-resolution.
+- **Discord Rich Presence**: lightweight zero-DLL Win32 named-pipe IPC (`\\.\pipe\discord-ipc-0..9`) with Sona's bundled official Discord Application ID, live "Listening" status with cover art and timestamps, silent reconnect backoff, optional paused state, and "Listen on YouTube Music" button.
+- **ListenBrainz scrobbling**: profile-isolated token validation and secure credential storage, custom API base URL support (for self-hosted/Maloja servers), standard scrobble rules (`>= 30s` track and `>= 50%` or `>= 4 min` active listen time with seek-abuse protection and `" - Topic"` cleanup), and a profile-scoped SQLite offline retry queue.
+- **Customizable Global Hotkeys**: native Win32 `RegisterHotKey` support (works unfocused and inside fullscreen games) for 8 actions (Play/Pause, Next, Previous, Volume Up, Volume Down, Mute, Like/Unlike, Show/Hide Sona) with an interactive shortcut recorder, duplicate/OS conflict warnings, and one-click reset.
+- **WinGet packaging & unattended installer flags**: added silent install/uninstall switches (`--silent`, `/S`, `/SILENT`, `/VERYSILENT`) and `QuietUninstallString` to the Windows installer plus automated WinGet 1.9.0 manifest generation in `scripts/release.ps1` and `scripts/submit_winget.ps1`.
+
+### Improved
+- **Frameless transparent Lyrics preview**: removed the card box and border from the right sidebar's `Lyrics preview`, extended Sona's dynamic/ambient desktop backdrop seamlessly behind the transparent right sidebar, and added a soft top/bottom `ShaderMask` edge fade.
+- **Settings organization**: reordered integration cards directly below General into **Global Hotkeys**, **Discord Rich Presence**, and **Integrations & Scrobbling**, and hid the redundant custom Discord App ID field when the bundled ID is active.
+- **Settings storage reliability**: batched SQLite settings writes and coalesced concurrent reads to prevent cross-zone persistence stalls.
+
+### Fixed
+- **YouTube Music listening history**: preserved authenticated `WEB_REMIX` `playbackTracking` across anonymous `VISIONOS` audio fallbacks, added background authenticated tracking hydration (and fresh CPN refresh on cached replays), and normalized `s.youtube.com/api/stats/*` beacons to `music.youtube.com/api/stats/*` with full `WEB_REMIX` headers and resolved track duration.
+- **Search bar first-Enter navigation**: stopped the global search bar from live-filtering `Home` (and other screens) into a partial filtered view while typing, added `NumpadEnter` support for dropdown suggestions, and ensured the first `Enter` navigates straight to `Search`.
+- **Synced lyrics resolution (LRCLIB)**: prevented plain-only `/api/get` matches from short-circuiting synced `/api/search` lookups, stripped edition/soundtrack suffixes like `(From "...")` during fallback search, and automatically upgraded stale plain-only cached entries to synced lyrics once per session.
+
 ## [1.0.4] - 2026-12-23
 
 ### Added
