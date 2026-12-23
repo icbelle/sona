@@ -4,6 +4,22 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-12-23
+
+### Added
+- Home Quick Access now supports up to 3 pages of the 3x3 grid (up to 27 items) with top-right `<` and `>` navigation arrows matching Sona's shelf controls.
+
+### Improved
+- Removed pull-to-refresh gestures across Home, Explore, Library, Downloads, Statistics, and Playlist screens so manual refreshes happen exclusively via the top-right refresh button.
+- Simplified the Settings Profile card by removing the redundant `Refresh Google Profile` button while keeping automatic Google profile synchronization active.
+- Hardened the Windows installer against high-DPI scaling (125%-200%), multi-monitor DPI transitions, compact screens, and Chromium window occlusion.
+
+### Fixed
+- Fixed desktop player bar transport controls drifting off-center in fullscreen, when toggling Now Playing, and in Centered layout.
+- Fixed a brief empty-state flash (`0s` / `0 sessions`) when switching between `All accounts` and an individual account in Listening Statistics.
+- Fixed half of the Sona Windows installer window being clipped on high-DPI displays by scaling physical window bounds from logical DIPs and synchronizing WebView2 bounds and zoom factor.
+- Fixed the installer's background silk-wave animation freezing or failing to start on Windows PCs with system animation effects disabled or Chromium native window occlusion active.
+
 ## [1.0.1] - 2026-12-23
 
 ### Improved
