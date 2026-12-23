@@ -4,6 +4,16 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.2] - 2026-12-24
+
+### Improved
+- **Automatic `googlevideo` CDN failover**: when a local ISP Google Global Cache (GGC) edge fails TLS handshake or mid-file stream probing (for example under DPI/HTTPS inspection tools), Sona automatically retries via YouTube's secondary `mn` CDN edge host (`sn-...`) and avoids broken HLS `playback_host` nodes instead of stalling.
+- **Clearer TLS & playback diagnostics**: detects `libmpv` TLS/HLS stream aborts immediately, shows actionable TLS/DPI/VPN troubleshooting hints in the player error banner, and redacts sensitive path-style `googlevideo.com` URL segments (`/ip/...`, `/sig/...`, `/lsig/...`, `/bui/...`, `/spc/...`) in **Copy diagnostic logs**.
+
+### Fixed
+- **Artist Follow / Unfollow reliability**: extracts `subscribeEndpoint` / `unsubscribeEndpoint` parameters (`params`) and normalizes `MPLAUC` channel IDs from YouTube Music artist headers, retries cleanly without `params` on `HTTP 400`, and recognizes `WEB_REMIX` `addToToastAction` / `timestamp` confirmation payloads so valid follow actions no longer fail falsely due to stale read-after-write cache.
+- **Actionable Follow error feedback**: detects YouTube channel-creation and expired-session popups (`openPopupAction`) on artist subscribe requests, surfaces a clear explanation (such as creating a YouTube channel on `music.youtube.com` first), and records follow diagnostics in **Copy diagnostic logs**.
+
 ## [1.1.1] - 2026-12-23
 
 ### Added
