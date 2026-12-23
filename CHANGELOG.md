@@ -4,6 +4,19 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.3] - 2026-12-23
+
+### Improved
+- Seamless `Song` / `Video` switching in Now Playing: while Now Playing is open on a video-capable track (outside Performance Mode), the muted video player now prewarms and plays in lockstep behind the album artwork so toggling to Video reveals the synced stream instantaneously without black loading delays.
+- Kept the album cover smoothly visible beneath a subtle scrim during cold-start video frame lock (eliminating stark black loading screens) and reused the warm `libmpv` video player across track changes.
+- Search `Videos` tab now displays results in a responsive vertical grid so loading additional pages reveals new videos immediately below rather than off-screen in a horizontal strip.
+- Direct-link `Playing:` and link status banners now automatically dismiss after 5 seconds (while still supporting instant manual dismissal).
+
+### Fixed
+- Fixed `Load more results` in Search appearing broken or failing silently by ignoring non-pagination `reloadContinuationData` tokens, sending body-only continuation requests (avoiding double-encoded `%3D` tokens), and adding support for `continuationItemRenderer` and `onResponseReceivedCommands` pagination payloads.
+- Fixed Search pagination deduplication, multi-shelf `All` continuation merging, empty intermediate page chaining, and inline error reporting when loading more results fails.
+- Hardened `SettingsState.flushPendingPersistence()` against cross-zone shutdown stalls.
+
 ## [1.0.2] - 2026-12-23
 
 ### Added
