@@ -362,6 +362,34 @@ final class _AppShellState extends State<AppShell>
     widget.appState.library.addListener(_onLibraryChanged);
     widget.appState.sync.addListener(_onSyncChanged);
     HardwareKeyboard.instance.addHandler(_onGlobalKeyEvent);
+    _scheduleUpdatedToast();
+  }
+
+  @override
+  void didUpdateWidget(AppShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.appState, widget.appState)) {
+      _scheduleUpdatedToast();
+    }
+  }
+
+  void _scheduleUpdatedToast() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final updatedVersion = widget.appState.updates
+          .consumeUpdatedToVersionNotice();
+      if (updatedVersion == null || updatedVersion.isEmpty) return;
+      final strings = AppStrings.ofCode(widget.appState.settings.localeCode);
+      final accent = AppPaletteColors.of(
+        context,
+        widget.appState.palette.palette,
+      ).accent;
+      _toastController.show(
+        message: strings.updateCompletedToast(updatedVersion),
+        stripeColor: accent,
+        icon: SonaIcons.checkCircleFill,
+      );
+    });
   }
 
   void _onActiveAccountChanged() {

@@ -26,6 +26,12 @@ target_compile_definitions(SonaAudioMeter PRIVATE "NOMINMAX")
 target_link_libraries(SonaAudioMeter PRIVATE "ole32.lib" "mmdevapi.lib")
 add_dependencies(${BINARY_NAME} SonaAudioMeter)
 
+add_executable(sona_updater WIN32 "sona_updater_main.cpp")
+apply_standard_settings(sona_updater)
+target_compile_definitions(sona_updater PRIVATE "NOMINMAX")
+target_link_libraries(sona_updater PRIVATE "bcrypt.lib" "advapi32.lib" "shell32.lib")
+add_dependencies(${BINARY_NAME} sona_updater)
+
 # Apply the standard set of build settings. This can be removed for applications
 # that need different build settings.
 apply_standard_settings(${BINARY_NAME})

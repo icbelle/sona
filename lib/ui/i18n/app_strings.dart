@@ -575,12 +575,29 @@ final class AppStrings {
   String get updateChecking => 'Checking for updates…';
   String get updateUpToDate => 'Sona is up to date';
   String updateAvailable(String version) => 'New version available: v$version';
+  String updateAvailablePatch(String version, String sizeLabel) =>
+      'New version available: v$version · ~$sizeLabel fast patch';
   String get updateAction => 'Update';
   String get updateNow => 'Update now';
   String get updateWhatsNew => 'What’s new';
+  String get updateSkipVersion => 'Skip this version';
   String get updateDismiss => 'Dismiss update banner';
   String updateDownloading(int percent) => 'Downloading… $percent%';
+  String updateDownloadingPatch(int percent, String sizeLabel) =>
+      'Downloading fast patch… $percent% (~$sizeLabel)';
   String get updateInstalling => 'Starting installation…';
+  String get updateApplyingPatch => 'Applying fast update…';
+  String get updatePatchFailedNotice =>
+      'Fast update could not be applied and Sona rolled back safely. Retry with the full installer.';
+  String get updateRetryFullInstaller => 'Use full installer';
+  String updateCompletedToast(String version) => 'Updated Sona to v$version';
+  String formatApproxDownloadSize(int bytes) {
+    final mb = bytes / (1024 * 1024);
+    if (mb < 1.0) return '<1 MB';
+    if (mb < 10.0) return '${mb.toStringAsFixed(1)} MB';
+    return '${mb.round()} MB';
+  }
+
   String get updateRepositoryMissing =>
       'The update repository has not been configured.';
   String get updateCheckFailed =>

@@ -18,6 +18,7 @@ import 'package:ytmusic_client/core/storage/app_database.dart';
 import 'package:ytmusic_client/core/storage/download_dao.dart';
 import 'package:ytmusic_client/core/storage/lyrics_cache_dao.dart';
 import 'package:ytmusic_client/core/storage/sqlite_settings_store.dart';
+import 'package:ytmusic_client/core/update/update_models.dart';
 import 'package:ytmusic_client/main.dart';
 import 'package:ytmusic_client/state/app_state.dart';
 import 'package:ytmusic_client/state/library_state.dart';
@@ -44,6 +45,7 @@ import 'package:ytmusic_client/ui/widgets/motion/tactile_reorder_list.dart';
 import 'package:ytmusic_client/ui/widgets/performance_backdrop.dart';
 import 'package:ytmusic_client/ui/widgets/playing_bars_indicator.dart';
 import 'package:ytmusic_client/ui/widgets/provider_badge.dart';
+import 'package:ytmusic_client/ui/widgets/release_notes_dialog.dart';
 import 'package:ytmusic_client/ui/widgets/sona_logo_mark.dart';
 import 'package:ytmusic_client/ui/widgets/synced_video_viewport.dart';
 import 'package:ytmusic_client/ui/widgets/track_actions.dart';
@@ -5899,6 +5901,311 @@ void main() {
     }
     expect(disposed, isTrue);
   });
+
+  test('trimInAppReleaseNotes strips Verification & Security section and trailing dividers', () {
+    const githubNotes = '''
+### Added
+- Skip this version action in the update banner.
+
+### Fixed
+- Direct link notification auto-dismiss timing.
+
+---
+
+## Verification & Security
+
+- **Installer:** `Sona-Setup-1.0.4.exe` (27.4 MiB / 28,700,000 bytes)
+- **SHA-256:** `AABBCCDD`
+- **VirusTotal:** 0/68 detections
+
+Verify the downloaded installer in PowerShell before running it:
+```powershell
+Get-FileHash Sona-Setup-1.0.4.exe -Algorithm SHA256
+```
+''';
+
+    final trimmed = trimInAppReleaseNotes(githubNotes);
+    expect(trimmed, contains('Skip this version action in the update banner.'));
+    expect(trimmed, contains('Direct link notification auto-dismiss timing.'));
+    expect(trimmed, isNot(contains('Verification & Security')));
+    expect(trimmed, isNot(contains('SHA-256')));
+    expect(trimmed, isNot(contains('VirusTotal')));
+    expect(trimmed, isNot(contains('Get-FileHash')));
+    expect(trimmed.endsWith('---'), isFalse);
+
+    expect(
+      trimInAppReleaseNotes(
+        '## Fixed\n- Keep security bullet in changelog.\n\n### verification and security\n- hidden',
+      ),
+      '## Fixed\n- Keep security bullet in changelog.',
+    );
+    expect(
+      trimInAppReleaseNotes('## Verification & Security\n- **SHA-256:** `123`'),
+      isEmpty,
+    );
+  });
+
+  for (final viewport in [const Size(1440, 900), const Size(390, 844)]) {
+    testWidgets(
+      'AppUpdateBanner Skip this version suppresses current release, re-notifies on newer version, and trims Verification & Security from What\'s new at ${viewport.width.toInt()}x${viewport.height.toInt()}',
+      (tester) async {
+        tester.view.physicalSize = viewport;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final settingsStore = InMemorySettingsStore();
+        final release104 = AppReleaseInfo(
+          version: '1.0.4',
+          tagName: 'v1.0.4',
+          releaseNotes: '### Added\n- Seamless video toggle.\n\n## Verification & Security\n- **SHA-256:** `DEADBEEF`\n- **VirusTotal:** 0/68 detections',
+          downloadUrl: fakeUpdateRelease.downloadUrl,
+          assetName: 'Sona-Setup-1.0.4.exe',
+          assetSizeBytes: 4,
+          publishedAt: DateTime.utc(2026, 12, 23),
+        );
+        final release105 = AppReleaseInfo(
+          version: '1.0.5',
+          tagName: 'v1.0.5',
+          releaseNotes: '### Fixed\n- Minor playback polish.',
+          downloadUrl: fakeUpdateRelease.downloadUrl,
+          assetName: 'Sona-Setup-1.0.5.exe',
+          assetSizeBytes: 4,
+          publishedAt: DateTime.utc(2026, 12, 24),
+        );
+
+        var activeRelease = release104;
+        final updateService = FakeUpdateService()
+          ..onCheck = () async => activeRelease;
+
+        final app1 = AppState(
+          uiMode: UiMode.real,
+          credentialStore: signedInCredentialStore(),
+          settingsStore: settingsStore,
+          httpClient: MockClient((_) async => http.Response('{}', 200)),
+          audioEngine: FakeAudioEngine(),
+          updateService: updateService,
+        );
+        await tester.runAsync(app1.init);
+        addTearDown(() => tester.runAsync(app1.dispose));
+
+        await tester.pumpWidget(buildRootApp(app1));
+        await tester.pumpAndSettle();
+
+        await tester.runAsync(() => app1.updates.checkForUpdates(silent: true));
+        await tester.pumpAndSettle();
+
+        final strings = AppStrings.en;
+        final banner = find.byKey(const Key('app_update_banner'));
+        expect(banner, findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // Open What's new and verify Verification & Security is stripped.
+        await tester.tap(
+          find.descendant(
+            of: banner,
+            matching: find.text(strings.updateWhatsNew),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final dialog = find.byType(AlertDialog);
+        expect(dialog, findsOneWidget);
+        expect(
+          find.descendant(
+            of: dialog,
+            matching: find.text('Seamless video toggle.', findRichText: true),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: dialog,
+            matching: find.textContaining(
+              'Verification & Security',
+              findRichText: true,
+            ),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: dialog,
+            matching: find.textContaining('DEADBEEF', findRichText: true),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: dialog,
+            matching: find.textContaining('VirusTotal', findRichText: true),
+          ),
+          findsNothing,
+        );
+        await tester.tap(
+          find.descendant(of: dialog, matching: find.text(strings.close)),
+        );
+        await tester.pumpAndSettle();
+
+        // Tap Skip this version -> hides banner and persists skipped version.
+        final skipBtn = find.byKey(const Key('app_update_skip_button'));
+        expect(skipBtn, findsOneWidget);
+        await tester.tap(skipBtn);
+        await tester.pumpAndSettle();
+        expect(banner, findsNothing);
+
+        // Restart AppState with the same SettingsStore -> v1.0.4 stays hidden.
+        final app2 = AppState(
+          uiMode: UiMode.real,
+          credentialStore: signedInCredentialStore(),
+          settingsStore: settingsStore,
+          httpClient: MockClient((_) async => http.Response('{}', 200)),
+          audioEngine: FakeAudioEngine(),
+          updateService: updateService,
+        );
+        await tester.runAsync(app2.init);
+        addTearDown(() => tester.runAsync(app2.dispose));
+
+        await tester.pumpWidget(buildRootApp(app2));
+        await tester.pumpAndSettle();
+        await tester.runAsync(() => app2.updates.checkForUpdates(silent: true));
+        await tester.pumpAndSettle();
+        expect(banner, findsNothing);
+
+        // Newer release v1.0.5 arrives -> banner appears normally again.
+        activeRelease = release105;
+        await tester.runAsync(() => app2.updates.checkForUpdates(silent: true));
+        await tester.pumpAndSettle();
+        expect(banner, findsOneWidget);
+        expect(
+          find.descendant(
+            of: banner,
+            matching: find.text(strings.updateAvailable('1.0.5')),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final viewport in [const Size(1440, 900), const Size(390, 844)]) {
+    testWidgets(
+      'Hybrid patch banner shows fast patch size, handles --update-patch-failed recovery and --updated-to toast at ${viewport.width.toInt()}x${viewport.height.toInt()}',
+      (tester) async {
+        tester.view.physicalSize = viewport;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final validSha = 'c' * 64;
+        final patchRelease = AppReleaseInfo(
+          version: '1.0.4',
+          tagName: 'v1.0.4',
+          releaseNotes:
+              '### Added\n- Hybrid fast patch.\n\n## Verification & Security\n- **Fast Patch:** `Sona-AppPatch-1.0.4.zip` (6.20 MiB)\n- **Fast Patch SHA-256:** `$validSha`',
+          downloadUrl: fakeUpdateRelease.downloadUrl,
+          assetName: 'Sona-Setup-1.0.4.exe',
+          assetSizeBytes: 38 * 1024 * 1024,
+          publishedAt: DateTime.utc(2026, 12, 23),
+          patchDownloadUrl: Uri.parse(
+            'https://github.com/sona/releases/releases/download/v1.0.4/Sona-AppPatch-1.0.4.zip',
+          ),
+          patchAssetName: 'Sona-AppPatch-1.0.4.zip',
+          patchAssetSizeBytes: 6501171, // ~6.2 MB
+          manifest: UpdateManifest(
+            schemaVersion: 1,
+            version: '1.0.4',
+            runtimeFiles: {
+              'flutter_windows.dll': UpdateFileEntry(
+                sha256: validSha,
+                size: 100,
+              ),
+            },
+            patchFiles: {
+              'Sona.exe': UpdateFileEntry(sha256: validSha, size: 100),
+              'data/app.so': UpdateFileEntry(sha256: validSha, size: 100),
+            },
+            patchAsset: UpdateAssetRef(
+              name: 'Sona-AppPatch-1.0.4.zip',
+              sha256: validSha,
+              size: 6501171,
+            ),
+            fullInstallerAsset: UpdateAssetRef(
+              name: 'Sona-Setup-1.0.4.exe',
+              sha256: validSha,
+              size: 38 * 1024 * 1024,
+            ),
+          ),
+          patchEligible: true,
+        );
+
+        // 1. Launch with --update-patch-failed shows recovery banner and retries with full installer.
+        final failedService = FakeUpdateService()
+          ..onCheck = () async => patchRelease;
+        final appFailed = AppState(
+          uiMode: UiMode.real,
+          credentialStore: signedInCredentialStore(),
+          settingsStore: InMemorySettingsStore(),
+          httpClient: MockClient((_) async => http.Response('{}', 200)),
+          audioEngine: FakeAudioEngine(),
+          updateService: failedService,
+          launchArgs: const ['--update-patch-failed'],
+        );
+        await tester.runAsync(appFailed.init);
+        addTearDown(() => tester.runAsync(appFailed.dispose));
+
+        await tester.pumpWidget(buildRootApp(appFailed));
+        await tester.pumpAndSettle();
+
+        final strings = AppStrings.en;
+        expect(
+          find.byKey(const Key('app_update_patch_failed_banner')),
+          findsOneWidget,
+        );
+        expect(find.text(strings.updatePatchFailedNotice), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.byKey(const Key('app_update_retry_full_button')));
+        await tester.pumpAndSettle();
+        expect(failedService.patchDownloads, 0);
+        expect(failedService.fullDownloads, 1);
+        expect(failedService.launchedInstaller, isNotNull);
+
+        // 2. Eligible fast patch displays ~6.2 MB fast patch label and --updated-to toast works.
+        final patchService = FakeUpdateService()
+          ..onCheck = () async => patchRelease;
+        final appPatch = AppState(
+          uiMode: UiMode.real,
+          credentialStore: signedInCredentialStore(),
+          settingsStore: InMemorySettingsStore(),
+          httpClient: MockClient((_) async => http.Response('{}', 200)),
+          audioEngine: FakeAudioEngine(),
+          updateService: patchService,
+          launchArgs: const ['--updated-to=1.0.3'],
+        );
+        await tester.runAsync(appPatch.init);
+        addTearDown(() => tester.runAsync(appPatch.dispose));
+
+        await tester.pumpWidget(buildRootApp(appPatch));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(
+          find.text(strings.updateCompletedToast('1.0.3')),
+          findsOneWidget,
+        );
+
+        await tester.runAsync(
+          () => appPatch.updates.checkForUpdates(silent: true),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text(strings.updateAvailablePatch('1.0.4', '6.2 MB')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }
 
 final class _CountingSettingsStore implements SettingsStore {

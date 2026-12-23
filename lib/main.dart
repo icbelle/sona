@@ -49,19 +49,22 @@ void _runPostSplashWarmup() {
   cb();
 }
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   bool simple = false;
   runApp(
     StartupGate(
-      startup: _initialize((value) => simple = value),
+      startup: _initialize((value) => simple = value, launchArgs: args),
       reducedMotion: () => simple,
       onRevealComplete: _runPostSplashWarmup,
     ),
   );
 }
 
-Future<Widget> _initialize(ValueChanged<bool> loaded) async {
+Future<Widget> _initialize(
+  ValueChanged<bool> loaded, {
+  List<String> launchArgs = const [],
+}) async {
   // Resolve paths in parallel before loading native DLLs so the Win32 window
   // paints its first frame immediately without stalling on libmpv DLL load.
   final paths = await Future.wait<String>([
@@ -93,6 +96,7 @@ Future<Widget> _initialize(ValueChanged<bool> loaded) async {
         : null,
     settingsStore: settingsStore,
     audioEngine: MpvAudioEngine(),
+    launchArgs: launchArgs,
     beforeUpdateExit: () async {
       try {
         await _activeMediaControls?.dispose();

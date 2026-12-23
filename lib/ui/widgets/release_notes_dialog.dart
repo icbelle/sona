@@ -1,12 +1,38 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:ytmusic_client/ui/i18n/app_strings.dart';
 
+final RegExp _verificationSectionHeading = RegExp(
+  r'^\s*(?:#{1,6}\s*)?(?:\*{1,2}|_{1,2})?\s*verification\s*(?:&|&amp;|and)\s*security\s*(?:\*{1,2}|_{1,2})?\s*:?\s*$',
+  caseSensitive: false,
+);
+
+final RegExp _markdownDividerLine = RegExp(r'^\s*(?:[-*_]\s*){3,}$');
+
+/// Strips the `Verification & Security` section and everything that follows it
+/// from GitHub release notes for concise in-app display.
+String trimInAppReleaseNotes(String rawNotes) {
+  final normalized = rawNotes.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+  final kept = <String>[];
+  for (final line in normalized.split('\n')) {
+    if (_verificationSectionHeading.hasMatch(line)) {
+      break;
+    }
+    kept.add(line);
+  }
+  while (kept.isNotEmpty &&
+      (kept.last.trim().isEmpty || _markdownDividerLine.hasMatch(kept.last))) {
+    kept.removeLast();
+  }
+  return kept.join('\n').trim();
+}
+
 void showReleaseNotes(
   BuildContext context, {
   required AppStrings strings,
   required String version,
   required String notes,
 }) {
+  final displayNotes = trimInAppReleaseNotes(notes);
   showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
@@ -16,7 +42,7 @@ void showReleaseNotes(
         width: 480,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: notes
+          children: displayNotes
               .split('\n')
               .where((line) => line.trim().isNotEmpty)
               .map((line) {

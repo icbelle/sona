@@ -3,8 +3,9 @@ name: sona-release
 description: >-
   End-to-end Windows release workflow for Sona: inspect commits since the last tag,
   draft categorized English release notes, update CHANGELOG.md, run scripts/release.ps1
-  to sync versions, run tool/check.ps1, build Sona-Setup-<version>.exe, scan with
-  VirusTotal API v3, commit/tag, and create a Draft or Published GitHub Release.
+  to sync versions, run tool/check.ps1, build Sona-Setup-<version>.exe plus hybrid
+  fast-patch artifacts (Sona-AppPatch-<version>.zip and Sona-Manifest-<version>.json),
+  scan with VirusTotal API v3, commit/tag, and create a Draft or Published GitHub Release.
   Use when the user asks to release a new version, cut/prepare a Sona release,
   or in Turkish says "yeni sürüm çıkar", "sürüm yayınla", or "v1.0.1 yayınla".
 ---
@@ -61,11 +62,11 @@ Before running a live release, confirm the shell environment has:
 3. Save the exact release notes body (without the `## [<version>]` header, since GitHub Release uses `--title "Sona v<version>"`) to a temporary Markdown file outside Git tracking (for example `dist\draft-notes-v<version>.md` or `$env:TEMP\sona-release-notes-<version>.md`).
 
 ### 3. Run `scripts/release.ps1`
-1. Optionally validate the release plan first with `-DryRun` (safe, zero side effects):
+1. Optionally validate the release plan first with `-DryRun` (touches zero git-tracked files, previews release notes, and generates `dist\Sona-AppPatch-<version>.zip` + `dist\Sona-Manifest-<version>.json` if a Release build exists):
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version <version> -NotesFile "<notes-file>" -DryRun
    ```
-2. Run the live release pipeline:
+2. Run the live release pipeline (builds and uploads `Sona-Setup-<version>.exe`, `Sona-AppPatch-<version>.zip`, `Sona-Manifest-<version>.json`, and `.sha256` checksums):
    - **Draft release (safe default):**
      ```powershell
      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version <version> -NotesFile "<notes-file>"
@@ -87,4 +88,5 @@ Once `scripts/release.ps1` exits `0`, return a concise summary including:
 - Target version & release status (`Draft` or `Published`)
 - GitHub Release URL
 - Installer filename, size, and `SHA-256` checksum
+- Fast patch filename (`Sona-AppPatch-<version>.zip`), size, `SHA-256` checksum, and manifest (`Sona-Manifest-<version>.json`)
 - VirusTotal detection score (e.g., `0/60`) and permanent report URL (`https://www.virustotal.com/gui/file/<sha256>`)

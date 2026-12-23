@@ -621,7 +621,11 @@ function Build-CombinedReleaseNotes {
     [string]$InstallerName,
     [long]$InstallerSizeBytes,
     [string]$Sha256Upper,
-    [PSCustomObject]$VtResult
+    [PSCustomObject]$VtResult,
+    [string]$PatchName = '',
+    [long]$PatchSizeBytes = 0,
+    [string]$PatchSha256Upper = '',
+    [string]$ManifestName = ''
   )
 
   $sizeMb = Format-Inv '{0:N2}' @($InstallerSizeBytes / 1MB)
@@ -633,11 +637,21 @@ function Build-CombinedReleaseNotes {
     "$($VtResult.Score) detections"
   }
 
+  $patchLines = ''
+  if ($PatchName -and $PatchSizeBytes -gt 0 -and $PatchSha256Upper) {
+    $patchMb = Format-Inv '{0:N2}' @($PatchSizeBytes / 1MB)
+    $patchBytesFormatted = Format-Inv '{0:N0}' @($PatchSizeBytes)
+    $patchLines = "`n- **Fast Patch:** ``$PatchName`` ($patchMb MiB / $patchBytesFormatted bytes)`n- **Fast Patch SHA-256:** ``$PatchSha256Upper``"
+    if ($ManifestName) {
+      $patchLines += "`n- **Update Manifest:** ``$ManifestName``"
+    }
+  }
+
   $securitySection = @"
 ## Verification & Security
 
 - **Installer:** ``$InstallerName`` ($sizeMb MiB / $sizeBytesFormatted bytes)
-- **SHA-256:** ``$Sha256Upper``
+- **SHA-256:** ``$Sha256Upper``$patchLines
 - **VirusTotal:** $vtSummary — [View full scan report]($($VtResult.ReportUrl))
 
 Verify the downloaded installer in PowerShell before running it:
@@ -653,6 +667,190 @@ if (`$actual -ne `$expected) { throw 'Checksum mismatch. Do not run this install
 "@
 
   return ($BaseNotes.Trim() + "`n`n" + $securitySection.Trim() + "`n")
+}
+
+function Test-IsPatchScopedFile {
+  param([string]$RelativeSlash)
+  $lower = $RelativeSlash.ToLowerInvariant()
+  if ($lower -eq 'sona.exe' -or
+      $lower -eq 'sonaaudiometer.exe' -or
+      $lower -eq 'sona_updater.exe' -or
+      $lower -eq 'data/app.so') {
+    return $true
+  }
+  if ($lower.StartsWith('data/flutter_assets/') -or $lower.StartsWith('data/licenses/')) {
+    return $true
+  }
+  return $false
+}
+
+function Get-ReleaseBundleFiles {
+  param(
+    [string]$ReleaseDir,
+    [string[]]$AppShaders
+  )
+
+  $resolvedRoot = (Resolve-Path -LiteralPath $ReleaseDir).ProviderPath.TrimEnd('\', '/')
+  $results = New-Object System.Collections.Generic.List[PSCustomObject]
+
+  function Visit-Dir([string]$Dir) {
+    foreach ($item in Get-ChildItem -LiteralPath $Dir -Force) {
+      if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Unexpected link in Flutter release bundle: $($item.FullName)"
+      }
+      if ($item.PSIsContainer) {
+        if ($Dir -eq $resolvedRoot -and $item.Name -like '*.WebView2') {
+          continue
+        }
+        Visit-Dir $item.FullName
+      }
+      else {
+        $relative = $item.FullName.Substring($resolvedRoot.Length + 1).Replace('\', '/')
+        if ($relative -eq 'native_assets.json' -or $relative -eq 'ytmusic_client.exe') {
+          continue
+        }
+        if ($relative -match '^data/flutter_assets/(shaders/[^/]+\.frag)$') {
+          $shader = $Matches[1]
+          if ($shader -notin @('shaders/ink_sparkle.frag', 'shaders/stretch_effect.frag') -and
+              $shader -notin $AppShaders) {
+            continue
+          }
+        }
+        if ($relative -match '(^|/)(Cookies|Login Data|IndexedDB|User Data|Session Storage|Local Storage|[^/]*Profiles|[^/]+\.WebView2)(/|$)|\.(log|har|db|db-shm|db-wal|sqlite3?|pdb|jsonl|env|dmp)$') {
+          throw "Private or diagnostic file in release tree: $relative"
+        }
+        $results.Add([PSCustomObject]@{
+          FullPath      = $item.FullName
+          RelativeSlash = $relative
+          Size          = [int64]$item.Length
+        })
+      }
+    }
+  }
+
+  Visit-Dir $resolvedRoot
+  return @($results | Sort-Object -Property RelativeSlash)
+}
+
+function Build-HybridPatchArtifacts {
+  param(
+    [string]$ReleaseDir,
+    [string]$PubspecPath,
+    [PSCustomObject]$Target,
+    [string]$DistDir,
+    [string]$FullInstallerName,
+    [string]$FullInstallerSha256Lower,
+    [int64]$FullInstallerSizeBytes
+  )
+
+  if (-not (Test-Path -LiteralPath $ReleaseDir -PathType Container)) {
+    throw "Windows release bundle directory not found: $ReleaseDir"
+  }
+
+  $pubspecRaw = [System.IO.File]::ReadAllText($PubspecPath)
+  $appShaders = @([regex]::Matches($pubspecRaw, '(?m)^\s*-\s+(shaders/[\w.-]+\.frag)\s*$') | ForEach-Object { $_.Groups[1].Value })
+  if ($appShaders.Count -eq 0) {
+    throw 'No application shaders declared in pubspec.yaml.'
+  }
+
+  $bundleFiles = Get-ReleaseBundleFiles -ReleaseDir $ReleaseDir -AppShaders $appShaders
+  if ($bundleFiles.Count -eq 0) {
+    throw "No release files found in $ReleaseDir."
+  }
+
+  $null = New-Item -ItemType Directory -Path $DistDir -Force
+  $patchName = "Sona-AppPatch-$($Target.Version).zip"
+  $manifestName = "Sona-Manifest-$($Target.Version).json"
+  $patchZipPath = Join-Path $DistDir $patchName
+  $patchChecksumPath = "$patchZipPath.sha256"
+  $manifestPath = Join-Path $DistDir $manifestName
+  $tempZipPath = "$patchZipPath.tmp-$([Guid]::NewGuid().ToString('N'))"
+
+  Add-Type -AssemblyName System.IO.Compression
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+  $runtimeFilesMap = [ordered]@{}
+  $patchFilesMap = [ordered]@{}
+
+  $archive = [IO.Compression.ZipFile]::Open($tempZipPath, [IO.Compression.ZipArchiveMode]::Create)
+  try {
+    foreach ($entry in $bundleFiles) {
+      $shaLower = (Get-FileHash -Algorithm SHA256 -LiteralPath $entry.FullPath).Hash.ToLowerInvariant()
+      $meta = [ordered]@{
+        sha256 = $shaLower
+        size   = [int64]$entry.Size
+      }
+      if (Test-IsPatchScopedFile -RelativeSlash $entry.RelativeSlash) {
+        $patchFilesMap[$entry.RelativeSlash] = $meta
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+          $archive,
+          $entry.FullPath,
+          $entry.RelativeSlash,
+          [IO.Compression.CompressionLevel]::Optimal
+        )
+      }
+      else {
+        $runtimeFilesMap[$entry.RelativeSlash] = $meta
+      }
+    }
+  }
+  catch {
+    $archive.Dispose()
+    Remove-Item -LiteralPath $tempZipPath -Force -ErrorAction SilentlyContinue
+    throw
+  }
+  $archive.Dispose()
+
+  foreach ($requiredPatch in @('Sona.exe', 'SonaAudioMeter.exe', 'sona_updater.exe', 'data/app.so')) {
+    if (-not $patchFilesMap.Contains($requiredPatch)) {
+      Remove-Item -LiteralPath $tempZipPath -Force -ErrorAction SilentlyContinue
+      throw "Required patch file missing from release bundle: $requiredPatch"
+    }
+  }
+  foreach ($requiredRuntime in @('flutter_windows.dll', 'libmpv-2.dll', 'data/icudtl.dat')) {
+    if (-not $runtimeFilesMap.Contains($requiredRuntime)) {
+      Remove-Item -LiteralPath $tempZipPath -Force -ErrorAction SilentlyContinue
+      throw "Required runtime file missing from release bundle: $requiredRuntime"
+    }
+  }
+
+  Move-Item -LiteralPath $tempZipPath -Destination $patchZipPath -Force
+  $patchItem = Get-Item -LiteralPath $patchZipPath
+  $patchShaUpper = (Get-FileHash -Algorithm SHA256 -LiteralPath $patchZipPath).Hash.ToUpperInvariant()
+  $patchShaLower = $patchShaUpper.ToLowerInvariant()
+  Write-Utf8NoBom -Path $patchChecksumPath -Content ("$patchShaLower  $patchName`n")
+
+  $manifestObj = [ordered]@{
+    schemaVersion      = 1
+    version            = $Target.Version
+    runtimeFiles       = $runtimeFilesMap
+    patchFiles         = $patchFilesMap
+    patchAsset         = [ordered]@{
+      name   = $patchName
+      sha256 = $patchShaLower
+      size   = [int64]$patchItem.Length
+    }
+    fullInstallerAsset = [ordered]@{
+      name   = $FullInstallerName
+      sha256 = $FullInstallerSha256Lower
+      size   = [int64]$FullInstallerSizeBytes
+    }
+  }
+  $manifestJson = ($manifestObj | ConvertTo-Json -Depth 6) + "`n"
+  Write-Utf8NoBom -Path $manifestPath -Content $manifestJson
+
+  return [PSCustomObject]@{
+    PatchName          = $patchName
+    PatchZipPath       = $patchZipPath
+    PatchChecksumPath  = $patchChecksumPath
+    PatchSizeBytes     = [int64]$patchItem.Length
+    PatchSha256Upper   = $patchShaUpper
+    PatchSha256Lower   = $patchShaLower
+    ManifestName       = $manifestName
+    ManifestPath       = $manifestPath
+    RuntimeFileCount   = $runtimeFilesMap.Count
+    PatchFileCount     = $patchFilesMap.Count
+  }
 }
 
 Push-Location -LiteralPath $repoRoot
@@ -837,13 +1035,20 @@ try {
   $null = Update-VersionedFiles -Root $repoRoot -Target $target -CheckOnly
   $null = Update-ReadmeVerification -Root $repoRoot -Target $target -Sha256Upper ('0' * 64) -VtUrl '' -CheckOnly
 
+  $distDir = Join-Path $repoRoot 'dist'
+  $releaseDir = Join-Path $repoRoot 'build\windows\x64\runner\Release'
   $installerName = "Sona-Setup-$($target.Version).exe"
-  $installerPath = Join-Path $repoRoot "dist\$installerName"
+  $installerPath = Join-Path $distDir $installerName
   $checksumPath = "$installerPath.sha256"
-  $combinedNotesPath = Join-Path $repoRoot "dist\release-notes-$($target.Tag).md"
+  $patchName = "Sona-AppPatch-$($target.Version).zip"
+  $patchZipPath = Join-Path $distDir $patchName
+  $patchChecksumPath = "$patchZipPath.sha256"
+  $manifestName = "Sona-Manifest-$($target.Version).json"
+  $manifestPath = Join-Path $distDir $manifestName
+  $combinedNotesPath = Join-Path $distDir "release-notes-$($target.Tag).md"
 
   if ($DryRun) {
-    Write-Step 'DRY-RUN Execution Plan (no files modified, nothing uploaded or pushed)'
+    Write-Step 'DRY-RUN Execution Plan (no git-tracked files modified, nothing uploaded or pushed)'
     Write-Host "  1. Sync version -> $($target.Version) (pubspec: $($target.PubspecVer)) across:"
     Write-Host '       - pubspec.yaml'
     Write-Host '       - lib\core\update\update_config.dart'
@@ -865,18 +1070,49 @@ try {
     Write-Host "  3. Build Windows release & package installer: $pkgCmd"
     Write-Host "       -> $installerPath"
     Write-Host "  4. Compute SHA-256 checksum -> $checksumPath"
-    Write-Host '  5. Scan via VirusTotal API v3:'
+    Write-Host "  5. Build hybrid fast-patch artifacts:"
+    Write-Host "       -> $patchZipPath"
+    Write-Host "       -> $patchChecksumPath"
+    Write-Host "       -> $manifestPath"
+    Write-Host '  6. Scan full installer via VirusTotal API v3:'
     Write-Host '       - Check GET /api/v3/files/<sha256> first (unless -ForceRescan)'
     Write-Host '       - If > 32 MB: GET /api/v3/files/upload_url -> stream multipart upload'
     Write-Host '       - If <= 32 MB: POST /api/v3/files -> stream multipart upload'
     Write-Host "       - Poll GET /api/v3/analyses/{id} every ${VtPollIntervalSeconds}s (timeout ${VtTimeoutSeconds}s)"
     Write-Host '       - Abort before committing/publishing if malicious > 0'
-    Write-Host '  6. Update README.md links/checksum/VirusTotal URL & write combined release notes:'
+    Write-Host '  7. Update README.md links/checksum/VirusTotal URL & write combined release notes:'
     Write-Host "       -> $combinedNotesPath"
-    Write-Host "  7. Git commit ('Release $($target.Tag)'), annotated tag $($target.Tag), push origin $currentBranch + $($target.Tag)"
+    Write-Host "  8. Git commit ('Release $($target.Tag)'), annotated tag $($target.Tag), push origin $currentBranch + $($target.Tag)"
     $draftFlag = if ($Publish) { '' } else { ' --draft' }
     $preFlag = if ($target.IsPre) { ' --prerelease' } else { '' }
-    Write-Host "  8. gh release create $($target.Tag) `"$installerPath`" `"$checksumPath`" --title `"Sona $($target.Tag)`" --notes-file `"$combinedNotesPath`"$draftFlag$preFlag"
+    Write-Host "  9. gh release create $($target.Tag) `"$installerPath`" `"$checksumPath`" `"$patchZipPath`" `"$patchChecksumPath`" `"$manifestPath`" --title `"Sona $($target.Tag)`" --notes-file `"$combinedNotesPath`"$draftFlag$preFlag"
+
+    $dryPatchResult = $null
+    $dryUpdaterExe = Join-Path $releaseDir 'sona_updater.exe'
+    $drySonaExe = Join-Path $releaseDir 'Sona.exe'
+    if ((Test-Path -LiteralPath $drySonaExe -PathType Leaf) -and (Test-Path -LiteralPath $dryUpdaterExe -PathType Leaf)) {
+      Write-Step 'DRY-RUN Hybrid Patch Artifact Preview (generated into gitignored dist\)'
+      $dryFullSha = '0' * 64
+      $dryFullSize = [int64]0
+      if (Test-Path -LiteralPath $installerPath -PathType Leaf) {
+        $dryFullItem = Get-Item -LiteralPath $installerPath
+        $dryFullSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $installerPath).Hash.ToLowerInvariant()
+        $dryFullSize = [int64]$dryFullItem.Length
+      }
+      $dryPatchResult = Build-HybridPatchArtifacts `
+        -ReleaseDir $releaseDir `
+        -PubspecPath $pubspecPath `
+        -Target $target `
+        -DistDir $distDir `
+        -FullInstallerName $installerName `
+        -FullInstallerSha256Lower $dryFullSha `
+        -FullInstallerSizeBytes $dryFullSize
+      Write-CheckLine -Status 'PASS' -Label $dryPatchResult.PatchName -Detail (Format-Inv '{0:N2} MiB ({1} patch files, {2} runtime files excluded)' @(($dryPatchResult.PatchSizeBytes / 1MB), $dryPatchResult.PatchFileCount, $dryPatchResult.RuntimeFileCount))
+      Write-CheckLine -Status 'PASS' -Label $dryPatchResult.ManifestName -Detail $dryPatchResult.ManifestPath
+    }
+    else {
+      Write-CheckLine -Status 'WARN' -Label 'Hybrid patch dry-run' -Detail 'Skipped generating dist\ patch artifacts because Release bundle (Sona.exe / sona_updater.exe) is not built yet.'
+    }
 
     $previewVt = [PSCustomObject]@{
       Malicious    = 0
@@ -891,7 +1127,11 @@ try {
       -InstallerName $installerName `
       -InstallerSizeBytes 115490000 `
       -Sha256Upper '<COMPUTED-SHA256-UPPERCASE>' `
-      -VtResult $previewVt
+      -VtResult $previewVt `
+      -PatchName $patchName `
+      -PatchSizeBytes $(if ($dryPatchResult) { $dryPatchResult.PatchSizeBytes } else { 6200000 }) `
+      -PatchSha256Upper $(if ($dryPatchResult) { $dryPatchResult.PatchSha256Upper } else { '<COMPUTED-PATCH-SHA256-UPPERCASE>' }) `
+      -ManifestName $manifestName
 
     Write-Step 'DRY-RUN Combined Release Notes Preview'
     Write-Host $previewNotes
@@ -905,7 +1145,7 @@ try {
     else {
       Write-Host "`nAll live-release prerequisites passed." -ForegroundColor Green
     }
-    Write-Host "`nDRY-RUN COMPLETE (zero side effects)." -ForegroundColor Green
+    Write-Host "`nDRY-RUN COMPLETE (zero git-tracked files modified)." -ForegroundColor Green
     exit 0
   }
 
@@ -977,15 +1217,28 @@ try {
   }
 
   # ---------------------------------------------------------------------------
-  # 6. Compute SHA-256 checksum
+  # 6. Compute SHA-256 checksum & build hybrid fast-patch artifacts
   # ---------------------------------------------------------------------------
-  Write-Step 'Computing SHA-256 checksum'
+  Write-Step 'Computing SHA-256 checksum & building hybrid patch artifacts'
   $sha256Upper = (Get-FileHash -Algorithm SHA256 -LiteralPath $installerPath).Hash.ToUpperInvariant()
   $sha256Lower = $sha256Upper.ToLowerInvariant()
   Write-Utf8NoBom -Path $checksumPath -Content ("$sha256Lower  $installerName`n")
   Write-Host (Format-Inv '  Installer : {0} ({1:N2} MiB)' @($installerPath, ($installerItem.Length / 1MB)))
   Write-Host "  SHA-256   : $sha256Upper"
   Write-Host "  Checksum  : $checksumPath"
+
+  $patchResult = Build-HybridPatchArtifacts `
+    -ReleaseDir $releaseDir `
+    -PubspecPath $pubspecPath `
+    -Target $target `
+    -DistDir $distDir `
+    -FullInstallerName $installerName `
+    -FullInstallerSha256Lower $sha256Lower `
+    -FullInstallerSizeBytes ([int64]$installerItem.Length)
+
+  Write-Host (Format-Inv '  Patch ZIP : {0} ({1:N2} MiB, {2} patch files, {3} runtime files)' @($patchResult.PatchZipPath, ($patchResult.PatchSizeBytes / 1MB), $patchResult.PatchFileCount, $patchResult.RuntimeFileCount))
+  Write-Host "  Patch SHA : $($patchResult.PatchSha256Upper)"
+  Write-Host "  Manifest  : $($patchResult.ManifestPath)"
 
   # ---------------------------------------------------------------------------
   # 7. Automated VirusTotal API v3 scan
@@ -1028,7 +1281,11 @@ try {
     -InstallerName $installerName `
     -InstallerSizeBytes $installerItem.Length `
     -Sha256Upper $sha256Upper `
-    -VtResult $vtResult
+    -VtResult $vtResult `
+    -PatchName $patchResult.PatchName `
+    -PatchSizeBytes $patchResult.PatchSizeBytes `
+    -PatchSha256Upper $patchResult.PatchSha256Upper `
+    -ManifestName $patchResult.ManifestName
   Write-Utf8NoBom -Path $combinedNotesPath -Content $combinedNotes
   Write-Host "  Release notes saved: $combinedNotesPath"
 
@@ -1081,6 +1338,9 @@ try {
     'release', 'create', $target.Tag,
     $installerPath,
     $checksumPath,
+    $patchResult.PatchZipPath,
+    $patchResult.PatchChecksumPath,
+    $patchResult.ManifestPath,
     '--title', "Sona $($target.Tag)",
     '--notes-file', $combinedNotesPath
   )
@@ -1113,6 +1373,9 @@ try {
   Write-Host "  GitHub Release : $releaseUrl"
   Write-Host (Format-Inv '  Installer      : {0} ({1:N2} MiB)' @($installerPath, ($installerItem.Length / 1MB)))
   Write-Host "  SHA-256        : $sha256Upper"
+  Write-Host (Format-Inv '  Fast Patch     : {0} ({1:N2} MiB)' @($patchResult.PatchZipPath, ($patchResult.PatchSizeBytes / 1MB)))
+  Write-Host "  Patch SHA-256  : $($patchResult.PatchSha256Upper)"
+  Write-Host "  Manifest       : $($patchResult.ManifestPath)"
   Write-Host "  VirusTotal     : $($vtResult.Score) ($($vtResult.Suspicious) suspicious)"
   Write-Host "  VT Report URL  : $($vtResult.ReportUrl)"
 }

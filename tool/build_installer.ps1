@@ -69,6 +69,11 @@ try {
     throw 'SonaAudioMeter.exe is missing or empty. Rebuild the Windows release.'
   }
 
+  $updater = Join-Path (Split-Path -Parent $releaseExe) 'sona_updater.exe'
+  if (-not (Test-Path -LiteralPath $updater -PathType Leaf) -or (Get-Item -LiteralPath $updater).Length -eq 0) {
+    throw 'sona_updater.exe is missing or empty. Rebuild the Windows release.'
+  }
+
   if (-not $LegacyInno) {
     $dotnet = Get-Command dotnet.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $dotnet) {
@@ -101,6 +106,10 @@ try {
         $entry = $bundle.GetEntry('SonaAudioMeter.exe')
         if (-not $entry -or $entry.Length -ne (Get-Item -LiteralPath $meter).Length) {
           throw 'The installer payload does not contain the Release audio meter.'
+        }
+        $updaterEntry = $bundle.GetEntry('sona_updater.exe')
+        if (-not $updaterEntry -or $updaterEntry.Length -ne (Get-Item -LiteralPath $updater).Length) {
+          throw 'The installer payload does not contain the Release patch updater.'
         }
       }
       finally { $bundle.Dispose() }

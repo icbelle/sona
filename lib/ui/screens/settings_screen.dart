@@ -248,17 +248,30 @@ final class _SettingsScreenState extends State<SettingsScreen> {
       animation: updates,
       builder: (context, _) {
         final release = updates.availableRelease;
+        final effectiveBytes = updates.effectiveDownloadBytes;
+        final sizeLabel = effectiveBytes != null && effectiveBytes > 0
+            ? strings.formatApproxDownloadSize(effectiveBytes)
+            : null;
+        final percent = (updates.downloadProgress * 100).round();
         final status = switch (updates.status) {
           UpdateStatus.idle =>
             updates.isSupported ? null : strings.updateWindowsOnly,
           UpdateStatus.checking => strings.updateChecking,
           UpdateStatus.upToDate => strings.updateUpToDate,
           UpdateStatus.available =>
-            release == null ? null : strings.updateAvailable(release.version),
-          UpdateStatus.downloading => strings.updateDownloading(
-            (updates.downloadProgress * 100).round(),
-          ),
-          UpdateStatus.installing => strings.updateInstalling,
+            release == null
+                ? null
+                : (updates.isPatchEligible && sizeLabel != null
+                      ? strings.updateAvailablePatch(release.version, sizeLabel)
+                      : strings.updateAvailable(release.version)),
+          UpdateStatus.downloading =>
+            updates.isUsingFastPatch && sizeLabel != null
+                ? strings.updateDownloadingPatch(percent, sizeLabel)
+                : strings.updateDownloading(percent),
+          UpdateStatus.installing =>
+            updates.isUsingFastPatch
+                ? strings.updateApplyingPatch
+                : strings.updateInstalling,
           UpdateStatus.error => switch (updates.failure) {
             UpdateFailure.repositoryMissing => strings.updateRepositoryMissing,
             UpdateFailure.download => strings.updateDownloadFailed,
@@ -325,7 +338,7 @@ final class _SettingsScreenState extends State<SettingsScreen> {
                         child: Text(strings.updateNow),
                       ),
                     if (release != null &&
-                        release.releaseNotes.trim().isNotEmpty)
+                        trimInAppReleaseNotes(release.releaseNotes).isNotEmpty)
                       OutlinedButton(
                         onPressed: () => showReleaseNotes(
                           context,

@@ -94,6 +94,7 @@ final class AppState {
     UpdateService? updateService,
     FeedbackService? feedbackService,
     Future<void> Function()? beforeUpdateExit,
+    List<String> launchArgs = const [],
     AudioEngine? audioEngine,
     SyncTransport? syncTransport,
     LyricsService? lyricsService,
@@ -468,6 +469,9 @@ final class AppState {
                     beforeExit: beforeUpdateExit,
                   )
                 : null),
+        settingsStore: effectiveSettingsStore,
+        initialLaunchArgs: launchArgs,
+        beforePatchFlush: () => settings.flushPendingPersistence(),
       ),
       homeRatingsListener: homeRatingsListener,
       queueRatingsListener: queueRatingsListener,
@@ -877,6 +881,7 @@ final class AppState {
         analytics.restoreArtistCache(),
         analytics.restoreAccountListening(),
         feedback.restore(),
+        updates.restore(),
         sync.restore(),
       ]);
       if (_disposed) return;
