@@ -4,6 +4,17 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.4] - 2026-12-23
+
+### Added
+- Hybrid fast-patch update system (`Sona-AppPatch-<version>.zip`, `Sona-Manifest-<version>.json`, and native rollback-safe `sona_updater.exe`): eligible updates download only the ~6 MB app payload instead of the full installer, verify every file's SHA-256 via Windows CNG, clean up stale assets, and automatically roll back if any check fails.
+- Added a **Skip this version** action to the in-app update banner so a specific release stays skipped across restarts while newer future versions still notify normally.
+- Added a post-update confirmation toast and a non-intrusive patch-failure recovery banner with one-click fallback to the full installer.
+
+### Improved
+- Cleaned up the in-app **What's new** dialog by stripping the `Verification & Security` section and everything below it so raw checksum blocks and PowerShell commands stay on GitHub Releases only.
+- Added automatic zero-breakage fallback to the full `Sona-Setup-<version>.exe` installer whenever native runtime DLLs change, the install directory is not writable without elevation, or patch verification fails.
+
 ## [1.0.3] - 2026-12-23
 
 ### Improved
