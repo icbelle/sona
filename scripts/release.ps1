@@ -488,29 +488,83 @@ function Invoke-VirusTotalScan {
     }
 
     Write-Host (Format-Inv '  Uploading {0} ({1:F2} MiB) to VirusTotal...' @($fileInfo.Name, ($sizeBytes / 1MB)))
-    $fileStream = [System.IO.File]::OpenRead($FilePath)
-    $multipart = New-Object System.Net.Http.MultipartFormDataContent
-    $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, $uploadUrl)
-    try {
-      $req.Headers.Add('x-apikey', $ApiKey)
-      $req.Headers.Add('Accept', 'application/json')
-      $streamContent = New-Object System.Net.Http.StreamContent($fileStream)
-      $streamContent.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('application/octet-stream')
-      $multipart.Add($streamContent, 'file', $fileInfo.Name)
-      $req.Content = $multipart
+    # Use unbuffered HttpWebRequest with an explicit Content-Length and clean
+    # unquoted multipart boundary: VirusTotal's App Engine large-file endpoint
+    # rejects chunked transfer-encoding and .NET MultipartFormDataContent's
+    # quoted boundary / RFC-5987 filename* headers with HTTP 400.
+    $boundary = '----SonaVtUpload' + [Guid]::NewGuid().ToString('N')
+    $headerText = "--$boundary`r`n" +
+      "Content-Disposition: form-data; name=`"file`"; filename=`"$($fileInfo.Name)`"`r`n" +
+      "Content-Type: application/octet-stream`r`n`r`n"
+    $footerText = "`r`n--$boundary--`r`n"
+    $headerBytes = [System.Text.Encoding]::ASCII.GetBytes($headerText)
+    $footerBytes = [System.Text.Encoding]::ASCII.GetBytes($footerText)
 
-      $uploadResp = $client.SendAsync($req).GetAwaiter().GetResult()
-      $uploadStatus = [int]$uploadResp.StatusCode
-      $uploadBody = $uploadResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-      $uploadResp.Dispose()
-      if ($uploadStatus -lt 200 -or $uploadStatus -ge 300) {
-        throw "VirusTotal upload failed (HTTP $uploadStatus): $uploadBody"
+    $webReq = [System.Net.HttpWebRequest]([System.Net.WebRequest]::Create($uploadUrl))
+    $webReq.Method = 'POST'
+    $webReq.Timeout = 15 * 60 * 1000
+    $webReq.ReadWriteTimeout = 15 * 60 * 1000
+    $webReq.AllowWriteStreamBuffering = $false
+    $webReq.SendChunked = $false
+    $webReq.Headers.Add('x-apikey', $ApiKey)
+    $webReq.Accept = 'application/json'
+    $webReq.ContentType = "multipart/form-data; boundary=$boundary"
+    $webReq.ContentLength = [int64]$headerBytes.Length + [int64]$sizeBytes + [int64]$footerBytes.Length
+
+    $fileStream = [System.IO.File]::OpenRead($FilePath)
+    try {
+      $reqStream = $webReq.GetRequestStream()
+      try {
+        $reqStream.Write($headerBytes, 0, $headerBytes.Length)
+        $fileStream.CopyTo($reqStream, 1048576)
+        $reqStream.Write($footerBytes, 0, $footerBytes.Length)
+        $reqStream.Flush()
+      }
+      finally {
+        $reqStream.Dispose()
       }
     }
     finally {
-      $req.Dispose()
-      $multipart.Dispose()
       $fileStream.Dispose()
+    }
+
+    $uploadStatus = 0
+    $uploadBody = ''
+    try {
+      $webResp = [System.Net.HttpWebResponse]$webReq.GetResponse()
+      try {
+        $uploadStatus = [int]$webResp.StatusCode
+        $reader = New-Object System.IO.StreamReader($webResp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+        try {
+          $uploadBody = $reader.ReadToEnd()
+        }
+        finally {
+          $reader.Dispose()
+        }
+      }
+      finally {
+        $webResp.Dispose()
+      }
+    }
+    catch [System.Net.WebException] {
+      $errResp = $_.Exception.Response
+      if ($errResp -is [System.Net.HttpWebResponse]) {
+        $uploadStatus = [int]$errResp.StatusCode
+        $reader = New-Object System.IO.StreamReader($errResp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+        try {
+          $uploadBody = $reader.ReadToEnd()
+        }
+        finally {
+          $reader.Dispose()
+          $errResp.Dispose()
+        }
+      }
+      else {
+        throw
+      }
+    }
+    if ($uploadStatus -lt 200 -or $uploadStatus -ge 300) {
+      throw "VirusTotal upload failed (HTTP $uploadStatus): $uploadBody"
     }
 
     $uploadParsed = $uploadBody | ConvertFrom-Json
