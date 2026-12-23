@@ -73,6 +73,8 @@ final class MpvAudioEngine implements AudioEngine {
   Duration _lastPosition = Duration.zero;
   bool _openingFresh = false;
   bool _advancingManually = false;
+  String? _lastFatalOpenLog;
+  bool _emittedOpenError = false;
 
   @override
   int get instanceId => _instanceId;
@@ -299,6 +301,7 @@ final class MpvAudioEngine implements AudioEngine {
         if (cleaned.isEmpty) return;
         if (cleaned.toLowerCase().startsWith('failed to open')) {
           _activePlaylistIndex = -1;
+          _emittedOpenError = true;
         }
         _recordLog('[mpv:error] $cleaned');
         if (!_errorController.isClosed) {
@@ -334,13 +337,37 @@ final class MpvAudioEngine implements AudioEngine {
         lowerText.contains('tcp') ||
         lowerText.contains('lavfi') ||
         lowerText.contains('filter') ||
-        lowerText.contains('403');
+        lowerText.contains('403') ||
+        lowerText.startsWith('opening failed or was aborted:');
 
     if (!isErrorOrWarn && !isRelevantDiagnostic) {
       return;
     }
 
     _recordLog('[mpv:$level/$prefix] $text');
+
+    if ((level == 'error' || level == 'fatal') &&
+        (prefix == 'ffmpeg' ||
+            prefix == 'lavf' ||
+            lowerText.contains('mbedtls') ||
+            lowerText.contains('tls:'))) {
+      _lastFatalOpenLog = text;
+    }
+
+    if (prefix == 'cplayer' &&
+        lowerText.startsWith('opening failed or was aborted:') &&
+        !_openingFresh &&
+        !_emittedOpenError &&
+        _activePlaylistIndex >= 0) {
+      _emittedOpenError = true;
+      _activePlaylistIndex = -1;
+      final detail = _lastFatalOpenLog != null && _lastFatalOpenLog!.isNotEmpty
+          ? '${_lastFatalOpenLog!} ($text)'
+          : text;
+      if (!_errorController.isClosed) {
+        _errorController.add(detail);
+      }
+    }
   }
 
   void _recordLog(String line) {
@@ -449,6 +476,8 @@ final class MpvAudioEngine implements AudioEngine {
   }) async {
     final player = await _ensurePlayer();
     _openingFresh = true;
+    _lastFatalOpenLog = null;
+    _emittedOpenError = false;
     try {
       final effectiveStart =
           (startPosition != null && startPosition > Duration.zero)
@@ -528,6 +557,8 @@ final class MpvAudioEngine implements AudioEngine {
     }
 
     _advancingManually = true;
+    _lastFatalOpenLog = null;
+    _emittedOpenError = false;
     try {
       final nextMedia = medias[nextIndex];
       _activePlaylistIndex = nextIndex;

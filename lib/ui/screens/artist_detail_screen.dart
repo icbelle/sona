@@ -345,7 +345,9 @@ final class ArtistDetailScreen extends StatelessWidget {
                           if (!ok && context.mounted) {
                             AppToastHost.show(
                               context,
-                              message: strings.writeFailure,
+                              message:
+                                  appState.library.lastFollowError ??
+                                  strings.writeFailure,
                             );
                           }
                         },

@@ -772,7 +772,13 @@ class _Cards extends State<_ContextCards> {
       busy = false;
       if (ok) following = value;
     });
-    if (!ok) AppToastHost.show(context, message: widget.strings.writeFailure);
+    if (!ok) {
+      AppToastHost.show(
+        context,
+        message:
+            widget.app.library.lastFollowError ?? widget.strings.writeFailure,
+      );
+    }
   }
 
   Widget box(Widget child, {Key? key}) => Container(

@@ -9,6 +9,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:ytmusic_client/core/config/client_identity.dart';
@@ -37,6 +38,87 @@ final class PlayerAdapter {
   static const Duration videoProbeTimeout = Duration(seconds: 4);
   static const Duration hlsManifestProbeTimeout = Duration(seconds: 8);
   static const Duration _videoCacheTtl = Duration(minutes: 25);
+  static final RegExp _safeGoogleVideoHostRegex = RegExp(
+    r'^[a-z0-9.-]+\.googlevideo\.com$',
+    caseSensitive: false,
+  );
+
+  /// Derives secondary Google CDN fallback URIs from YouTube's `mn` (machine
+  /// name list, e.g. `sn-local-isp,sn-google-edge`) and `fallback_host` query
+  /// parameters. Allows automatic failover away from broken ISP-local GGC
+  /// caches (e.g. TLS handshake failures) to Google's regional edge servers.
+  static List<Uri> buildFallbackCdnUris(Uri primaryUri) {
+    final primaryHost = primaryUri.host.trim();
+    final primaryLower = primaryHost.toLowerCase();
+    if (!primaryLower.endsWith('.googlevideo.com')) {
+      return const [];
+    }
+
+    final candidates = <Uri>[];
+    final seenHosts = <String>{primaryLower};
+
+    void tryAddHost(String rawHost) {
+      final host = rawHost.trim();
+      final lower = host.toLowerCase();
+      if (host.isEmpty ||
+          !_safeGoogleVideoHostRegex.hasMatch(host) ||
+          !seenHosts.add(lower)) {
+        return;
+      }
+      candidates.add(primaryUri.replace(host: host));
+    }
+
+    final fallbackHostParam = primaryUri.queryParameters['fallback_host'];
+    if (fallbackHostParam != null && fallbackHostParam.trim().isNotEmpty) {
+      tryAddHost(fallbackHostParam);
+    }
+
+    final mnRaw = primaryUri.queryParameters['mn'];
+    if (mnRaw != null && mnRaw.isNotEmpty) {
+      final nodes = mnRaw
+          .split(',')
+          .map((n) => n.trim())
+          .where((n) => n.isNotEmpty)
+          .toList(growable: false);
+      if (nodes.length >= 2) {
+        final primaryNode = nodes.first;
+        if (primaryHost.contains(primaryNode)) {
+          for (final secondary in nodes.skip(1)) {
+            if (secondary == primaryNode) continue;
+            tryAddHost(primaryHost.replaceFirst(primaryNode, secondary));
+          }
+        }
+      }
+    }
+
+    return List<Uri>.unmodifiable(candidates);
+  }
+
+  /// Extracts `playback_host` or `hls_chunk_host` from a path-encoded YouTube
+  /// HLS manifest URI (e.g. `.../playback_host/rr1---sn-...googlevideo.com/...`).
+  static String? extractHlsPlaybackHost(Uri hlsUri) {
+    final segments = hlsUri.pathSegments;
+    for (var i = 0; i + 1 < segments.length; i++) {
+      if (segments[i] == 'playback_host' || segments[i] == 'hls_chunk_host') {
+        final host = Uri.decodeComponent(segments[i + 1]).trim();
+        if (host.isNotEmpty) return host;
+      }
+    }
+    return null;
+  }
+
+  /// Returns `true` when [error] is a TLS/SSL handshake failure during probing.
+  static bool isTlsProbeError(Object error) {
+    if (error is HandshakeException || error is TlsException) return true;
+    final lower = error.toString().toLowerCase();
+    return lower.contains('handshakeexception') ||
+        lower.contains('tlsexception') ||
+        lower.contains('decode_error') ||
+        lower.contains('tls13_client') ||
+        lower.contains('ssl_handshake') ||
+        lower.contains('mbedtls') ||
+        lower.contains('certificate');
+  }
 
   final InnerTubeClient _client;
   final String Function() _cpnGenerator;
@@ -265,6 +347,8 @@ final class PlayerAdapter {
         verifyReachability ?? _client.config.verifyStreamReachability;
 
     final logs = <String>[];
+    final failedTlsHosts = <String>{};
+    var sawTlsFailure = false;
     InnerTubeAuthException? lastAuthFailure;
     InnerTubeException? lastOtherFailure;
     PlaybackTrackingInfo? authenticatedTracking;
@@ -425,6 +509,15 @@ final class PlayerAdapter {
           final deferVideoToHlsClient = candidate.sendAuthCookies;
 
           if (isHlsFormat(fmt)) {
+            final playbackHost = extractHlsPlaybackHost(uri);
+            if (playbackHost != null &&
+                failedTlsHosts.contains(playbackHost.toLowerCase())) {
+              logs.add(
+                '[probe] ${candidate.clientName} hlsManifestUrl skipped '
+                '(playback_host=$playbackHost already failed TLS handshake)',
+              );
+              continue;
+            }
             final hlsStatus = await _client.probeStreamUrl(
               uri,
               headers: streamHeaders,
@@ -502,142 +595,185 @@ final class PlayerAdapter {
               candidateVideoStreams.isNotEmpty &&
               !candidateVideoStreams.first.isHls;
 
-          final startProbeFuture = _client.probeStreamUrl(
-            uri,
-            headers: streamHeaders,
-            rangeHeader: 'bytes=0-',
-          );
-          final midProbeFuture = needsMidProbe
-              ? _client
-                    .probeStreamUrl(
-                      uri,
-                      headers: streamHeaders,
-                      rangeHeader: midFileProbeRange,
-                    )
-                    .catchError((_) => 0)
-              : null;
-          final directVideoProbeFuture = shouldParallelProbeDirectVideo
-              ? _probeVideoCandidates(
-                  candidateVideoStreams,
-                  headers: streamHeaders,
-                  allowSquare: false,
-                  skipDirectWhenHlsPresent: preferHls,
-                  verifyUnboundedRange: candidate.clientName != 'VISIONOS',
-                ).catchError((_) => null)
-              : null;
+          final probeTargets = <({Uri uri, bool isFallback})>[
+            if (!failedTlsHosts.contains(uri.host.toLowerCase()))
+              (uri: uri, isFallback: false),
+            for (final fb in buildFallbackCdnUris(uri))
+              if (!failedTlsHosts.contains(fb.host.toLowerCase()))
+                (uri: fb, isFallback: true),
+          ];
 
-          int status;
-          var usedBoundedStartProbe = false;
-          try {
-            status = await startProbeFuture;
-          } on TimeoutException {
-            // Some antivirus HTTPS scanners or transparent proxies buffer an
-            // unbounded `Range: bytes=0-` response until timeout. Fall back
-            // once to a bounded 64 KB start range while keeping the 512 KB
-            // mid-file check active.
-            usedBoundedStartProbe = true;
-            status = await _client.probeStreamUrl(
-              uri,
+          for (final target in probeTargets) {
+            final targetUri = target.uri;
+            final hostTag = target.isFallback
+                ? ' fallback(${targetUri.host})'
+                : '';
+
+            final startProbeFuture = _client.probeStreamUrl(
+              targetUri,
               headers: streamHeaders,
-              rangeHeader: boundedStartProbeRange,
+              rangeHeader: 'bytes=0-',
             );
-          }
-          final startRangeLabel = usedBoundedStartProbe
-              ? 'Range:$boundedStartProbeRange (timeout fallback)'
-              : 'Range:bytes=0-';
-          if (status == 200 || status == 206) {
-            if (midProbeFuture != null) {
-              final midStatus = await midProbeFuture;
-              if (midStatus != 200 && midStatus != 206) {
-                if (directVideoProbeFuture != null) {
-                  unawaited(directVideoProbeFuture.catchError((_) => null));
+            final midProbeFuture = needsMidProbe
+                ? _client
+                      .probeStreamUrl(
+                        targetUri,
+                        headers: streamHeaders,
+                        rangeHeader: midFileProbeRange,
+                      )
+                      .catchError((_) => 0)
+                : null;
+            final directVideoProbeFuture =
+                (!target.isFallback && shouldParallelProbeDirectVideo)
+                ? _probeVideoCandidates(
+                    candidateVideoStreams,
+                    headers: streamHeaders,
+                    allowSquare: false,
+                    skipDirectWhenHlsPresent: preferHls,
+                    verifyUnboundedRange: candidate.clientName != 'VISIONOS',
+                  ).catchError((_) => null)
+                : null;
+
+            int status;
+            var usedBoundedStartProbe = false;
+            try {
+              try {
+                status = await startProbeFuture;
+              } on TimeoutException {
+                // Some antivirus HTTPS scanners or transparent proxies buffer an
+                // unbounded `Range: bytes=0-` response until timeout. Fall back
+                // once to a bounded 64 KB start range while keeping the 512 KB
+                // mid-file check active.
+                usedBoundedStartProbe = true;
+                status = await _client.probeStreamUrl(
+                  targetUri,
+                  headers: streamHeaders,
+                  rangeHeader: boundedStartProbeRange,
+                );
+              }
+            } catch (e) {
+              if (midProbeFuture != null) {
+                unawaited(midProbeFuture.catchError((_) => 0));
+              }
+              if (directVideoProbeFuture != null) {
+                unawaited(directVideoProbeFuture.catchError((_) => null));
+              }
+              if (isTlsProbeError(e)) {
+                sawTlsFailure = true;
+                failedTlsHosts.add(targetUri.host.toLowerCase());
+              }
+              logs.add(
+                '[probe] ${candidate.clientName} itag=${fmt.itag}$hostTag '
+                'host=${targetUri.host} -> error ($e)',
+              );
+              continue;
+            }
+
+            final startRangeLabel = usedBoundedStartProbe
+                ? 'Range:$boundedStartProbeRange (timeout fallback)'
+                : 'Range:bytes=0-';
+            if (status == 200 || status == 206) {
+              if (midProbeFuture != null) {
+                final midStatus = await midProbeFuture;
+                if (midStatus != 200 && midStatus != 206) {
+                  if (directVideoProbeFuture != null) {
+                    unawaited(directVideoProbeFuture.catchError((_) => null));
+                  }
+                  logs.add(
+                    '[probe] ${candidate.clientName} itag=${fmt.itag} (${fmt.codec})$hostTag '
+                    '$startRangeLabel -> HTTP $status, mid($midFileProbeRange) -> HTTP $midStatus (blocked past 512KB)',
+                  );
+                  continue;
                 }
                 logs.add(
-                  '[probe] ${candidate.clientName} itag=${fmt.itag} (${fmt.codec}) '
-                  '$startRangeLabel -> HTTP $status, mid($midFileProbeRange) -> HTTP $midStatus (blocked past 512KB)',
+                  '[probe] ${candidate.clientName} itag=${fmt.itag} (${fmt.codec})$hostTag '
+                  '$startRangeLabel -> HTTP $status, mid($midFileProbeRange) -> HTTP $midStatus (OK)',
                 );
-                continue;
+              } else {
+                logs.add(
+                  '[probe] ${candidate.clientName} itag=${fmt.itag} (${fmt.codec})$hostTag '
+                  '$startRangeLabel -> HTTP $status (OK)',
+                );
               }
-              logs.add(
-                '[probe] ${candidate.clientName} itag=${fmt.itag} (${fmt.codec}) '
-                '$startRangeLabel -> HTTP $status, mid($midFileProbeRange) -> HTTP $midStatus (OK)',
-              );
-            } else {
-              logs.add(
-                '[probe] ${candidate.clientName} itag=${fmt.itag} (${fmt.codec}) $startRangeLabel -> HTTP $status (OK)',
-              );
-            }
 
-            _preferredClientName = candidate.clientName;
-            _preferredClientSessionRevision = session;
+              _preferredClientName = candidate.clientName;
+              _preferredClientSessionRevision = session;
 
-            final reordered = <AudioFormat>[
-              fmt,
-              for (final other in parsed.audioFormats)
-                if (other != fmt) other,
-            ];
+              final winningFmt = target.isFallback
+                  ? fmt.copyWith(url: targetUri.toString())
+                  : fmt;
+              final reordered = <AudioFormat>[
+                winningFmt,
+                for (final other in parsed.audioFormats)
+                  if (other != fmt) other,
+              ];
 
-            String? verifiedVideoUrl;
-            Map<String, String> verifiedVideoHeaders = const {};
-            var videoProbePending = false;
-            if (hasValidCachedVideo) {
-              verifiedVideoUrl = cachedVideo.url;
-              verifiedVideoHeaders = cachedVideo.url != null
-                  ? cachedVideo.headers
-                  : const {};
-            } else if (directVideoProbeFuture != null) {
-              verifiedVideoUrl = await directVideoProbeFuture;
-              if (verifiedVideoUrl != null) {
-                verifiedVideoHeaders = streamHeaders;
-                _videoStreamCache[videoId] = (
-                  url: verifiedVideoUrl,
-                  headers: streamHeaders,
-                  expiresAt: _now().toUtc().add(_videoCacheTtl),
-                );
+              String? verifiedVideoUrl;
+              Map<String, String> verifiedVideoHeaders = const {};
+              var videoProbePending = false;
+              if (hasValidCachedVideo) {
+                verifiedVideoUrl = cachedVideo.url;
+                verifiedVideoHeaders = cachedVideo.url != null
+                    ? cachedVideo.headers
+                    : const {};
+              } else if (directVideoProbeFuture != null) {
+                verifiedVideoUrl = await directVideoProbeFuture;
+                if (verifiedVideoUrl != null) {
+                  verifiedVideoHeaders = streamHeaders;
+                  _videoStreamCache[videoId] = (
+                    url: verifiedVideoUrl,
+                    headers: streamHeaders,
+                    expiresAt: _now().toUtc().add(_videoCacheTtl),
+                  );
+                } else if (candidateVideoStreams.isNotEmpty) {
+                  videoProbePending = true;
+                }
               } else if (candidateVideoStreams.isNotEmpty) {
+                // Defer HLS manifest fetch/variant selection (typically 500–1500ms)
+                // or cross-client VISIONOS HLS lookup to the background so audio
+                // starts immediately without stalling.
                 videoProbePending = true;
+                if (!deferVideoToHlsClient) {
+                  _scheduleBackgroundVideoProbe(
+                    videoId,
+                    candidateVideoStreams,
+                    headers: streamHeaders,
+                    skipDirectWhenHlsPresent: preferHls,
+                    verifyUnboundedRange: candidate.clientName != 'VISIONOS',
+                  );
+                }
               }
-            } else if (candidateVideoStreams.isNotEmpty) {
-              // Defer HLS manifest fetch/variant selection (typically 500–1500ms)
-              // or cross-client VISIONOS HLS lookup to the background so audio
-              // starts immediately without stalling.
-              videoProbePending = true;
-              if (!deferVideoToHlsClient) {
-                _scheduleBackgroundVideoProbe(
-                  videoId,
-                  candidateVideoStreams,
-                  headers: streamHeaders,
-                  skipDirectWhenHlsPresent: preferHls,
-                  verifyUnboundedRange: candidate.clientName != 'VISIONOS',
-                );
-              }
+
+              return parsed.copyWith(
+                audioFormats: List.unmodifiable(reordered),
+                playbackTracking: effectiveTracking,
+                resolvedByClient: candidate.clientName,
+                httpHeaders: streamHeaders,
+                resolutionLogs: List.unmodifiable(logs),
+                videoStreamUrl: verifiedVideoUrl,
+                videoHttpHeaders: verifiedVideoHeaders,
+                clearVideoStream: verifiedVideoUrl == null,
+                videoProbePending: videoProbePending,
+              );
             }
 
-            return parsed.copyWith(
-              audioFormats: List.unmodifiable(reordered),
-              playbackTracking: effectiveTracking,
-              resolvedByClient: candidate.clientName,
-              httpHeaders: streamHeaders,
-              resolutionLogs: List.unmodifiable(logs),
-              videoStreamUrl: verifiedVideoUrl,
-              videoHttpHeaders: verifiedVideoHeaders,
-              clearVideoStream: verifiedVideoUrl == null,
-              videoProbePending: videoProbePending,
+            if (midProbeFuture != null) {
+              unawaited(midProbeFuture.catchError((_) => 0));
+            }
+            if (directVideoProbeFuture != null) {
+              unawaited(directVideoProbeFuture.catchError((_) => null));
+            }
+
+            final detail = 'HTTP $status';
+            logs.add(
+              '[probe] ${candidate.clientName} itag=${fmt.itag} (${fmt.codec})$hostTag -> $detail',
             );
           }
-
-          if (midProbeFuture != null) {
-            unawaited(midProbeFuture.catchError((_) => 0));
-          }
-          if (directVideoProbeFuture != null) {
-            unawaited(directVideoProbeFuture.catchError((_) => null));
-          }
-
-          final detail = 'HTTP $status';
-          logs.add(
-            '[probe] ${candidate.clientName} itag=${fmt.itag} (${fmt.codec}) -> $detail',
-          );
         } catch (e) {
+          if (isTlsProbeError(e)) {
+            sawTlsFailure = true;
+            failedTlsHosts.add(uri.host.toLowerCase());
+          }
           logs.add(
             '[probe] ${candidate.clientName} itag=${fmt.itag} -> error ($e)',
           );
@@ -654,6 +790,13 @@ final class PlayerAdapter {
     final summary = logs.isEmpty
         ? 'no candidates configured'
         : logs.join(' | ');
+    if (sawTlsFailure) {
+      throw InnerTubeNetworkException(
+        'TLS handshake failed while connecting to YouTube media servers. '
+        'Check DPI tools (such as GoodbyeDPI/Zapret), VPN/proxy settings, '
+        'or antivirus HTTPS scanning, then try again. [$summary]',
+      );
+    }
     if (lastAuthFailure != null &&
         (lastOtherFailure == null ||
             logs.any(

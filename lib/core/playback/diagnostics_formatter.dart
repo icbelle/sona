@@ -6,7 +6,7 @@
 library;
 
 final RegExp _googleVideoUrlRegex = RegExp(
-  r'https://[^\s]+\.googlevideo\.com/videoplayback\?[^\s]+',
+  r'''https://[^\s'"\)\]>]+\.googlevideo\.com/[^\s'"\)\]>]+''',
   caseSensitive: false,
 );
 
@@ -35,10 +35,39 @@ String sanitizeDiagnosticLine(String raw) {
 
   cleaned = cleaned.replaceAllMapped(_googleVideoUrlRegex, (match) {
     final uri = Uri.tryParse(match.group(0)!);
-    if (uri == null) return 'https://googlevideo.com/videoplayback?...';
-    final itag = uri.queryParameters['itag'] ?? '?';
-    final client = uri.queryParameters['c'] ?? '?';
-    return 'https://${uri.host}/videoplayback?itag=$itag&c=$client&...';
+    if (uri == null) return 'https://googlevideo.com/...';
+    final path = uri.path;
+    if (uri.hasQuery && path.contains('videoplayback')) {
+      final itag = uri.queryParameters['itag'] ?? '?';
+      final client = uri.queryParameters['c'] ?? '?';
+      return 'https://${uri.host}/videoplayback?itag=$itag&c=$client&...';
+    }
+    final segments = uri.pathSegments;
+    String? pathParam(String key) {
+      for (var i = 0; i + 1 < segments.length; i++) {
+        if (segments[i] == key) {
+          return Uri.decodeComponent(segments[i + 1]);
+        }
+      }
+      return null;
+    }
+
+    final itag = pathParam('itag');
+    final playbackHost =
+        pathParam('playback_host') ?? pathParam('hls_chunk_host');
+    final prefix = path.startsWith('/api/manifest/hls_variant')
+        ? '/api/manifest/hls_variant'
+        : path.startsWith('/api/manifest/hls_playlist')
+        ? '/api/manifest/hls_playlist'
+        : path.startsWith('/videoplayback')
+        ? '/videoplayback'
+        : '/media';
+    final details = <String>[
+      if (itag != null && itag.isNotEmpty) 'itag=$itag',
+      if (playbackHost != null && playbackHost.isNotEmpty) 'host=$playbackHost',
+    ];
+    final suffix = details.isEmpty ? '...' : '${details.join('&')}&...';
+    return 'https://${uri.host}$prefix/$suffix';
   });
 
   cleaned = cleaned.replaceAllMapped(
@@ -62,6 +91,15 @@ String summarizeDownloadFailure(String? rawError) {
       lower.contains('sign in') ||
       lower.contains('login_required')) {
     return 'Sign in required';
+  }
+  if (lower.contains('handshakeexception') ||
+      lower.contains('tlsexception') ||
+      lower.contains('tls handshake') ||
+      lower.contains('decode_error') ||
+      lower.contains('tls13_client') ||
+      lower.contains('mbedtls') ||
+      lower.contains('ssl_handshake')) {
+    return 'TLS handshake failed (check DPI/antivirus)';
   }
   if (lower.contains('hls-only')) {
     return 'HLS-only stream (not downloadable)';

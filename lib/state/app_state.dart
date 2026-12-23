@@ -354,6 +354,7 @@ final class AppState {
       browseAdapter: browseAdapter,
       onTrackDisliked: (track) => queue.handleTrackDisliked(track.videoId),
       resolveArtistProfile: searchAdapter.resolveArtistProfile,
+      onDiagnosticLog: playback.recordDiagnosticLog,
       settingsStore: effectiveSettingsStore,
       playOrEnqueueTracks:
           (tracks, {required bool enqueueOnly, String? sourceLabel}) async {

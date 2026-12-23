@@ -387,24 +387,188 @@ final class BrowseAdapter {
     return result['error'] == null && result['status'] == 'STATUS_SUCCEEDED';
   }
 
-  Future<bool> subscribe(ArtistPage artist, bool enabled) async {
-    final id = artist.channelId ?? artist.browseId;
-    if (!id.startsWith('UC')) return false;
-    final result = await _client.post(
-      enabled ? 'subscription/subscribe' : 'subscription/unsubscribe',
-      {
-        'channelIds': [id],
-      },
-    );
-    if (result['error'] != null) return false;
-    for (final raw in asJsonList(result['actions'])) {
-      final action = asJsonMap(asJsonMap(raw)?['updateSubscribeButtonAction']);
-      if (action?['channelId'] == id && action?['subscribed'] is bool) {
-        return action!['subscribed'] == enabled;
+  /// Normalizes YouTube Music artist channel IDs (`MPLAUC...` -> `UC...`).
+  static String normalizeArtistChannelId(String? rawId) {
+    final clean = (rawId ?? '').trim();
+    if (clean.startsWith('MPLAUC')) {
+      return clean.substring(4);
+    }
+    return clean;
+  }
+
+  /// Interprets a `subscription/subscribe` or `subscription/unsubscribe` response
+  /// from YouTube Music (`WEB_REMIX`) or YouTube (`WEB`).
+  ///
+  /// Returns `true` on explicit confirmation, `false` on explicit rejection,
+  /// or `null` when the payload is indeterminate (e.g. an empty `{}` body) and
+  /// requires a follow-up `fetchArtistPage` check. Throws [InnerTubeAuthException]
+  /// when YouTube returns a blocking sign-in or YouTube-channel-creation popup.
+  static bool? interpretSubscribeResponse(
+    Map<String, dynamic> result, {
+    required String channelId,
+    required bool enabled,
+    void Function(String line)? onDiagnosticLog,
+  }) {
+    if (result['error'] != null) {
+      onDiagnosticLog?.call('[artist:follow] error field present in response');
+      return false;
+    }
+
+    final allActions = <dynamic>[
+      ...asJsonList(result['actions']),
+      ...asJsonList(result['onResponseReceivedActions']),
+      ...asJsonList(result['onResponseReceivedEndpoints']),
+    ];
+
+    var sawSuccessToast = false;
+    bool? explicitButtonState;
+
+    for (final raw in allActions) {
+      final entry = asJsonMap(raw);
+      if (entry == null) continue;
+
+      final updateBtn =
+          asJsonMap(entry['updateSubscribeButtonAction']) ??
+          asJsonMap(entry['updateSubscribeButtonCommand']);
+      if (updateBtn != null && updateBtn['subscribed'] is bool) {
+        final actionChannelId = asNonEmptyString(updateBtn['channelId']);
+        if (actionChannelId == null || actionChannelId == channelId) {
+          explicitButtonState = updateBtn['subscribed'] as bool;
+        }
+      }
+
+      final openPopup = asJsonMap(entry['openPopupAction']);
+      if (openPopup != null) {
+        final popup = asJsonMap(openPopup['popup']);
+        final popupKeys = popup?.keys.join(',') ?? 'unknown';
+        final lowerPopup = (popup?.toString() ?? '').toLowerCase();
+        if (lowerPopup.contains('channelcreation') ||
+            lowerPopup.contains('createchannel') ||
+            lowerPopup.contains('create a channel')) {
+          onDiagnosticLog?.call(
+            '[artist:follow] blocked by YouTube channel creation popup ($popupKeys)',
+          );
+          throw const InnerTubeAuthException(
+            'Create a YouTube channel on music.youtube.com first to follow artists.',
+          );
+        }
+        if (lowerPopup.contains('signinendpoint') ||
+            lowerPopup.contains('session has expired') ||
+            lowerPopup.contains('sign in to subscribe')) {
+          onDiagnosticLog?.call(
+            '[artist:follow] blocked by sign-in popup ($popupKeys)',
+          );
+          throw const InnerTubeAuthException(
+            'YouTube Music session expired. Sign in again to follow artists.',
+          );
+        }
+        onDiagnosticLog?.call(
+          '[artist:follow] unexpected openPopupAction ($popupKeys)',
+        );
+        return false;
+      }
+
+      final toastAction = asJsonMap(entry['addToToastAction']);
+      if (toastAction != null) {
+        final item = asJsonMap(toastAction['item']);
+        final textRenderer = asJsonMap(item?['notificationTextRenderer']);
+        final actionRenderer = asJsonMap(item?['notificationActionRenderer']);
+        if (textRenderer?['failureResponseText'] != null ||
+            actionRenderer?['failureResponseText'] != null) {
+          final failText =
+              extractRunsText(textRenderer?['failureResponseText']) ??
+              extractRunsText(actionRenderer?['failureResponseText']) ??
+              'failureResponseText';
+          onDiagnosticLog?.call('[artist:follow] failure toast: $failText');
+          return false;
+        }
+        final toastText =
+            extractRunsText(textRenderer?['successResponseText']) ??
+            extractRunsText(actionRenderer?['responseText']);
+        if (toastText != null && toastText.isNotEmpty) {
+          if (RegExp(
+            r"couldn'?t|unable|error|failed|something went wrong|try again|cannot|limit",
+            caseSensitive: false,
+          ).hasMatch(toastText)) {
+            onDiagnosticLog?.call('[artist:follow] error toast: $toastText');
+            return false;
+          }
+          sawSuccessToast = true;
+        }
       }
     }
+
+    if (explicitButtonState != null) {
+      return explicitButtonState == enabled;
+    }
+    if (sawSuccessToast) {
+      return true;
+    }
+    if (enabled && result['newNotificationButton'] != null) {
+      return true;
+    }
+    if (result['timestamp'] is Map) {
+      return true;
+    }
+    return null;
+  }
+
+  Future<bool> subscribe(
+    ArtistPage artist,
+    bool enabled, {
+    void Function(String line)? onDiagnosticLog,
+  }) async {
+    final id = normalizeArtistChannelId(artist.channelId ?? artist.browseId);
+    if (!id.startsWith('UC')) {
+      onDiagnosticLog?.call(
+        '[artist:follow] non-UC channel id (channelId=${artist.channelId}, browseId=${artist.browseId})',
+      );
+      return false;
+    }
+    final endpoint = enabled
+        ? 'subscription/subscribe'
+        : 'subscription/unsubscribe';
+    final params = enabled ? artist.subscribeParams : artist.unsubscribeParams;
+    final body = <String, dynamic>{
+      'channelIds': [id],
+      if (params != null && params.isNotEmpty) 'params': params,
+    };
+
+    Map<String, dynamic> result;
+    try {
+      result = await _client.post(endpoint, body);
+    } on InnerTubeNetworkException catch (e) {
+      if (e.statusCode == 400 && params != null && params.isNotEmpty) {
+        onDiagnosticLog?.call(
+          '[artist:follow] $endpoint HTTP 400 with params; retrying without params',
+        );
+        result = await _client.post(endpoint, {
+          'channelIds': [id],
+        });
+      } else {
+        rethrow;
+      }
+    }
+
+    final interpreted = interpretSubscribeResponse(
+      result,
+      channelId: id,
+      enabled: enabled,
+      onDiagnosticLog: onDiagnosticLog,
+    );
+    if (interpreted != null) {
+      return interpreted;
+    }
+
     final updated = await fetchArtistPage(artist.browseId);
-    return updated.subscribed == enabled;
+    final matched = updated.subscribed == enabled;
+    if (!matched) {
+      onDiagnosticLog?.call(
+        '[artist:follow] $endpoint returned indeterminate keys=${result.keys.join(",")} '
+        'and refreshed browse subscribed=${updated.subscribed} (expected $enabled)',
+      );
+    }
+    return matched;
   }
 
   /// Fetches the signed-in Google/YouTube Music account display name and avatar via
@@ -524,23 +688,43 @@ final class BrowseAdapter {
 
     // Subscriber / monthly-listener subtitle
     String? subtitle = extractRunsText(header?['monthlyListenerCount']);
-    // Different YouTube Music clients nest this control in the header action bar.
-    Map<String, dynamic>? subscription(Object? node) {
+    Map<String, dynamic>? findNestedMap(Object? node, String targetKey) {
       if (node is Map) {
-        final renderer = asJsonMap(node['subscribeButtonRenderer']);
-        if (renderer != null) return renderer;
-        return subscription(node.values);
+        final direct = asJsonMap(node[targetKey]);
+        if (direct != null) return direct;
+        return findNestedMap(node.values, targetKey);
       }
       if (node is Iterable) {
         for (final item in node) {
-          final found = subscription(item);
+          final found = findNestedMap(item, targetKey);
           if (found != null) return found;
         }
       }
       return null;
     }
 
-    final subBtn = subscription(headerMap);
+    final subBtn = findNestedMap(headerMap, 'subscribeButtonRenderer');
+    final subscribeEndpoint = findNestedMap(subBtn, 'subscribeEndpoint');
+    final unsubscribeEndpoint = findNestedMap(subBtn, 'unsubscribeEndpoint');
+    String? firstChannelId(Map<String, dynamic>? endpoint) {
+      for (final raw in asJsonList(endpoint?['channelIds'])) {
+        final normalized = normalizeArtistChannelId(raw?.toString());
+        if (normalized.startsWith('UC')) return normalized;
+      }
+      return null;
+    }
+
+    final subBtnChannelId = normalizeArtistChannelId(
+      asNonEmptyString(subBtn?['channelId']),
+    );
+    final parsedChannelId =
+        firstChannelId(subscribeEndpoint) ??
+        firstChannelId(unsubscribeEndpoint) ??
+        (subBtnChannelId.isNotEmpty ? subBtnChannelId : null) ??
+        (browseId.startsWith('MPLAUC') ? browseId.substring(4) : null);
+    final subscribeParams = asNonEmptyString(subscribeEndpoint?['params']);
+    final unsubscribeParams = asNonEmptyString(unsubscribeEndpoint?['params']);
+
     if (subtitle == null || subtitle.isEmpty) {
       subtitle =
           extractRunsText(subBtn?['longSubscriberCountText']) ??
@@ -630,7 +814,9 @@ final class BrowseAdapter {
       subscribed: subBtn?['subscribed'] is bool
           ? subBtn!['subscribed'] as bool
           : null,
-      channelId: asNonEmptyString(subBtn?['channelId']),
+      channelId: parsedChannelId,
+      subscribeParams: subscribeParams,
+      unsubscribeParams: unsubscribeParams,
       browseId: browseId,
       name: name,
       subtitle: subtitle,

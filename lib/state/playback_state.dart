@@ -1716,7 +1716,12 @@ final class PlaybackState extends ChangeNotifier {
     // 3. Unrecoverable failure: transition strictly to PlaybackPhase.error.
     await _analyticsTracker?.onStop(isError: true);
     if (!isCurrent()) return;
-    final failure = EngineFailure(errorMessage);
+    final userError = hasTlsFailure
+        ? 'TLS handshake failed while connecting to YouTube media servers. '
+              'Check DPI tools (such as GoodbyeDPI/Zapret), VPN/proxy settings, '
+              'or antivirus HTTPS scanning, then try again.'
+        : errorMessage;
+    final failure = EngineFailure(userError);
     unawaited(_engine.pause().catchError((_) {}));
     _snapshot = _snapshot.copyWith(
       phase: PlaybackPhase.error,

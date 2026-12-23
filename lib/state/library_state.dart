@@ -10,6 +10,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:ytmusic_client/core/config/settings_store.dart';
 import 'package:ytmusic_client/core/innertube/browse_adapter.dart';
+import 'package:ytmusic_client/core/innertube/innertube_client.dart';
 import 'package:ytmusic_client/state/commands.dart';
 import 'package:ytmusic_client/state/models/models.dart';
 
@@ -18,6 +19,7 @@ final class LibraryState extends ChangeNotifier {
     required this._browseAdapter,
     this._onTrackDisliked,
     this._resolveArtistProfile,
+    this._onDiagnosticLog,
     SettingsStore? settingsStore,
     Future<CommandResult> Function(
       List<Track> tracks, {
@@ -43,6 +45,7 @@ final class LibraryState extends ChangeNotifier {
   Future<void> Function(Track track)? _onTrackDisliked;
   final Future<ArtistProfileCacheEntry?> Function(String artistName)?
   _resolveArtistProfile;
+  final void Function(String line)? _onDiagnosticLog;
   late final SettingsStore? _settingsStore;
   late final Future<CommandResult> Function(
     List<Track> tracks, {
@@ -1136,7 +1139,11 @@ final class LibraryState extends ChangeNotifier {
 
   final _subscriptions = <String, bool>{};
   final _subscriptionPending = <String>{};
-  String _channel(ArtistPage page) => page.channelId ?? page.browseId;
+  String? _lastFollowError;
+  String? get lastFollowError => _lastFollowError;
+
+  String _channel(ArtistPage page) =>
+      BrowseAdapter.normalizeArtistChannelId(page.channelId ?? page.browseId);
   bool? subscriptionStatus(ArtistPage page) =>
       _subscriptions[_channel(page)] ??
       page.subscribed ??
@@ -1147,13 +1154,30 @@ final class LibraryState extends ChangeNotifier {
     final gen = _accountGeneration;
     final id = _channel(page);
     if (_disposed || !_subscriptionPending.add(id)) return false;
+    _lastFollowError = null;
     notifyListeners();
     try {
-      final confirmed = await _browseAdapter.subscribe(page, enabled);
+      final confirmed = await _browseAdapter.subscribe(
+        page,
+        enabled,
+        onDiagnosticLog: _onDiagnosticLog,
+      );
       if (!confirmed || _disposed || gen != _accountGeneration) return false;
       _subscriptions[id] = enabled;
       return true;
-    } catch (_) {
+    } catch (e) {
+      final failure = mapInnerTubeException(e);
+      _onDiagnosticLog?.call(
+        '[artist:follow] followArtist(enabled=$enabled, id=$id) failed: $e',
+      );
+      if (failure is AuthRequired) {
+        _lastFollowError =
+            failure.userMessage.startsWith('InnerTube rejected credentials')
+            ? 'YouTube Music session expired. Sign in again to follow artists.'
+            : failure.userMessage;
+      } else if (e is InnerTubeNetworkException && e.statusCode == 400) {
+        _lastFollowError = 'YouTube Music rejected the follow request. Make sure this Google account has a YouTube channel and an active session.';
+      }
       return false;
     } finally {
       if (!_disposed && gen == _accountGeneration) {

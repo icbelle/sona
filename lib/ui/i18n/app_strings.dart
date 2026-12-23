@@ -14,10 +14,23 @@ final class AppStrings {
   String get alphabetical => 'Alphabetical';
   String get creatorOrder => 'Creator';
   String streamError(String? detail) {
+    final text = detail ?? '';
+    if (RegExp(
+      r'tls handshake|handshakeexception|tlsexception|decode_error|mbedtls',
+      caseSensitive: false,
+    ).hasMatch(text)) {
+      return 'TLS handshake failed. Check DPI tools (GoodbyeDPI/Zapret), VPN/proxy, or antivirus HTTPS scanning.';
+    }
+    if (RegExp(
+      r'audio output did not respond|wasapi|audio device',
+      caseSensitive: false,
+    ).hasMatch(text)) {
+      return 'Audio output did not respond. Select your output device in Settings and retry.';
+    }
     if (RegExp(
       r'auth_required|login_required|sign in|unauthorized|authenticat',
       caseSensitive: false,
-    ).hasMatch(detail ?? '')) {
+    ).hasMatch(text)) {
       return 'YouTube Music could not verify your session. Reconnect your account and retry.';
     }
     return 'Audio unavailable. Check your connection and retry.';

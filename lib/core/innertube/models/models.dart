@@ -190,6 +190,18 @@ final class AudioFormat {
   final int? contentLength;
   final double? loudnessDb;
 
+  AudioFormat copyWith({String? url}) => AudioFormat(
+    itag: itag,
+    mime: mime,
+    codec: codec,
+    bitrate: bitrate,
+    sampleRate: sampleRate,
+    channels: channels,
+    url: url ?? this.url,
+    contentLength: contentLength,
+    loudnessDb: loudnessDb,
+  );
+
   @override
   bool operator ==(Object other) =>
       other is AudioFormat &&
@@ -661,6 +673,8 @@ final class ArtistPage {
     required this.name,
     this.subscribed,
     this.channelId,
+    this.subscribeParams,
+    this.unsubscribeParams,
     this.subtitle,
     this.description,
     this.thumbnails = const [],
@@ -673,6 +687,8 @@ final class ArtistPage {
 
   final bool? subscribed;
   final String? channelId;
+  final String? subscribeParams;
+  final String? unsubscribeParams;
   final String browseId;
   final String name;
   final String? subtitle;

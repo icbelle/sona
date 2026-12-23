@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -14,6 +15,7 @@ import 'package:ytmusic_client/core/playback/diagnostics_formatter.dart';
 import 'package:ytmusic_client/core/playback/queue_source.dart';
 import 'package:ytmusic_client/state/models/models.dart';
 import 'package:ytmusic_client/state/playback_state.dart';
+import 'package:ytmusic_client/ui/i18n/app_strings.dart';
 
 import '../../helpers/fake_audio_engine.dart';
 
@@ -63,10 +65,53 @@ void main() {
       );
     });
 
+    test('redacts IP addresses and signatures in path-style HLS googlevideo URLs', () {
+      const hlsLine =
+          '[mpv:error/ffmpeg/demuxer] hls: Error when loading first segment '
+          "'https://rr1---sn-u0g3n5u-5qcl.googlevideo.com/videoplayback/id/7d1ca1/itag/233/ip/46.196.173.196/hls_chunk_host/rr1---sn-u0g3n5u-5qcl.googlevideo.com/bui/SECRETBUI/spc/SECRETSPC/sig/SECRETSIG/lsig/SECRETLSIG/file/seg.ts'";
+      const manifestLine =
+          '[mpv:v/ffmpeg] Opening https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1798079415/ip/46.196.173.196/playback_host/rr1---sn-u0g3n5u-5qcl.googlevideo.com/sig/SECRETSIG/file/index.m3u8';
+
+      final safeHls = sanitizeDiagnosticLine(hlsLine);
+      final safeManifest = sanitizeDiagnosticLine(manifestLine);
+
+      for (final s in [safeHls, safeManifest]) {
+        expect(s, isNot(contains('46.196.173.196')));
+        expect(s, isNot(contains('SECRETSIG')));
+        expect(s, isNot(contains('SECRETLSIG')));
+        expect(s, isNot(contains('SECRETBUI')));
+        expect(s, isNot(contains('SECRETSPC')));
+      }
+      expect(
+        safeHls,
+        contains(
+          'https://rr1---sn-u0g3n5u-5qcl.googlevideo.com/videoplayback/itag=233&host=rr1---sn-u0g3n5u-5qcl.googlevideo.com&...',
+        ),
+      );
+      expect(
+        safeManifest,
+        contains(
+          'https://manifest.googlevideo.com/api/manifest/hls_variant/host=rr1---sn-u0g3n5u-5qcl.googlevideo.com&...',
+        ),
+      );
+    });
+
     test('summarizeDownloadFailure classifies common failure causes cleanly', () {
       expect(
         summarizeDownloadFailure('InnerTubeAuthException: AUTH_REQUIRED'),
         'Sign in required',
+      );
+      expect(
+        summarizeDownloadFailure(
+          'HandshakeException: Handshake error in client (DECODE_ERROR(tls13_client.cc:129))',
+        ),
+        'TLS handshake failed (check DPI/antivirus)',
+      );
+      expect(
+        AppStrings.en.streamError(
+          'TLS handshake failed ... [TVHTML5: AUTH_REQUIRED (Sign in)]',
+        ),
+        contains('TLS handshake failed'),
       );
       expect(
         summarizeDownloadFailure('TimeoutException after 0:00:08'),
@@ -171,6 +216,121 @@ void main() {
       expect(
         info.resolutionLogs.any((l) => l.contains('timeout fallback')),
         isTrue,
+      );
+    });
+
+    test('buildFallbackCdnUris derives secondary googlevideo hosts from mn and fallback_host', () {
+      final primary = Uri.parse(
+        'https://rr1---sn-u0g3n5u-5qcl.googlevideo.com/videoplayback?itag=251&mn=sn-u0g3n5u-5qcl,sn-nv47lnsk&fallback_host=rr2---sn-alt.googlevideo.com',
+      );
+      final fallbacks = PlayerAdapter.buildFallbackCdnUris(primary);
+      expect(fallbacks.map((u) => u.host).toList(), [
+        'rr2---sn-alt.googlevideo.com',
+        'rr1---sn-nv47lnsk.googlevideo.com',
+      ]);
+
+      // Rejects untrusted non-googlevideo fallback_host values.
+      final untrusted = Uri.parse(
+        'https://rr1---sn-local.googlevideo.com/videoplayback?fallback_host=evil.example.com',
+      );
+      expect(PlayerAdapter.buildFallbackCdnUris(untrusted), isEmpty);
+    });
+
+    test('fails over to mn secondary CDN host when primary GGC node throws HandshakeException', () async {
+      final probedHosts = <String>[];
+      final mockHttp = MockClient((req) async {
+        if (req.url.path.endsWith('/player')) {
+          return http.Response(
+            jsonEncode(
+              _playerResponseJson(
+                url: 'https://rr1---sn-u0g3n5u-5qcl.googlevideo.com/videoplayback?itag=251&c=VISIONOS&mn=sn-u0g3n5u-5qcl%2Csn-nv47lnsk',
+              ),
+            ),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        probedHosts.add(req.url.host);
+        if (req.url.host == 'rr1---sn-u0g3n5u-5qcl.googlevideo.com') {
+          throw const HandshakeException(
+            'Handshake error in client (DECODE_ERROR(tls13_client.cc:129))',
+          );
+        }
+        return http.Response('', 206);
+      });
+
+      final store = InMemoryCredentialStore();
+      final auth = SapisidHashAuth(store: store);
+      final client = InnerTubeClient(
+        httpClient: mockHttp,
+        config: AppConfig(
+          playerIdentities: const [ClientIdentities.visionOs],
+          verifyStreamReachability: true,
+          bootstrapVisitorData: false,
+        ),
+        auth: auth,
+        credentialStore: store,
+      );
+      final adapter = PlayerAdapter(client);
+
+      final info = await adapter.resolveStream('vid_tls_failover');
+      expect(info.resolvedByClient, 'VISIONOS');
+      expect(
+        Uri.parse(info.preferredFormat!.url).host,
+        'rr1---sn-nv47lnsk.googlevideo.com',
+      );
+      expect(probedHosts, contains('rr1---sn-u0g3n5u-5qcl.googlevideo.com'));
+      expect(probedHosts, contains('rr1---sn-nv47lnsk.googlevideo.com'));
+    });
+
+    test('skips broken HLS playback_host after TLS failure and reports actionable TLS error when all hosts fail', () async {
+      final mockHttp = MockClient((req) async {
+        if (req.url.path.endsWith('/player')) {
+          final payload = _playerResponseJson(
+            url: 'https://rr1---sn-u0g3n5u-5qcl.googlevideo.com/videoplayback?itag=251&c=VISIONOS&mn=sn-u0g3n5u-5qcl%2Csn-nv47lnsk',
+          );
+          (payload['streamingData'] as Map<String, dynamic>)['hlsManifestUrl'] = 'https://manifest.googlevideo.com/api/manifest/hls_variant/playback_host/rr1---sn-u0g3n5u-5qcl.googlevideo.com/file/index.m3u8';
+          return http.Response(
+            jsonEncode(payload),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (req.url.host == 'manifest.googlevideo.com') {
+          return http.Response('#EXTM3U', 200);
+        }
+        throw const HandshakeException(
+          'Handshake error in client (DECODE_ERROR(tls13_client.cc:129))',
+        );
+      });
+
+      final store = InMemoryCredentialStore();
+      final auth = SapisidHashAuth(store: store);
+      final client = InnerTubeClient(
+        httpClient: mockHttp,
+        config: AppConfig(
+          playerIdentities: const [ClientIdentities.visionOs],
+          verifyStreamReachability: true,
+          bootstrapVisitorData: false,
+        ),
+        auth: auth,
+        credentialStore: store,
+      );
+      final adapter = PlayerAdapter(client);
+
+      await expectLater(
+        () => adapter.resolveStream('vid_tls_all_dead'),
+        throwsA(
+          isA<InnerTubeNetworkException>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('TLS handshake failed'),
+              contains('GoodbyeDPI'),
+              contains('hlsManifestUrl skipped'),
+            ),
+          ),
+        ),
       );
     });
   });

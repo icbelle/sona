@@ -352,12 +352,19 @@ final class QueueSource {
   }
 
   /// Returns `true` when [errorMessage] indicates a TLS/SSL certificate or handshake failure
-  /// (e.g. `mbedtls_ssl_handshake returned -0x2700`), which re-resolving `player` cannot fix.
+  /// (e.g. `mbedtls_ssl_handshake returned -0x7280` or BoringSSL `DECODE_ERROR`), which
+  /// re-resolving the same endpoint cannot fix.
   static bool isTlsError(String errorMessage) {
     final lower = errorMessage.toLowerCase();
     return lower.contains('mbedtls') ||
         lower.contains('ssl_handshake') ||
         lower.contains('ssl handshake') ||
+        lower.contains('tls handshake') ||
+        lower.contains('handshakeexception') ||
+        lower.contains('tlsexception') ||
+        lower.contains('decode_error') ||
+        lower.contains('tls13_client') ||
+        lower.contains('-0x7280') ||
         lower.contains('x509') ||
         lower.contains('tls:') ||
         lower.contains('certificate');

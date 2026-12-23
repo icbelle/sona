@@ -15,6 +15,7 @@ import 'package:ytmusic_client/core/innertube/player_adapter.dart';
 import 'package:ytmusic_client/core/innertube/radio_adapter.dart';
 import 'package:ytmusic_client/state/app_state.dart';
 import 'package:ytmusic_client/state/commands.dart';
+import 'package:ytmusic_client/state/library_state.dart';
 import 'package:ytmusic_client/state/models/models.dart' show UiMode;
 
 import '../../helpers/fake_audio_engine.dart';
@@ -1425,6 +1426,358 @@ void main() {
       expect(capturedBodies.last['actions'], [
         {'action': 'ACTION_MOVE_VIDEO_AFTER', 'setVideoId': 'sv_3'},
       ]);
+    });
+  });
+
+  group('Artist follow / subscribe', () {
+    test('parseArtistPageResponse extracts subscribe params and normalizes MPLAUC ids', () {
+      final page = BrowseAdapter.parseArtistPageResponse({
+        'header': {
+          'musicImmersiveHeaderRenderer': {
+            'title': {
+              'runs': [
+                {'text': 'TV Girl'},
+              ],
+            },
+            'subscriptionButton': {
+              'subscribeButtonRenderer': {
+                'channelId': 'UCakexY9Khc2vKLgrf29svzQ',
+                'subscribed': false,
+                'serviceEndpoints': [
+                  {
+                    'subscribeEndpoint': {
+                      'channelIds': ['UCakexY9Khc2vKLgrf29svzQ'],
+                      'params': 'EgIIGxgA',
+                    },
+                  },
+                  {
+                    'signalServiceEndpoint': {
+                      'actions': [
+                        {
+                          'openPopupAction': {
+                            'popup': {
+                              'confirmDialogRenderer': {
+                                'confirmButton': {
+                                  'buttonRenderer': {
+                                    'serviceEndpoint': {
+                                      'unsubscribeEndpoint': {
+                                        'channelIds': [
+                                          'UCakexY9Khc2vKLgrf29svzQ',
+                                        ],
+                                        'params': 'UnSubParam',
+                                      },
+                                    },
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      }, browseId: 'UCDSlLh6JoiawDyU6DVc2VFg');
+
+      expect(page.channelId, 'UCakexY9Khc2vKLgrf29svzQ');
+      expect(page.subscribeParams, 'EgIIGxgA');
+      expect(page.unsubscribeParams, 'UnSubParam');
+      expect(page.subscribed, isFalse);
+
+      final mplPage = BrowseAdapter.parseArtistPageResponse(
+        const {},
+        browseId: 'MPLAUC1234567890',
+      );
+      expect(mplPage.channelId, 'UC1234567890');
+      expect(BrowseAdapter.normalizeArtistChannelId('MPLAUC999'), 'UC999');
+    });
+
+    test('subscribe sends params, confirms via WEB_REMIX toast/timestamp without stale browse failure, and retries without params on HTTP 400', () async {
+      final requests = <({String path, Map<String, dynamic> body})>[];
+      var browseCalls = 0;
+      var failFirstWith400 = false;
+
+      final mock = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        requests.add((path: req.url.path, body: body));
+        if (req.url.path.endsWith('/browse')) {
+          browseCalls++;
+          // Stale read cache that still says subscribed: false.
+          return http.Response(
+            jsonEncode({
+              'header': {
+                'musicImmersiveHeaderRenderer': {
+                  'subscriptionButton': {
+                    'subscribeButtonRenderer': {
+                      'channelId': 'UCtarget',
+                      'subscribed': false,
+                    },
+                  },
+                },
+              },
+            }),
+            200,
+          );
+        }
+        if (failFirstWith400 && body.containsKey('params')) {
+          failFirstWith400 = false;
+          return http.Response('{"error":{"code":400}}', 400);
+        }
+        return http.Response(
+          jsonEncode({
+            'actions': [
+              {
+                'addToToastAction': {
+                  'item': {
+                    'notificationTextRenderer': {
+                      'successResponseText': {
+                        'runs': [
+                          {'text': 'Added to your library'},
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+            'timestamp': {'seconds': '1700000000'},
+          }),
+          200,
+        );
+      });
+
+      final credStore = InMemoryCredentialStore();
+      final auth = SapisidHashAuth(store: credStore);
+      await auth.importCookieHeader('SAPISID=test_cookie; SID=test_sid');
+      final adapter = BrowseAdapter(
+        InnerTubeClient(
+          httpClient: mock,
+          config: AppConfig(maxRetries: 0, bootstrapVisitorData: false),
+          auth: auth,
+          credentialStore: credStore,
+        ),
+      );
+
+      const artist = ArtistPage(
+        browseId: 'UCbrowse',
+        channelId: 'UCtarget',
+        subscribeParams: 'EgIIGxgA',
+        name: 'TV Girl',
+        subscribed: false,
+      );
+
+      final okFirst = await adapter.subscribe(artist, true);
+      expect(okFirst, isTrue);
+      expect(browseCalls, 0);
+      expect(requests.single.body['channelIds'], ['UCtarget']);
+      expect(requests.single.body['params'], 'EgIIGxgA');
+
+      // Retry without params on HTTP 400.
+      requests.clear();
+      failFirstWith400 = true;
+      final logs = <String>[];
+      final okRetry = await adapter.subscribe(
+        artist,
+        true,
+        onDiagnosticLog: logs.add,
+      );
+      expect(okRetry, isTrue);
+      expect(requests, hasLength(2));
+      expect(requests.first.body['params'], 'EgIIGxgA');
+      expect(requests.last.body.containsKey('params'), isFalse);
+      expect(
+        logs.any((l) => l.contains('HTTP 400 with params; retrying')),
+        isTrue,
+      );
+    });
+
+    test('interpretSubscribeResponse detects channel creation, sign-in popups, failure toasts, and updateSubscribeButtonAction', () {
+      final logs = <String>[];
+
+      expect(
+        () => BrowseAdapter.interpretSubscribeResponse(
+          {
+            'actions': [
+              {
+                'openPopupAction': {
+                  'popup': {
+                    'channelCreationDialogRenderer': {'title': 'Create'},
+                  },
+                },
+              },
+            ],
+          },
+          channelId: 'UC1',
+          enabled: true,
+          onDiagnosticLog: logs.add,
+        ),
+        throwsA(
+          isA<InnerTubeAuthException>().having(
+            (e) => e.message,
+            'message',
+            contains('Create a YouTube channel'),
+          ),
+        ),
+      );
+
+      expect(
+        () => BrowseAdapter.interpretSubscribeResponse(
+          {
+            'onResponseReceivedActions': [
+              {
+                'openPopupAction': {
+                  'popup': {
+                    'modalWithTitleAndButtonRenderer': {
+                      'button': {
+                        'buttonRenderer': {
+                          'navigationEndpoint': {'signInEndpoint': {}},
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+          channelId: 'UC1',
+          enabled: true,
+          onDiagnosticLog: logs.add,
+        ),
+        throwsA(
+          isA<InnerTubeAuthException>().having(
+            (e) => e.message,
+            'message',
+            contains('session expired'),
+          ),
+        ),
+      );
+
+      expect(
+        BrowseAdapter.interpretSubscribeResponse(
+          {
+            'actions': [
+              {
+                'addToToastAction': {
+                  'item': {
+                    'notificationTextRenderer': {
+                      'failureResponseText': {
+                        'runs': [
+                          {'text': 'Something went wrong'},
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+          channelId: 'UC1',
+          enabled: true,
+          onDiagnosticLog: logs.add,
+        ),
+        isFalse,
+      );
+
+      expect(
+        BrowseAdapter.interpretSubscribeResponse(
+          {
+            'actions': [
+              {
+                'updateSubscribeButtonAction': {'subscribed': true},
+              },
+            ],
+          },
+          channelId: 'UC1',
+          enabled: true,
+        ),
+        isTrue,
+      );
+
+      expect(
+        BrowseAdapter.interpretSubscribeResponse(
+          const {},
+          channelId: 'UC1',
+          enabled: true,
+        ),
+        isNull,
+      );
+    });
+
+    test('LibraryState.followArtist records diagnostics and actionable lastFollowError for channel-less and HTTP 400 rejections', () async {
+      var mode = 'channel_popup';
+      final mock = MockClient((req) async {
+        if (mode == 'channel_popup') {
+          return http.Response(
+            jsonEncode({
+              'actions': [
+                {
+                  'openPopupAction': {
+                    'popup': {'channelCreationDialogRenderer': {}},
+                  },
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (mode == 'http_400') {
+          return http.Response('Bad Request', 400);
+        }
+        return http.Response(
+          jsonEncode({
+            'timestamp': {'seconds': '1700000001'},
+          }),
+          200,
+        );
+      });
+
+      final credStore = InMemoryCredentialStore();
+      final auth = SapisidHashAuth(store: credStore);
+      await auth.importCookieHeader('SAPISID=test_cookie; SID=test_sid');
+      final browse = BrowseAdapter(
+        InnerTubeClient(
+          httpClient: mock,
+          config: AppConfig(maxRetries: 0, bootstrapVisitorData: false),
+          auth: auth,
+          credentialStore: credStore,
+        ),
+      );
+      final logs = <String>[];
+      final library = LibraryState(
+        browseAdapter: browse,
+        onDiagnosticLog: logs.add,
+      );
+      const artist = ArtistPage(
+        browseId: 'MPLAUCartist1',
+        channelId: 'UCartist1',
+        name: 'Test Artist',
+        subscribed: false,
+      );
+
+      final channelOk = await library.followArtist(artist, true);
+      expect(channelOk, isFalse);
+      expect(library.lastFollowError, contains('Create a YouTube channel'));
+      expect(logs.any((l) => l.contains('[artist:follow]')), isTrue);
+
+      mode = 'http_400';
+      final badReqOk = await library.followArtist(artist, true);
+      expect(badReqOk, isFalse);
+      expect(
+        library.lastFollowError,
+        contains('YouTube Music rejected the follow request'),
+      );
+
+      mode = 'ok';
+      final successOk = await library.followArtist(artist, true);
+      expect(successOk, isTrue);
+      expect(library.lastFollowError, isNull);
+      expect(library.subscriptionStatus(artist), isTrue);
+
+      library.dispose();
     });
   });
 }
