@@ -71,6 +71,10 @@ final class _QuickAccessEntry {
 }
 
 final class _HomeScreenState extends State<HomeScreen> {
+  static const int _quickAccessMaxPages = 3;
+  static const int _quickAccessMaxItems =
+      SettingsState.quickAccessLimit * _quickAccessMaxPages;
+
   HomeFeed? _lastObservedFeed;
   int _refreshEpoch = 0;
 
@@ -226,14 +230,15 @@ final class _HomeScreenState extends State<HomeScreen> {
       }
     }
 
-    final remainingSlots = SettingsState.quickAccessLimit - result.length;
+    final remainingSlots = _quickAccessMaxItems - result.length;
     if (candidates.isNotEmpty && remainingSlots > 0) {
+      final stride = SettingsState.quickAccessLimit;
       final start = candidates.length > remainingSlots
-          ? (_refreshEpoch * remainingSlots) % candidates.length
+          ? (_refreshEpoch * stride) % candidates.length
           : 0;
       for (
         var k = 0;
-        k < candidates.length && result.length < SettingsState.quickAccessLimit;
+        k < candidates.length && result.length < _quickAccessMaxItems;
         k++
       ) {
         result.add(candidates[(start + k) % candidates.length]);
@@ -241,10 +246,10 @@ final class _HomeScreenState extends State<HomeScreen> {
     }
 
     // 2. Fallback to recent SQLite sessions (with real YouTube hqdefault cover art)
-    //    only when HomeFeed cannot fill the grid (e.g., offline mode).
-    if (result.length < SettingsState.quickAccessLimit) {
+    //    when HomeFeed does not fill all 3 Quick Access pages (e.g., offline mode).
+    if (result.length < _quickAccessMaxItems) {
       for (final session in widget.appState.analytics.homeSessions) {
-        if (result.length >= SettingsState.quickAccessLimit) break;
+        if (result.length >= _quickAccessMaxItems) break;
         if (seen.contains(session.videoId)) {
           continue;
         }
@@ -276,6 +281,41 @@ final class _HomeScreenState extends State<HomeScreen> {
             videoId: session.videoId,
           ),
         );
+      }
+    }
+
+    // 3. Fallback to remote YouTube Music listening history so signed-in users
+    //    consistently have up to 3 rich 3x3 pages.
+    if (result.length < _quickAccessMaxItems) {
+      final historyRows =
+          widget.appState.library.listeningHistory?.rows ?? const <FeedRow>[];
+      for (final row in historyRows) {
+        if (result.length >= _quickAccessMaxItems) break;
+        for (final item in row.items) {
+          if (result.length >= _quickAccessMaxItems) break;
+          if (item is! FeedTrack) continue;
+          final track = item.track;
+          if (seen.contains(track.videoId)) continue;
+          final title = strings.localizeItemTitle(track.title);
+          if (!matches(title, track.artistLabel)) continue;
+          seen.add(track.videoId);
+          result.add(
+            _QuickAccessEntry(
+              id: track.videoId,
+              title: title,
+              subtitle: strings.localizeArtist(
+                track.artistLabel,
+                fallback: strings.itemTrack,
+              ),
+              thumbnailUrl: pickBestThumbnailUrl(
+                track.thumbnails,
+                videoId: track.videoId,
+              ),
+              item: item,
+              videoId: track.videoId,
+            ),
+          );
+        }
       }
     }
 
@@ -480,82 +520,66 @@ final class _HomeScreenState extends State<HomeScreen> {
         final isPlaying = pbSnap.phase == PlaybackPhase.playing;
 
         return wrapWithBackdrop(
-          RefreshIndicator(
-            color: palette.accent,
-            onRefresh: app.home.refresh,
-            child: FeedEntrance(
-              padding: EdgeInsets.fromLTRB(horizontalPad, 4, horizontalPad, 40),
-              children: [
-                Text(
-                  strings.greetingForHour(
-                    DateTime.now().hour,
-                    displayName: app.settings.effectiveDisplayName,
-                  ),
-                  style: TextStyle(
-                    fontSize: isCompact ? 24 : 30,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.6,
-                    color: AppColors.textPrimary,
-                  ),
+          FeedEntrance(
+            padding: EdgeInsets.fromLTRB(horizontalPad, 4, horizontalPad, 40),
+            children: [
+              _QuickAccessSection(
+                greeting: strings.greetingForHour(
+                  DateTime.now().hour,
+                  displayName: app.settings.effectiveDisplayName,
                 ),
-                const SizedBox(height: 24),
+                isCompact: isCompact,
+                refreshEpoch: _refreshEpoch,
+                maxPages: _quickAccessMaxPages,
+                appState: app,
+                strings: strings,
+                entries: quickAccess,
+                activeVideoId: activeVideoId,
+                isPlaying: isPlaying,
+                accentColor: palette.accent,
+                onTapEntry: (entry) {
+                  if (entry.videoId != null && activeVideoId == entry.videoId) {
+                    app.playback.togglePlayPause();
+                  } else {
+                    _playItem(entry.item);
+                  }
+                },
+              ),
+              SizedBox(height: quickAccess.isNotEmpty ? 30 : 24),
 
-                if (quickAccess.isNotEmpty) ...[
-                  _QuickAccessGrid(
-                    appState: app,
-                    strings: strings,
-                    entries: quickAccess,
-                    activeVideoId: activeVideoId,
-                    isPlaying: isPlaying,
-                    accentColor: palette.accent,
-                    onTapEntry: (entry) {
-                      if (entry.videoId != null &&
-                          activeVideoId == entry.videoId) {
-                        app.playback.togglePlayPause();
-                      } else {
-                        _playItem(entry.item);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 30),
-                ],
+              for (var i = 0; i < visibleRows.length; i++) ...[
+                _HomeShelfSection(
+                  key: ValueKey('shelf_${i}_${visibleRows[i].title}'),
+                  appState: app,
+                  row: visibleRows[i],
+                  strings: strings,
+                  accentColor: palette.accent,
+                  activeVideoId: activeVideoId,
+                  isPlaying: isPlaying,
+                  onPlayItem: _playItem,
+                  onTogglePlayPause: app.playback.togglePlayPause,
+                ),
+                const SizedBox(height: 28),
+              ],
 
-                for (var i = 0; i < visibleRows.length; i++) ...[
-                  _HomeShelfSection(
-                    key: ValueKey('shelf_${i}_${visibleRows[i].title}'),
-                    appState: app,
-                    row: visibleRows[i],
-                    strings: strings,
-                    accentColor: palette.accent,
-                    activeVideoId: activeVideoId,
-                    isPlaying: isPlaying,
-                    onPlayItem: _playItem,
-                    onTogglePlayPause: app.playback.togglePlayPause,
-                  ),
-                  const SizedBox(height: 28),
-                ],
-
-                if (feed != null &&
-                    feed.continuation != null &&
-                    feed.continuation!.isNotEmpty &&
-                    widget.filterQuery.isEmpty)
-                  Center(
-                    child: OutlinedButton.icon(
-                      onPressed: homeSnap.loadingMore
-                          ? null
-                          : app.home.loadMore,
-                      icon: homeSnap.loadingMore
-                          ? const BeatIndicator.compact(size: 14)
-                          : const Icon(SonaIcons.collapseDown, size: 18),
-                      label: Text(
-                        homeSnap.loadingMore
-                            ? strings.loadingMore
-                            : strings.loadMore,
-                      ),
+              if (feed != null &&
+                  feed.continuation != null &&
+                  feed.continuation!.isNotEmpty &&
+                  widget.filterQuery.isEmpty)
+                Center(
+                  child: OutlinedButton.icon(
+                    onPressed: homeSnap.loadingMore ? null : app.home.loadMore,
+                    icon: homeSnap.loadingMore
+                        ? const BeatIndicator.compact(size: 14)
+                        : const Icon(SonaIcons.collapseDown, size: 18),
+                    label: Text(
+                      homeSnap.loadingMore
+                          ? strings.loadingMore
+                          : strings.loadMore,
                     ),
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
         );
       },
@@ -563,8 +587,12 @@ final class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-final class _QuickAccessGrid extends StatelessWidget {
-  const _QuickAccessGrid({
+final class _QuickAccessSection extends StatefulWidget {
+  const _QuickAccessSection({
+    required this.greeting,
+    required this.isCompact,
+    required this.refreshEpoch,
+    required this.maxPages,
     required this.appState,
     required this.strings,
     required this.entries,
@@ -574,6 +602,10 @@ final class _QuickAccessGrid extends StatelessWidget {
     required this.onTapEntry,
   });
 
+  final String greeting;
+  final bool isCompact;
+  final int refreshEpoch;
+  final int maxPages;
   final AppState appState;
   final AppStrings strings;
   final List<_QuickAccessEntry> entries;
@@ -581,6 +613,57 @@ final class _QuickAccessGrid extends StatelessWidget {
   final bool isPlaying;
   final Color accentColor;
   final ValueChanged<_QuickAccessEntry> onTapEntry;
+
+  @override
+  State<_QuickAccessSection> createState() => _QuickAccessSectionState();
+}
+
+final class _QuickAccessSectionState extends State<_QuickAccessSection> {
+  final PageController _pageController = PageController();
+  int _currentPage = 0;
+  int? _animatingTargetPage;
+
+  @override
+  void didUpdateWidget(covariant _QuickAccessSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.refreshEpoch != widget.refreshEpoch && _currentPage != 0) {
+      _currentPage = 0;
+      _animatingTargetPage = null;
+      if (_pageController.hasClients) {
+        _pageController.jumpToPage(0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _goToPage(int target, int pageCount) {
+    final clamped = target.clamp(0, pageCount - 1);
+    if (clamped == _currentPage) return;
+    setState(() {
+      _currentPage = clamped;
+      _animatingTargetPage = clamped;
+    });
+    if (_pageController.hasClients) {
+      unawaited(
+        _pageController
+            .animateToPage(
+              clamped,
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOutCubic,
+            )
+            .whenComplete(() {
+              if (mounted && _animatingTargetPage == clamped) {
+                _animatingTargetPage = null;
+              }
+            }),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -591,32 +674,122 @@ final class _QuickAccessGrid extends StatelessWidget {
             : constraints.maxWidth >= 300
             ? 2
             : 1;
+        const rowsPerPage = 3;
+        const cardHeight = 60.0;
         const gap = 10.0;
+        final perPage = cols * rowsPerPage;
+        final pageCount = widget.entries.isEmpty
+            ? 1
+            : ((widget.entries.length - 1) ~/ perPage + 1).clamp(
+                1,
+                widget.maxPages,
+              );
+        final activePage = _currentPage.clamp(0, pageCount - 1);
         final itemWidth = (constraints.maxWidth - (cols - 1) * gap) / cols;
 
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
+        final firstPageItemCount = widget.entries.length.clamp(0, perPage);
+        final visibleRowCount = firstPageItemCount == 0
+            ? 0
+            : ((firstPageItemCount - 1) ~/ cols) + 1;
+        final gridHeight = visibleRowCount == 0
+            ? 0.0
+            : (visibleRowCount * cardHeight) + ((visibleRowCount - 1) * gap);
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final entry in entries)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Text(
+                    widget.greeting,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: widget.isCompact ? 24 : 30,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.6,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+                if (widget.entries.isNotEmpty) ...[
+                  const SizedBox(width: 12),
+                  _ShelfArrowButton(
+                    key: const ValueKey('quick-access-prev-btn'),
+                    icon: SonaIcons.back,
+                    tooltip: widget.strings.scrollLeftTooltip,
+                    enabled: activePage > 0,
+                    onPressed: () => _goToPage(activePage - 1, pageCount),
+                  ),
+                  const SizedBox(width: 6),
+                  _ShelfArrowButton(
+                    key: const ValueKey('quick-access-next-btn'),
+                    icon: SonaIcons.forward,
+                    tooltip: widget.strings.scrollRightTooltip,
+                    enabled: activePage + 1 < pageCount,
+                    onPressed: () => _goToPage(activePage + 1, pageCount),
+                  ),
+                ],
+              ],
+            ),
+            if (widget.entries.isNotEmpty) ...[
+              const SizedBox(height: 24),
               SizedBox(
-                width: itemWidth.floorToDouble(),
-                height: 60,
-                child: _QuickAccessCard(
-                  cardWidth: itemWidth,
-                  appState: appState,
-                  strings: strings,
-                  entry: entry,
-                  isActive:
-                      entry.videoId != null && activeVideoId == entry.videoId,
-                  isPlaying:
-                      entry.videoId != null &&
-                      activeVideoId == entry.videoId &&
-                      isPlaying,
-                  accentColor: accentColor,
-                  onTap: () => onTapEntry(entry),
+                height: gridHeight,
+                child: PageView.builder(
+                  key: const ValueKey('quick-access-page-view'),
+                  controller: _pageController,
+                  itemCount: pageCount,
+                  onPageChanged: (index) {
+                    if (_animatingTargetPage != null &&
+                        index != _animatingTargetPage) {
+                      return;
+                    }
+                    if (index != _currentPage) {
+                      setState(() => _currentPage = index);
+                    }
+                  },
+                  itemBuilder: (context, pageIndex) {
+                    final start = pageIndex * perPage;
+                    final pageEntries = widget.entries
+                        .skip(start)
+                        .take(perPage)
+                        .toList(growable: false);
+                    return Align(
+                      alignment: Alignment.topLeft,
+                      child: Wrap(
+                        spacing: gap,
+                        runSpacing: gap,
+                        children: [
+                          for (final entry in pageEntries)
+                            SizedBox(
+                              width: itemWidth.floorToDouble(),
+                              height: cardHeight,
+                              child: _QuickAccessCard(
+                                cardWidth: itemWidth,
+                                appState: widget.appState,
+                                strings: widget.strings,
+                                entry: entry,
+                                isActive:
+                                    entry.videoId != null &&
+                                    widget.activeVideoId == entry.videoId,
+                                isPlaying:
+                                    entry.videoId != null &&
+                                    widget.activeVideoId == entry.videoId &&
+                                    widget.isPlaying,
+                                accentColor: widget.accentColor,
+                                onTap: () => widget.onTapEntry(entry),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ),
+            ],
           ],
         );
       },
@@ -970,6 +1143,7 @@ final class _HomeShelfSectionState extends State<_HomeShelfSection> {
 
 final class _ShelfArrowButton extends StatelessWidget {
   const _ShelfArrowButton({
+    super.key,
     required this.icon,
     required this.tooltip,
     required this.enabled,

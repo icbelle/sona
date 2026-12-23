@@ -92,9 +92,13 @@ final class AnalyticsState extends ChangeNotifier {
     }
     _selectedAccountId = id;
     _recentSessionsPage = 0;
-    _totalRecentSessions = 0;
-    _pagedRecentSessions = const [];
-    _current = AnalyticsSummary.empty(timeframe: _timeframe);
+    // Keep the previous snapshot visible while the scoped SQLite query runs
+    // (~5ms) so switching accounts never flashes an intermediate all-zero frame.
+    if (!(_database?.isOpen ?? false)) {
+      _totalRecentSessions = 0;
+      _pagedRecentSessions = const [];
+      _current = AnalyticsSummary.empty(timeframe: _timeframe);
+    }
     await refresh();
   }
 
@@ -291,8 +295,12 @@ final class AnalyticsState extends ChangeNotifier {
     // set changes after an initial refresh has completed.
     if (lostSelected) {
       _selectedAccountId = null;
-      _current = AnalyticsSummary.empty(timeframe: _timeframe);
-      if (_database?.isOpen ?? false) unawaited(refresh());
+      _recentSessionsPage = 0;
+      if (_database?.isOpen ?? false) {
+        unawaited(refresh());
+      } else {
+        _current = AnalyticsSummary.empty(timeframe: _timeframe);
+      }
     } else if (savedSetChanged && (_database?.isOpen ?? false)) {
       unawaited(refresh());
     }

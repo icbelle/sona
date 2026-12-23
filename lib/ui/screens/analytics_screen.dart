@@ -64,232 +64,225 @@ final class _AnalyticsScreenState extends State<AnalyticsScreen> {
         final horizontalPad = isWide ? 28.0 : 14.0;
         final completionPct = (summary.completionRate * 100).round();
 
-        return RefreshIndicator(
-          color: palette.accent,
-          onRefresh: analytics.refresh,
-          child: FeedEntrance(
-            padding: EdgeInsets.fromLTRB(horizontalPad, 4, horizontalPad, 40),
-            children: [
-              // Header + White-active Timeframe Segmented Pill
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        strings.analyticsTitle,
-                        style: const TextStyle(
-                          fontSize: 30,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.9,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        strings.analyticsSubtitle,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: AppColors.textMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (app.settings.accounts.isNotEmpty)
-                        AnalyticsAccountFilter(
-                          key: const Key('analytics-account-scope'),
-                          settings: app.settings,
-                          strings: strings,
-                          selectedId: analytics.selectedAccountId,
-                          onSelected: analytics.selectAccount,
-                        ),
-                      SlidingTabs<AnalyticsTimeframe>(
-                        key: const Key('analytics_timeframe_sliding_tabs'),
-                        selected: analytics.timeframe,
-                        equalSlots: false,
-                        onSelected: analytics.setTimeframe,
-                        options: [
-                          SlidingTabsOption(
-                            value: AnalyticsTimeframe.last7Days,
-                            label: strings.range7d,
-                          ),
-                          SlidingTabsOption(
-                            value: AnalyticsTimeframe.last30Days,
-                            label: strings.range30d,
-                          ),
-                          SlidingTabsOption(
-                            value: AnalyticsTimeframe.allTime,
-                            label: strings.rangeAll,
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 24),
-
-              if (analytics.showPerAccountAnalytics &&
-                  analytics.allAccounts) ...[
-                _AccountListeningBreakdownCard(
-                  key: const ValueKey('analytics-per-account-breakdown'),
-                  breakdowns: analytics.accountBreakdowns,
-                  strings: strings,
-                ),
-                const SizedBox(height: 20),
-              ],
-              // 4-Column KPI Row (Icon + Label, 28px white value, green detail line)
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final cols = constraints.maxWidth >= 680
-                      ? 4
-                      : (constraints.maxWidth >= 420 ? 2 : 1);
-                  const gap = 12.0;
-                  final cardWidth =
-                      (constraints.maxWidth - (cols - 1) * gap) / cols;
-
-                  final cards = [
-                    _KpiCard(
-                      icon: SonaIcons.clock,
-                      label: strings.kpiTotalTime,
-                      value: strings.formatDurationLocalized(
-                        summary.activeListening,
-                      ),
-                      detail: strings.kpiUniqueTracks(
-                        summary.uniqueTracksCount,
-                      ),
-                    ),
-                    _KpiCard(
-                      icon: SonaIcons.headphones,
-                      label: strings.kpiSessions,
-                      value: '${summary.sessionCount}',
-                      detail: strings.kpiUniqueArtists(
-                        summary.uniqueArtistsCount,
-                      ),
-                    ),
-                    _KpiCard(
-                      icon: SonaIcons.flame,
-                      label: strings.kpiStreak,
-                      value: strings.streakValue(summary.currentStreakDays),
-                      detail: strings.kpiConsecutiveDays,
-                    ),
-                    _KpiCard(
-                      icon: SonaIcons.checkCircle,
-                      label: strings.kpiCompletion,
-                      value: strings.completionPercent(completionPct),
-                      detail: strings.kpiSkippedOffline(
-                        summary.skippedCount,
-                        summary.offlinePlays,
-                      ),
-                    ),
-                  ];
-
-                  return Wrap(
-                    spacing: gap,
-                    runSpacing: gap,
-                    children: [
-                      for (final card in cards)
-                        SizedBox(width: cardWidth, child: card),
-                    ],
-                  );
-                },
-              ),
-              const SizedBox(height: 20),
-
-              // Daily Listening Bar Chart (220px, dashed gridlines, #33333C bars, accent peak/hover)
-              _DailyListeningCard(
-                buckets: summary.dailyBuckets,
-                strings: strings,
-                accentColor: palette.accent,
-              ),
-              const SizedBox(height: 20),
-              // 2-Column Top Songs & Top Artists (numbered + art + right count over 4px accent mini-bar)
-              if (isWide)
-                Row(
+        return FeedEntrance(
+          padding: EdgeInsets.fromLTRB(horizontalPad, 4, horizontalPad, 40),
+          children: [
+            // Header + White-active Timeframe Segmented Pill
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: _TopTracksCard(
-                        appState: app,
-                        tracks: summary.topTracks,
-                        strings: strings,
-                        accentColor: palette.accent,
+                    Text(
+                      strings.analyticsTitle,
+                      style: const TextStyle(
+                        fontSize: 30,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.9,
+                        color: AppColors.textPrimary,
                       ),
                     ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: _TopArtistsCard(
-                        appState: app,
-                        artists: summary.topArtists,
-                        topTracks: summary.topTracks,
-                        strings: strings,
-                        accentColor: palette.accent,
+                    const SizedBox(height: 4),
+                    Text(
+                      strings.analyticsSubtitle,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        color: AppColors.textMuted,
                       ),
                     ),
                   ],
-                )
-              else ...[
-                _TopTracksCard(
-                  appState: app,
-                  tracks: summary.topTracks,
-                  strings: strings,
-                  accentColor: palette.accent,
                 ),
-                const SizedBox(height: 16),
-                _TopArtistsCard(
-                  appState: app,
-                  artists: summary.topArtists,
-                  topTracks: summary.topTracks,
-                  strings: strings,
-                  accentColor: palette.accent,
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (app.settings.accounts.isNotEmpty)
+                      AnalyticsAccountFilter(
+                        key: const Key('analytics-account-scope'),
+                        settings: app.settings,
+                        strings: strings,
+                        selectedId: analytics.selectedAccountId,
+                        onSelected: analytics.selectAccount,
+                      ),
+                    SlidingTabs<AnalyticsTimeframe>(
+                      key: const Key('analytics_timeframe_sliding_tabs'),
+                      selected: analytics.timeframe,
+                      equalSlots: false,
+                      onSelected: analytics.setTimeframe,
+                      options: [
+                        SlidingTabsOption(
+                          value: AnalyticsTimeframe.last7Days,
+                          label: strings.range7d,
+                        ),
+                        SlidingTabsOption(
+                          value: AnalyticsTimeframe.last30Days,
+                          label: strings.range30d,
+                        ),
+                        SlidingTabsOption(
+                          value: AnalyticsTimeframe.allTime,
+                          label: strings.rangeAll,
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ],
-              const SizedBox(height: 20),
+            ),
+            const SizedBox(height: 24),
 
-              if (summary.hourlyBuckets.isNotEmpty) ...[
-                _DailyListeningCard(
-                  hourly: true,
-                  buckets: summary.hourlyBuckets,
-                  strings: strings,
-                  accentColor: palette.accent,
-                ),
-                const SizedBox(height: 20),
-              ],
-              // Recent Sessions (paginated through full listening history)
-              _RecentSessionsCard(
-                key: const Key('recent_sessions_card'),
+            if (analytics.showPerAccountAnalytics && analytics.allAccounts) ...[
+              _AccountListeningBreakdownCard(
+                key: const ValueKey('analytics-per-account-breakdown'),
+                breakdowns: analytics.accountBreakdowns,
+                strings: strings,
+              ),
+              const SizedBox(height: 20),
+            ],
+            // 4-Column KPI Row (Icon + Label, 28px white value, green detail line)
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final cols = constraints.maxWidth >= 680
+                    ? 4
+                    : (constraints.maxWidth >= 420 ? 2 : 1);
+                const gap = 12.0;
+                final cardWidth =
+                    (constraints.maxWidth - (cols - 1) * gap) / cols;
+
+                final cards = [
+                  _KpiCard(
+                    icon: SonaIcons.clock,
+                    label: strings.kpiTotalTime,
+                    value: strings.formatDurationLocalized(
+                      summary.activeListening,
+                    ),
+                    detail: strings.kpiUniqueTracks(summary.uniqueTracksCount),
+                  ),
+                  _KpiCard(
+                    icon: SonaIcons.headphones,
+                    label: strings.kpiSessions,
+                    value: '${summary.sessionCount}',
+                    detail: strings.kpiUniqueArtists(
+                      summary.uniqueArtistsCount,
+                    ),
+                  ),
+                  _KpiCard(
+                    icon: SonaIcons.flame,
+                    label: strings.kpiStreak,
+                    value: strings.streakValue(summary.currentStreakDays),
+                    detail: strings.kpiConsecutiveDays,
+                  ),
+                  _KpiCard(
+                    icon: SonaIcons.checkCircle,
+                    label: strings.kpiCompletion,
+                    value: strings.completionPercent(completionPct),
+                    detail: strings.kpiSkippedOffline(
+                      summary.skippedCount,
+                      summary.offlinePlays,
+                    ),
+                  ),
+                ];
+
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [
+                    for (final card in cards)
+                      SizedBox(width: cardWidth, child: card),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 20),
+
+            // Daily Listening Bar Chart (220px, dashed gridlines, #33333C bars, accent peak/hover)
+            _DailyListeningCard(
+              buckets: summary.dailyBuckets,
+              strings: strings,
+              accentColor: palette.accent,
+            ),
+            const SizedBox(height: 20),
+            // 2-Column Top Songs & Top Artists (numbered + art + right count over 4px accent mini-bar)
+            if (isWide)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _TopTracksCard(
+                      appState: app,
+                      tracks: summary.topTracks,
+                      strings: strings,
+                      accentColor: palette.accent,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: _TopArtistsCard(
+                      appState: app,
+                      artists: summary.topArtists,
+                      topTracks: summary.topTracks,
+                      strings: strings,
+                      accentColor: palette.accent,
+                    ),
+                  ),
+                ],
+              )
+            else ...[
+              _TopTracksCard(
                 appState: app,
-                sessions: analytics.pagedRecentSessions,
+                tracks: summary.topTracks,
                 strings: strings,
                 accentColor: palette.accent,
-                page: analytics.recentSessionsPage,
-                totalPages: analytics.totalRecentSessionPages,
-                totalSessions: analytics.totalRecentSessions,
-                hasPrevious: analytics.hasPreviousSessionsPage,
-                hasNext: analytics.hasNextSessionsPage,
-                loadingPage: analytics.loadingSessionsPage,
-                onPreviousPage: () =>
-                    unawaited(analytics.previousRecentSessionsPage()),
-                onNextPage: () => unawaited(analytics.nextRecentSessionsPage()),
               ),
-              const SizedBox(height: 20),
-              // Clear all listening statistics and history
-              _ClearAllAnalyticsCard(
+              const SizedBox(height: 16),
+              _TopArtistsCard(
+                appState: app,
+                artists: summary.topArtists,
+                topTracks: summary.topTracks,
                 strings: strings,
-                onRequestClear: () =>
-                    _confirmAndClearAllData(context, app, strings, palette),
+                accentColor: palette.accent,
               ),
             ],
-          ),
+            const SizedBox(height: 20),
+
+            if (summary.hourlyBuckets.isNotEmpty) ...[
+              _DailyListeningCard(
+                hourly: true,
+                buckets: summary.hourlyBuckets,
+                strings: strings,
+                accentColor: palette.accent,
+              ),
+              const SizedBox(height: 20),
+            ],
+            // Recent Sessions (paginated through full listening history)
+            _RecentSessionsCard(
+              key: const Key('recent_sessions_card'),
+              appState: app,
+              sessions: analytics.pagedRecentSessions,
+              strings: strings,
+              accentColor: palette.accent,
+              page: analytics.recentSessionsPage,
+              totalPages: analytics.totalRecentSessionPages,
+              totalSessions: analytics.totalRecentSessions,
+              hasPrevious: analytics.hasPreviousSessionsPage,
+              hasNext: analytics.hasNextSessionsPage,
+              loadingPage: analytics.loadingSessionsPage,
+              onPreviousPage: () =>
+                  unawaited(analytics.previousRecentSessionsPage()),
+              onNextPage: () => unawaited(analytics.nextRecentSessionsPage()),
+            ),
+            const SizedBox(height: 20),
+            // Clear all listening statistics and history
+            _ClearAllAnalyticsCard(
+              strings: strings,
+              onRequestClear: () =>
+                  _confirmAndClearAllData(context, app, strings, palette),
+            ),
+          ],
         );
       },
     );

@@ -861,6 +861,24 @@ void main() {
     expect(app.settings.activeAccount?.id, 'acc_two');
     await app.analytics.selectAccount(null);
     expect(app.analytics.current.activeListening.inMinutes, 56);
+
+    // Switching from All accounts -> single account -> All accounts must NEVER
+    // emit an intermediate all-zero snapshot to UI listeners.
+    final observedMinutes = <int>[];
+    final observedPlays = <int>[];
+    void listener() {
+      observedMinutes.add(app.analytics.current.activeListening.inMinutes);
+      observedPlays.add(app.analytics.current.plays);
+    }
+
+    app.analytics.addListener(listener);
+    await app.analytics.selectAccount('acc_one');
+    await app.analytics.selectAccount(null);
+    app.analytics.removeListener(listener);
+
+    expect(observedMinutes, isNotEmpty);
+    expect(observedMinutes.every((m) => m > 0), isTrue);
+    expect(observedPlays.every((p) => p > 0), isTrue);
   });
 
   test('Handle-less Google account restores canonical ID via normalized name + avatar photo across sign-out and re-login', () async {

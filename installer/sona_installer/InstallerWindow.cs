@@ -9,6 +9,13 @@ namespace SonaInstaller;
 internal sealed class InstallerWindow : Form
 {
     private const string PageUrl = "https://sona-installer.invalid/";
+    private const int LogicalWidth = 560;
+    private const int LogicalHeight = 360;
+    private const string WebViewBrowserArgs =
+        "--disable-features=CalculateNativeWinOcclusion " +
+        "--disable-background-timer-throttling " +
+        "--disable-renderer-backgrounding " +
+        "--disable-backgrounding-occluded-windows";
     private static readonly Color Obsidian = Color.FromArgb(255, 8, 8, 10);
     private static readonly Color Silver = Color.FromArgb(244, 244, 246);
     private readonly InstallerEngine.Location _location = InstallerEngine.FindInstallation();
@@ -22,6 +29,8 @@ internal sealed class InstallerWindow : Form
     private bool _busy;
     private bool _pageReady;
     private bool _autoUpdateStarted;
+    private int _appliedDpi;
+    private double _zoomFactor = 1.0;
 
     private readonly int _minimumInstallMs;
     internal InstallerWindow(bool autoUpdate = false, int minimumInstallMs = 7000)
@@ -30,10 +39,11 @@ internal sealed class InstallerWindow : Form
         _autoUpdate = autoUpdate;
         _directory = _location.Directory;
         Text = autoUpdate ? "Sona Update" : "Sona Setup";
-        AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(560, 360);
+        // Scale physical window bounds explicitly from logical DIPs so PerMonitorV2
+        // WebView2 never renders into an unscaled 560x360 pixel box on 125-200% displays.
+        AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
-        StartPosition = FormStartPosition.CenterScreen;
+        StartPosition = FormStartPosition.Manual;
         BackColor = Obsidian;
         // Reveal the window only after WebView2 has prepared the first logo frame.
         Opacity = 0;
@@ -42,6 +52,10 @@ internal sealed class InstallerWindow : Form
         Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         KeyPreview = true;
         KeyDown += (_, args) => { if (args.KeyCode == Keys.Escape && !_busy) Close(); };
+
+        var initialScreen = Screen.FromPoint(Cursor.Position);
+        var initialDpi = DeviceDpi > 0 ? DeviceDpi : 96;
+        ApplyDpiBounds(initialDpi, initialScreen.WorkingArea, recenter: true);
     }
 
     protected override void OnHandleCreated(EventArgs args)
@@ -52,6 +66,102 @@ internal sealed class InstallerWindow : Form
             var preference = 2; // DWMWCP_ROUND
             DwmSetWindowAttribute(Handle, 33, ref preference, sizeof(int));
         }
+        var currentDpi = QueryWindowDpi();
+        var workArea = Screen.FromHandle(Handle).WorkingArea;
+        ApplyDpiBounds(currentDpi, workArea, recenter: true);
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        var targetDpi = e.DeviceDpiNew > 0 ? e.DeviceDpiNew : QueryWindowDpi();
+        if (targetDpi <= 0 || targetDpi == _appliedDpi) return;
+        var suggested = e.SuggestedRectangle;
+        var workArea = Screen.FromRectangle(suggested).WorkingArea;
+        ApplyDpiBounds(targetDpi, workArea, recenter: false);
+        var centeredX = suggested.Left + (suggested.Width - Width) / 2;
+        var centeredY = suggested.Top + (suggested.Height - Height) / 2;
+        Location = new Point(
+            Math.Clamp(centeredX, workArea.Left, Math.Max(workArea.Left, workArea.Right - Width)),
+            Math.Clamp(centeredY, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - Height)));
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        SyncWebViewBounds();
+    }
+
+    private int QueryWindowDpi()
+    {
+        if (IsHandleCreated)
+        {
+            try
+            {
+                var winDpi = (int)GetDpiForWindow(Handle);
+                if (winDpi >= 96) return winDpi;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                // Older Windows builds without GetDpiForWindow fall back to WinForms DeviceDpi.
+            }
+        }
+        return DeviceDpi >= 96 ? DeviceDpi : 96;
+    }
+
+    private void ApplyDpiBounds(int dpi, Rectangle workArea, bool recenter)
+    {
+        var scale = Math.Max(1.0, dpi / 96.0);
+        var desiredWidth = (int)Math.Round(LogicalWidth * scale);
+        var desiredHeight = (int)Math.Round(LogicalHeight * scale);
+        var maxWidth = Math.Max(320, (int)Math.Floor(workArea.Width * 0.92));
+        var maxHeight = Math.Max(240, (int)Math.Floor(workArea.Height * 0.92));
+        var fit = Math.Min(1.0, Math.Min((double)maxWidth / desiredWidth, (double)maxHeight / desiredHeight));
+        var width = Math.Max(320, (int)Math.Round(desiredWidth * fit));
+        var height = Math.Max(240, (int)Math.Round(desiredHeight * fit));
+
+        _appliedDpi = dpi;
+        _zoomFactor = fit;
+
+        var targetSize = new Size(width, height);
+        if (ClientSize != targetSize)
+        {
+            ClientSize = targetSize;
+        }
+
+        if (recenter)
+        {
+            var x = workArea.Left + Math.Max(0, (workArea.Width - Width) / 2);
+            var y = workArea.Top + Math.Max(0, (workArea.Height - Height) / 2);
+            Location = new Point(x, y);
+        }
+        else
+        {
+            var clampedX = Math.Clamp(Left, workArea.Left, Math.Max(workArea.Left, workArea.Right - Width));
+            var clampedY = Math.Clamp(Top, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - Height));
+            Location = new Point(clampedX, clampedY);
+        }
+
+        SyncWebViewBounds();
+    }
+
+    private void SyncWebViewBounds()
+    {
+        if (_web == null || _web.IsDisposed) return;
+        if (_web.Bounds != ClientRectangle)
+        {
+            _web.Bounds = ClientRectangle;
+        }
+        if (_web.CoreWebView2 != null && Math.Abs(_web.ZoomFactor - _zoomFactor) > 0.001)
+        {
+            _web.ZoomFactor = _zoomFactor;
+        }
+    }
+
+    private int ScaleDip(int dip)
+    {
+        var dpi = _appliedDpi >= 96 ? _appliedDpi : QueryWindowDpi();
+        return Math.Max(1, (int)Math.Round(dip * Math.Max(1.0, dpi / 96.0) * _zoomFactor));
     }
 
     protected override async void OnShown(EventArgs args)
@@ -64,16 +174,31 @@ internal sealed class InstallerWindow : Form
             Controls.Add(web);
             var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "SonaInstaller", "WebView2");
-            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile)
-                .WaitAsync(TimeSpan.FromSeconds(8));
+            var options = new CoreWebView2EnvironmentOptions(additionalBrowserArguments: WebViewBrowserArgs);
+            CoreWebView2Environment environment;
+            try
+            {
+                environment = await CoreWebView2Environment
+                    .CreateAsync(browserExecutableFolder: null, userDataFolder: profile, options: options)
+                    .WaitAsync(TimeSpan.FromSeconds(8));
+            }
+            catch (Exception)
+            {
+                // Fall back to default options if another installer instance holds the profile with different flags.
+                environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile)
+                    .WaitAsync(TimeSpan.FromSeconds(8));
+            }
             if (IsDisposed) return;
             await web.EnsureCoreWebView2Async(environment).WaitAsync(TimeSpan.FromSeconds(8));
             if (IsDisposed) return;
+            SyncWebViewBounds();
             var core = web.CoreWebView2;
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
+            core.Settings.IsZoomControlEnabled = false;
+            core.Settings.IsPinchZoomEnabled = false;
             core.NavigationStarting += (_, state) => state.Cancel = state.Uri != PageUrl;
             core.NewWindowRequested += (_, state) => state.Handled = true;
             core.WebMessageReceived += OnWebMessage;
@@ -119,6 +244,7 @@ internal sealed class InstallerWindow : Form
             case "ready":
                 _pageReady = true;
                 Opacity = 1;
+                SyncWebViewBounds();
                 Post(new
                 {
                     kind = "ready",
@@ -234,28 +360,28 @@ internal sealed class InstallerWindow : Form
             web.Dispose();
         }
 
-        var header = new Panel { Dock = DockStyle.Top, Height = 42 };
+        var header = new Panel { Dock = DockStyle.Top, Height = ScaleDip(42) };
         header.MouseDown += (_, args) => { if (args.Button == MouseButtons.Left) DragWindow(); };
         _nativeClose = CreateButton("×", light: false);
         _nativeClose.Dock = DockStyle.Right;
-        _nativeClose.Width = 42;
+        _nativeClose.Width = ScaleDip(42);
         _nativeClose.Click += (_, _) => Close();
         header.Controls.Add(_nativeClose);
 
         var body = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            Padding = new Padding(52, 16, 52, 20),
+            Padding = new Padding(ScaleDip(52), ScaleDip(16), ScaleDip(52), ScaleDip(20)),
             ColumnCount = 1,
             RowCount = 6
         };
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         foreach (var height in new[] { 55, 49, 27, 35, 43, 48 })
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, ScaleDip(height)));
         var title = new Label
         {
             Text = $"Sona  ·  v{InstallerEngine.Version}",
-            Font = new Font("Segoe UI", 24, FontStyle.Bold),
+            Font = new Font("Segoe UI", (float)(24 * _zoomFactor), FontStyle.Bold),
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleCenter
         };
@@ -264,7 +390,11 @@ internal sealed class InstallerWindow : Form
             Text = _location.Existing ? "An update is ready to install." : "Your music, in one place.",
             Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter
         };
-        _nativeProgress = new ProgressBar { Dock = DockStyle.Fill, Margin = new Padding(22, 8, 22, 8) };
+        _nativeProgress = new ProgressBar
+        {
+            Dock = DockStyle.Fill,
+            Margin = new Padding(ScaleDip(22), ScaleDip(8), ScaleDip(22), ScaleDip(8))
+        };
         var desktop = new CheckBox
         {
             Text = "Create a desktop shortcut", Checked = _location.DesktopShortcut,
@@ -304,11 +434,11 @@ internal sealed class InstallerWindow : Form
         }
     }
 
-    private static Button CreateButton(string text, bool light)
+    private Button CreateButton(string text, bool light)
     {
         var button = new Button
         {
-            Text = text, Width = 180, Height = 34, Anchor = AnchorStyles.None,
+            Text = text, Width = ScaleDip(180), Height = ScaleDip(34), Anchor = AnchorStyles.None,
             FlatStyle = FlatStyle.Flat, BackColor = light ? Silver : Color.FromArgb(24, 24, 29),
             ForeColor = light ? Obsidian : Silver
         };
@@ -324,6 +454,9 @@ internal sealed class InstallerWindow : Form
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -94,456 +94,382 @@ final class PlaylistDetailScreen extends StatelessWidget {
                   )
                 : null);
 
-        return RefreshIndicator(
-          color: palette.accent,
-          onRefresh: () => lib.openPlaylist(playlist),
-          child: ScrollConfiguration(
-            behavior: const NoMouseDragScrollBehavior(),
-            child: FeedEntrance(
-              padding: EdgeInsets.fromLTRB(horizontalPad, 8, horizontalPad, 40),
-              children: [
-                // Hero Header
-                Wrap(
-                  spacing: 20,
-                  runSpacing: 16,
-                  crossAxisAlignment: WrapCrossAlignment.end,
-                  children: [
-                    TrackArtwork(
-                      url: heroThumb,
-                      size: isCompact ? 120 : 164,
-                      borderRadius: 10,
-                    ),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 520),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (displaySubtitle.isNotEmpty)
-                            Text(
-                              displaySubtitle,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                color: AppColors.textMuted,
-                              ),
-                            ),
-                          const SizedBox(height: 6),
+        return ScrollConfiguration(
+          behavior: const NoMouseDragScrollBehavior(),
+          child: FeedEntrance(
+            padding: EdgeInsets.fromLTRB(horizontalPad, 8, horizontalPad, 40),
+            children: [
+              // Hero Header
+              Wrap(
+                spacing: 20,
+                runSpacing: 16,
+                crossAxisAlignment: WrapCrossAlignment.end,
+                children: [
+                  TrackArtwork(
+                    url: heroThumb,
+                    size: isCompact ? 120 : 164,
+                    borderRadius: 10,
+                  ),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 520),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (displaySubtitle.isNotEmpty)
                           Text(
-                            displayTitle,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: isCompact ? 24 : 30,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.8,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            strings.trackCountLabel(allTracks.length),
+                            displaySubtitle,
                             style: const TextStyle(
                               fontSize: 13,
                               color: AppColors.textMuted,
                             ),
                           ),
-                          const SizedBox(height: 16),
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 8,
-                            children: [
-                              InkWell(
-                                onTap: allTracks.isEmpty
-                                    ? null
-                                    : () => appState.queue.loadTracks(
-                                        allTracks,
-                                        origin: QueueOrigin.home,
-                                        autoPlay: true,
+                        const SizedBox(height: 6),
+                        Text(
+                          displayTitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: isCompact ? 24 : 30,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.8,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          strings.trackCountLabel(allTracks.length),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          children: [
+                            InkWell(
+                              onTap: allTracks.isEmpty
+                                  ? null
+                                  : () => appState.queue.loadTracks(
+                                      allTracks,
+                                      origin: QueueOrigin.home,
+                                      autoPlay: true,
+                                    ),
+                              borderRadius: BorderRadius.circular(999),
+                              child: Opacity(
+                                opacity: allTracks.isEmpty ? 0.45 : 1.0,
+                                child: Container(
+                                  height: 36,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.textPrimary,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        SonaIcons.play,
+                                        size: 18,
+                                        color: AppColors.bg,
                                       ),
-                                borderRadius: BorderRadius.circular(999),
-                                child: Opacity(
-                                  opacity: allTracks.isEmpty ? 0.45 : 1.0,
-                                  child: Container(
-                                    height: 36,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.textPrimary,
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          SonaIcons.play,
-                                          size: 18,
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        strings.playAll,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
                                           color: AppColors.bg,
                                         ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          strings.playAll,
-                                          style: const TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                            color: AppColors.bg,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
-                              InkWell(
-                                onTap: allTracks.isEmpty
-                                    ? null
-                                    : () {
-                                        final shuffled = List<Track>.from(
-                                          allTracks,
-                                        )..shuffle(Random());
-                                        appState.queue.loadTracks(
-                                          shuffled,
-                                          origin: QueueOrigin.home,
-                                          autoPlay: true,
-                                        );
-                                      },
-                                borderRadius: BorderRadius.circular(999),
-                                child: Opacity(
-                                  opacity: allTracks.isEmpty ? 0.45 : 1.0,
-                                  child: Container(
-                                    height: 36,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF24242B),
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(
-                                        color: AppColors.border,
+                            ),
+                            InkWell(
+                              onTap: allTracks.isEmpty
+                                  ? null
+                                  : () {
+                                      final shuffled = List<Track>.from(
+                                        allTracks,
+                                      )..shuffle(Random());
+                                      appState.queue.loadTracks(
+                                        shuffled,
+                                        origin: QueueOrigin.home,
+                                        autoPlay: true,
+                                      );
+                                    },
+                              borderRadius: BorderRadius.circular(999),
+                              child: Opacity(
+                                opacity: allTracks.isEmpty ? 0.45 : 1.0,
+                                child: Container(
+                                  height: 36,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF24242B),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(color: AppColors.border),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        SonaIcons.shuffle,
+                                        size: 16,
+                                        color: AppColors.textPrimary,
                                       ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          SonaIcons.shuffle,
-                                          size: 16,
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        strings.shufflePlay,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
                                           color: AppColors.textPrimary,
                                         ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          strings.shufflePlay,
-                                          style: const TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                            color: AppColors.textPrimary,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
-                              InkWell(
-                                key: const ValueKey('yt-download-all'),
-                                onTap: allTracks.isEmpty
-                                    ? null
-                                    : () {
-                                        final queued = appState.downloads
-                                            .downloadTracks(allTracks);
-                                        AppToastHost.show(
+                            ),
+                            InkWell(
+                              key: const ValueKey('yt-download-all'),
+                              onTap: allTracks.isEmpty
+                                  ? null
+                                  : () {
+                                      final queued = appState.downloads
+                                          .downloadTracks(allTracks);
+                                      AppToastHost.show(
+                                        context,
+                                        message: queued
+                                            ? strings.downloadQueued
+                                            : strings.writeFailure,
+                                      );
+                                    },
+                              borderRadius: BorderRadius.circular(999),
+                              child: Opacity(
+                                opacity: allTracks.isEmpty ? 0.45 : 1.0,
+                                child: Container(
+                                  height: 36,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF24242B),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(color: AppColors.border),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        SonaIcons.download,
+                                        size: 16,
+                                        color: AppColors.textPrimary,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        strings.downloadAll,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.textPrimary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (playlist.canManage)
+                              for (final delete in [false, true])
+                                TextButton(
+                                  key: ValueKey(
+                                    delete
+                                        ? 'yt-delete-playlist'
+                                        : 'yt-edit-playlist',
+                                  ),
+                                  onPressed:
+                                      lib.writingPlaylist(playlist.playlistId)
+                                      ? null
+                                      : () => managePlaylist(
                                           context,
-                                          message: queued
-                                              ? strings.downloadQueued
-                                              : strings.writeFailure,
-                                        );
-                                      },
-                                borderRadius: BorderRadius.circular(999),
-                                child: Opacity(
-                                  opacity: allTracks.isEmpty ? 0.45 : 1.0,
-                                  child: Container(
-                                    height: 36,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFF24242B),
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(
-                                        color: AppColors.border,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          SonaIcons.download,
-                                          size: 16,
-                                          color: AppColors.textPrimary,
+                                          appState,
+                                          strings,
+                                          delete: delete,
+                                          yt: playlist,
                                         ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          strings.downloadAll,
-                                          style: const TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                            color: AppColors.textPrimary,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                                  child: Text(
+                                    delete
+                                        ? strings.deletePlaylist
+                                        : strings.editPlaylist,
+                                    style: delete
+                                        ? const TextStyle(
+                                            color: AppColors.danger,
+                                          )
+                                        : null,
                                   ),
                                 ),
-                              ),
-                              if (playlist.canManage)
-                                for (final delete in [false, true])
-                                  TextButton(
-                                    key: ValueKey(
-                                      delete
-                                          ? 'yt-delete-playlist'
-                                          : 'yt-edit-playlist',
-                                    ),
-                                    onPressed:
-                                        lib.writingPlaylist(playlist.playlistId)
-                                        ? null
-                                        : () => managePlaylist(
-                                            context,
-                                            appState,
-                                            strings,
-                                            delete: delete,
-                                            yt: playlist,
-                                          ),
-                                    child: Text(
-                                      delete
-                                          ? strings.deletePlaylist
-                                          : strings.editPlaylist,
-                                      style: delete
-                                          ? const TextStyle(
-                                              color: AppColors.danger,
-                                            )
-                                          : null,
-                                    ),
-                                  ),
-                              if (!playlist.isLikedMusic)
-                                Builder(
-                                  builder: (context) {
-                                    final isPinned = lib.isUserPinnedToSidebar(
-                                      playlist.browseId,
-                                    );
-                                    return InkWell(
-                                      onTap: () => lib.togglePinSidebarPlaylist(
-                                        playlist,
+                            if (!playlist.isLikedMusic)
+                              Builder(
+                                builder: (context) {
+                                  final isPinned = lib.isUserPinnedToSidebar(
+                                    playlist.browseId,
+                                  );
+                                  return InkWell(
+                                    onTap: () =>
+                                        lib.togglePinSidebarPlaylist(playlist),
+                                    borderRadius: BorderRadius.circular(999),
+                                    child: Container(
+                                      height: 36,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
                                       ),
-                                      borderRadius: BorderRadius.circular(999),
-                                      child: Container(
-                                        height: 36,
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 14,
+                                      decoration: BoxDecoration(
+                                        color: isPinned
+                                            ? palette.accent.withValues(
+                                                alpha: 0.16,
+                                              )
+                                            : const Color(0xFF24242B),
+                                        borderRadius: BorderRadius.circular(
+                                          999,
                                         ),
-                                        decoration: BoxDecoration(
+                                        border: Border.all(
                                           color: isPinned
                                               ? palette.accent.withValues(
-                                                  alpha: 0.16,
+                                                  alpha: 0.45,
                                                 )
-                                              : const Color(0xFF24242B),
-                                          borderRadius: BorderRadius.circular(
-                                            999,
-                                          ),
-                                          border: Border.all(
-                                            color: isPinned
-                                                ? palette.accent.withValues(
-                                                    alpha: 0.45,
-                                                  )
-                                                : AppColors.border,
-                                          ),
+                                              : AppColors.border,
                                         ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(
-                                              isPinned
-                                                  ? SonaIcons.pinActive
-                                                  : SonaIcons.pin,
-                                              size: 16,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            isPinned
+                                                ? SonaIcons.pinActive
+                                                : SonaIcons.pin,
+                                            size: 16,
+                                            color: isPinned
+                                                ? palette.accent
+                                                : AppColors.textPrimary,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            isPinned
+                                                ? strings.actionUnpinFromSidebar
+                                                : strings.actionPinToSidebar,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
                                               color: isPinned
                                                   ? palette.accent
                                                   : AppColors.textPrimary,
                                             ),
-                                            const SizedBox(width: 6),
-                                            Text(
-                                              isPinned
-                                                  ? strings
-                                                        .actionUnpinFromSidebar
-                                                  : strings.actionPinToSidebar,
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w600,
-                                                color: isPinned
-                                                    ? palette.accent
-                                                    : AppColors.textPrimary,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
+                                          ),
+                                        ],
                                       ),
-                                    );
-                                  },
-                                ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                DownloadProgress(
-                  downloads: appState.downloads,
-                  strings: strings,
-                  accent: palette.accent,
-                ),
-                const SizedBox(height: 8),
-                const Divider(height: 1, color: AppColors.border),
-                const SizedBox(height: 12),
-
-                if (lib.activePlaylistLoading)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 40),
-                    child: Center(
-                      child: BeatIndicator(
-                        color: palette.accent,
-                        label: strings.loading,
-                        showTimer: true,
-                      ),
-                    ),
-                  )
-                else if (lib.activePlaylistError != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 32),
-                    child: Column(
-                      children: [
-                        Text(
-                          lib.activePlaylistError!.userMessage,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: AppColors.textMuted),
-                        ),
-                        const SizedBox(height: 12),
-                        OutlinedButton(
-                          onPressed: () => lib.openPlaylist(playlist),
-                          child: Text(strings.retry),
+                                    ),
+                                  );
+                                },
+                              ),
+                          ],
                         ),
                       ],
                     ),
-                  )
-                else if (tracks.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 36),
-                    child: Center(
-                      child: Text(
-                        query.isNotEmpty
-                            ? strings.filterNoMatches(filterQuery.trim())
-                            : strings.playlistEmpty,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              DownloadProgress(
+                downloads: appState.downloads,
+                strings: strings,
+                accent: palette.accent,
+              ),
+              const SizedBox(height: 8),
+              const Divider(height: 1, color: AppColors.border),
+              const SizedBox(height: 12),
+
+              if (lib.activePlaylistLoading)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 40),
+                  child: Center(
+                    child: BeatIndicator(
+                      color: palette.accent,
+                      label: strings.loading,
+                      showTimer: true,
+                    ),
+                  ),
+                )
+              else if (lib.activePlaylistError != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 32),
+                  child: Column(
+                    children: [
+                      Text(
+                        lib.activePlaylistError!.userMessage,
+                        textAlign: TextAlign.center,
                         style: const TextStyle(color: AppColors.textMuted),
                       ),
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        onPressed: () => lib.openPlaylist(playlist),
+                        child: Text(strings.retry),
+                      ),
+                    ],
+                  ),
+                )
+              else if (tracks.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 36),
+                  child: Center(
+                    child: Text(
+                      query.isNotEmpty
+                          ? strings.filterNoMatches(filterQuery.trim())
+                          : strings.playlistEmpty,
+                      style: const TextStyle(color: AppColors.textMuted),
                     ),
-                  )
-                else if (playlist.canManage &&
-                    query.isEmpty &&
-                    tracks.length > 1 &&
-                    tracks.every(
-                      (t) => t.setVideoId != null && t.setVideoId!.isNotEmpty,
-                    ))
-                  TactileReorderList(
-                    key: const ValueKey('yt-playlist-reorder-list'),
-                    itemCount: tracks.length,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    accentColor: palette.accent,
-                    onReorder: (oldIndex, newIndex) async {
-                      final ok = await lib.reorderActivePlaylistTrack(
-                        oldIndex,
-                        newIndex,
-                      );
-                      if (!ok && context.mounted) {
-                        AppToastHost.show(
-                          context,
-                          message: strings.writeFailure,
-                        );
-                      }
-                    },
-                    itemBuilder: (context, i) {
-                      final track = tracks[i];
-                      return RemoveGesture(
-                        key: ValueKey(
-                          'yt-row-${track.setVideoId ?? track.videoId}-$i',
-                        ),
-                        enabled: true,
-                        deleteLabel: strings.actionSwipeRemove,
-                        confirmDelete: () async {
-                          final ok = await lib.removePlaylistTrack(
-                            playlist,
-                            track,
-                          );
-                          if (!ok && context.mounted) {
-                            AppToastHost.show(
-                              context,
-                              message: strings.writeFailure,
-                            );
-                          }
-                          return ok;
-                        },
-                        child: TrackTile(
-                          track: track,
-                          accentColor: palette.accent,
-                          indexLabel: i + 1,
-                          reorderIndex: i,
-                          isCurrent: pb.track?.videoId == track.videoId,
-                          isPlaying:
-                              pb.track?.videoId == track.videoId &&
-                              pb.phase == PlaybackPhase.playing,
-                          downloadStatus: appState.downloads.statusFor(
-                            track.videoId,
-                          ),
-                          onDownloadTap: () =>
-                              appState.downloads.downloadTrack(track),
-                          rating: lib.ratingFor(track.videoId),
-                          strings: strings,
-                          onLike: () => lib.toggleLike(track),
-                          onDislike: () => lib.toggleDislike(track),
-                          onMoreTap: (pos) => showTrackContextMenu(
-                            context: context,
-                            globalPosition: pos,
-                            appState: appState,
-                            strings: strings,
-                            track: track,
-                            fromPlaylist: playlist,
-                          ),
-                          onTap: () {
-                            final rotated = [
-                              ...allTracks.sublist(allTracks.indexOf(track)),
-                            ];
-                            appState.queue.loadTracks(
-                              rotated,
-                              origin: QueueOrigin.home,
-                              autoPlay: true,
-                            );
-                          },
-                        ),
-                      );
-                    },
-                  )
-                else
-                  for (var i = 0; i < tracks.length; i++)
-                    RemoveGesture(
-                      key: ObjectKey(tracks[i]),
-                      enabled:
-                          playlist.isLikedMusic ||
-                          (playlist.canManage && tracks[i].setVideoId != null),
+                  ),
+                )
+              else if (playlist.canManage &&
+                  query.isEmpty &&
+                  tracks.length > 1 &&
+                  tracks.every(
+                    (t) => t.setVideoId != null && t.setVideoId!.isNotEmpty,
+                  ))
+                TactileReorderList(
+                  key: const ValueKey('yt-playlist-reorder-list'),
+                  itemCount: tracks.length,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  accentColor: palette.accent,
+                  onReorder: (oldIndex, newIndex) async {
+                    final ok = await lib.reorderActivePlaylistTrack(
+                      oldIndex,
+                      newIndex,
+                    );
+                    if (!ok && context.mounted) {
+                      AppToastHost.show(context, message: strings.writeFailure);
+                    }
+                  },
+                  itemBuilder: (context, i) {
+                    final track = tracks[i];
+                    return RemoveGesture(
+                      key: ValueKey(
+                        'yt-row-${track.setVideoId ?? track.videoId}-$i',
+                      ),
+                      enabled: true,
                       deleteLabel: strings.actionSwipeRemove,
-
                       confirmDelete: () async {
                         final ok = await lib.removePlaylistTrack(
                           playlist,
-                          tracks[i],
+                          track,
                         );
                         if (!ok && context.mounted) {
                           AppToastHost.show(
@@ -554,33 +480,34 @@ final class PlaylistDetailScreen extends StatelessWidget {
                         return ok;
                       },
                       child: TrackTile(
-                        track: tracks[i],
+                        track: track,
                         accentColor: palette.accent,
                         indexLabel: i + 1,
-                        isCurrent: pb.track?.videoId == tracks[i].videoId,
+                        reorderIndex: i,
+                        isCurrent: pb.track?.videoId == track.videoId,
                         isPlaying:
-                            pb.track?.videoId == tracks[i].videoId &&
+                            pb.track?.videoId == track.videoId &&
                             pb.phase == PlaybackPhase.playing,
                         downloadStatus: appState.downloads.statusFor(
-                          tracks[i].videoId,
+                          track.videoId,
                         ),
                         onDownloadTap: () =>
-                            appState.downloads.downloadTrack(tracks[i]),
-                        rating: lib.ratingFor(tracks[i].videoId),
+                            appState.downloads.downloadTrack(track),
+                        rating: lib.ratingFor(track.videoId),
                         strings: strings,
-                        onLike: () => lib.toggleLike(tracks[i]),
-                        onDislike: () => lib.toggleDislike(tracks[i]),
+                        onLike: () => lib.toggleLike(track),
+                        onDislike: () => lib.toggleDislike(track),
                         onMoreTap: (pos) => showTrackContextMenu(
                           context: context,
                           globalPosition: pos,
                           appState: appState,
                           strings: strings,
-                          track: tracks[i],
+                          track: track,
                           fromPlaylist: playlist,
                         ),
                         onTap: () {
                           final rotated = [
-                            ...allTracks.sublist(allTracks.indexOf(tracks[i])),
+                            ...allTracks.sublist(allTracks.indexOf(track)),
                           ];
                           appState.queue.loadTracks(
                             rotated,
@@ -589,9 +516,69 @@ final class PlaylistDetailScreen extends StatelessWidget {
                           );
                         },
                       ),
+                    );
+                  },
+                )
+              else
+                for (var i = 0; i < tracks.length; i++)
+                  RemoveGesture(
+                    key: ObjectKey(tracks[i]),
+                    enabled:
+                        playlist.isLikedMusic ||
+                        (playlist.canManage && tracks[i].setVideoId != null),
+                    deleteLabel: strings.actionSwipeRemove,
+
+                    confirmDelete: () async {
+                      final ok = await lib.removePlaylistTrack(
+                        playlist,
+                        tracks[i],
+                      );
+                      if (!ok && context.mounted) {
+                        AppToastHost.show(
+                          context,
+                          message: strings.writeFailure,
+                        );
+                      }
+                      return ok;
+                    },
+                    child: TrackTile(
+                      track: tracks[i],
+                      accentColor: palette.accent,
+                      indexLabel: i + 1,
+                      isCurrent: pb.track?.videoId == tracks[i].videoId,
+                      isPlaying:
+                          pb.track?.videoId == tracks[i].videoId &&
+                          pb.phase == PlaybackPhase.playing,
+                      downloadStatus: appState.downloads.statusFor(
+                        tracks[i].videoId,
+                      ),
+                      onDownloadTap: () =>
+                          appState.downloads.downloadTrack(tracks[i]),
+                      rating: lib.ratingFor(tracks[i].videoId),
+                      strings: strings,
+                      onLike: () => lib.toggleLike(tracks[i]),
+                      onDislike: () => lib.toggleDislike(tracks[i]),
+                      onMoreTap: (pos) => showTrackContextMenu(
+                        context: context,
+                        globalPosition: pos,
+                        appState: appState,
+                        strings: strings,
+                        track: tracks[i],
+                        fromPlaylist: playlist,
+                      ),
+                      onTap: () {
+                        final rotated = [
+                          ...allTracks.sublist(allTracks.indexOf(tracks[i])),
+                        ];
+                        appState.queue.loadTracks(
+                          rotated,
+                          origin: QueueOrigin.home,
+                          autoPlay: true,
+                        );
+                      },
                     ),
-              ],
-            ),
+                  ),
+            ],
           ),
         );
       },

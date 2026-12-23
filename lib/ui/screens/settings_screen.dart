@@ -539,18 +539,6 @@ final class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ],
           ),
-          if (auth.isAuthenticated) ...[
-            const SizedBox(height: 12),
-            _SurfacePillButton(
-              icon: SonaIcons.refresh,
-              label: strings.profileRefreshGoogle,
-              onPressed: settings.loadingAccountProfile
-                  ? null
-                  : () async {
-                      await settings.refreshAccountProfile();
-                    },
-            ),
-          ],
           const SizedBox(height: 16),
           Wrap(
             spacing: 10,

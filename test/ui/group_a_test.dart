@@ -258,6 +258,8 @@ void main() {
       progress.indexOf('await worker;'),
       lessThan(progress.indexOf('display(100,')),
     );
+    expect(cs, contains('ApplyDpiBounds'));
+    expect(cs, contains('CalculateNativeWinOcclusion'));
     expect(html, contains('paintProgress(data.value, data.status)'));
     for (final token in [
       '--rise-time:2s',
@@ -271,10 +273,12 @@ void main() {
       'mask:url(data:image/svg+xml',
       '#install:is(:hover,:focus-visible)::before',
       '@keyframes drift',
-      'prefers-reduced-motion:reduce',
+      'ResizeObserver',
+      'wakeBackdrop()',
     ]) {
       expect(html, contains(token));
     }
+    expect(html, isNot(contains('prefers-reduced-motion')));
   });
   testWidgets('Startup waits for both explicit minimum and readiness', (
     tester,

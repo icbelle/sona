@@ -209,78 +209,71 @@ final class _ExploreScreenState extends State<ExploreScreen> {
         final activeVideoId = pb.track?.videoId;
         final isPlaying = pb.phase == PlaybackPhase.playing;
 
-        return RefreshIndicator(
-          color: palette.accent,
-          onRefresh: lib.refreshExplore,
-          child: FeedEntrance(
-            padding: EdgeInsets.fromLTRB(horizontalPad, 4, horizontalPad, 40),
-            children: [
-              Text(
-                strings.navExplore,
-                style: const TextStyle(
-                  fontSize: 30,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.9,
-                  color: AppColors.textPrimary,
+        return FeedEntrance(
+          padding: EdgeInsets.fromLTRB(horizontalPad, 4, horizontalPad, 40),
+          children: [
+            Text(
+              strings.navExplore,
+              style: const TextStyle(
+                fontSize: 30,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.9,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              strings.exploreSubtitle,
+              style: const TextStyle(fontSize: 14, color: AppColors.textMuted),
+            ),
+            const SizedBox(height: 24),
+            if (visibleRows.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 40),
+                child: Center(
+                  child: Text(
+                    widget.filterQuery.trim().isNotEmpty
+                        ? strings.filterNoMatches(widget.filterQuery.trim())
+                        : strings.loading,
+                    style: const TextStyle(color: AppColors.textMuted),
+                  ),
+                ),
+              )
+            else
+              for (var i = 0; i < visibleRows.length; i++) ...[
+                _ExploreShelfRow(
+                  key: ValueKey('explore_${i}_${visibleRows[i].title}'),
+                  appState: app,
+                  row: visibleRows[i],
+                  strings: strings,
+                  accentColor: palette.accent,
+                  activeVideoId: activeVideoId,
+                  isPlaying: isPlaying,
+                  onTapItem: _handleItemTap,
+                  onTogglePlayPause: app.playback.togglePlayPause,
+                ),
+                const SizedBox(height: 28),
+              ],
+            if (feed != null &&
+                feed.continuation != null &&
+                feed.continuation!.isNotEmpty &&
+                widget.filterQuery.isEmpty)
+              Center(
+                child: OutlinedButton.icon(
+                  onPressed: lib.exploreLoadingMore
+                      ? null
+                      : lib.loadMoreExplore,
+                  icon: lib.exploreLoadingMore
+                      ? const BeatIndicator.compact(size: 14)
+                      : const Icon(SonaIcons.collapseDown, size: 18),
+                  label: Text(
+                    lib.exploreLoadingMore
+                        ? strings.loadingMore
+                        : strings.loadMore,
+                  ),
                 ),
               ),
-              const SizedBox(height: 4),
-              Text(
-                strings.exploreSubtitle,
-                style: const TextStyle(
-                  fontSize: 14,
-                  color: AppColors.textMuted,
-                ),
-              ),
-              const SizedBox(height: 24),
-              if (visibleRows.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 40),
-                  child: Center(
-                    child: Text(
-                      widget.filterQuery.trim().isNotEmpty
-                          ? strings.filterNoMatches(widget.filterQuery.trim())
-                          : strings.loading,
-                      style: const TextStyle(color: AppColors.textMuted),
-                    ),
-                  ),
-                )
-              else
-                for (var i = 0; i < visibleRows.length; i++) ...[
-                  _ExploreShelfRow(
-                    key: ValueKey('explore_${i}_${visibleRows[i].title}'),
-                    appState: app,
-                    row: visibleRows[i],
-                    strings: strings,
-                    accentColor: palette.accent,
-                    activeVideoId: activeVideoId,
-                    isPlaying: isPlaying,
-                    onTapItem: _handleItemTap,
-                    onTogglePlayPause: app.playback.togglePlayPause,
-                  ),
-                  const SizedBox(height: 28),
-                ],
-              if (feed != null &&
-                  feed.continuation != null &&
-                  feed.continuation!.isNotEmpty &&
-                  widget.filterQuery.isEmpty)
-                Center(
-                  child: OutlinedButton.icon(
-                    onPressed: lib.exploreLoadingMore
-                        ? null
-                        : lib.loadMoreExplore,
-                    icon: lib.exploreLoadingMore
-                        ? const BeatIndicator.compact(size: 14)
-                        : const Icon(SonaIcons.collapseDown, size: 18),
-                    label: Text(
-                      lib.exploreLoadingMore
-                          ? strings.loadingMore
-                          : strings.loadMore,
-                    ),
-                  ),
-                ),
-            ],
-          ),
+          ],
         );
       },
     );

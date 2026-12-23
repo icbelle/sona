@@ -5294,11 +5294,13 @@ void main() {
         const ValueKey('player-bar-right-controls'),
       );
 
-      // 1. Default YouTube Music layout: Prev/Play/Next in center; Repeat & Shuffle on right; no Lyrics button in right bar.
+      // 1. Default YouTube Music layout: Prev/Play/Next dead-center; Repeat & Shuffle on right; no Lyrics button in right bar.
       expect(
         find.byKey(const ValueKey('player-bar-layout-mode-youtubeMusic')),
         findsOneWidget,
       );
+      final ytmCenterNormalX = tester.getCenter(centerControls).dx;
+      expect(ytmCenterNormalX, closeTo(size.width / 2.0, 1.0));
       expect(
         find.descendant(
           of: centerControls,
@@ -5322,7 +5324,18 @@ void main() {
       );
       expect(find.byKey(const ValueKey('player-bar-lyrics-btn')), findsNothing);
 
-      // 2. Centered layout: Shuffle & Repeat move to center flanking Prev/Play/Next; Lyrics icon appears next to Queue on right.
+      // Expanding Now Playing (hiding Queue button) must NOT shift center controls.
+      await tester.tap(find.byTooltip(AppStrings.en.tooltipExpand));
+      await tester.pumpAndSettle();
+      expect(find.byType(NowPlayingScreen), findsOneWidget);
+      expect(
+        tester.getCenter(centerControls).dx,
+        closeTo(size.width / 2.0, 1.0),
+      );
+      await tester.tap(find.byTooltip(AppStrings.en.close).last);
+      await tester.pumpAndSettle();
+
+      // 2. Centered layout: Shuffle & Repeat move to center flanking Prev/Play/Next; center controls stay dead-center.
       await tester.runAsync(
         () => app.settings.setPlayerBarLayout(PlayerBarLayout.centered),
       );
@@ -5331,6 +5344,10 @@ void main() {
       expect(
         find.byKey(const ValueKey('player-bar-layout-mode-centered')),
         findsOneWidget,
+      );
+      expect(
+        tester.getCenter(centerControls).dx,
+        closeTo(size.width / 2.0, 1.0),
       );
       expect(
         find.descendant(
@@ -5363,10 +5380,215 @@ void main() {
       final lyricsBtn = find.byKey(const ValueKey('player-bar-lyrics-btn'));
       expect(lyricsBtn, findsOneWidget);
 
-      // Clicking the Centered layout Lyrics icon opens NowPlayingScreen cleanly.
+      // Clicking the Centered layout Lyrics icon opens NowPlayingScreen cleanly with zero center drift.
       await tester.tap(lyricsBtn);
       await tester.pumpAndSettle();
       expect(find.byType(NowPlayingScreen), findsOneWidget);
+      expect(
+        tester.getCenter(centerControls).dx,
+        closeTo(size.width / 2.0, 1.0),
+      );
+
+      // 3. Fullscreen 1920x1080 (both Centered and YouTube Music layouts) stays dead-center with zero drift.
+      tester.view.physicalSize = const Size(1920, 1080);
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(centerControls).dx, closeTo(1920 / 2.0, 1.0));
+      await tester.runAsync(
+        () => app.settings.setPlayerBarLayout(PlayerBarLayout.youtubeMusic),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(centerControls).dx, closeTo(1920 / 2.0, 1.0));
+
+      // 4. Narrow desktop 1080x800 (!isWideBar) stays centered cleanly with zero overflow.
+      await tester.tap(find.byTooltip(AppStrings.en.close).last);
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(1080, 800);
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(centerControls).dx, closeTo(1080 / 2.0, 1.0));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Home 3-page 3x3 Quick Access grid pages with top-right arrows and pull-to-refresh RefreshIndicator is absent',
+    (tester) async {
+      const desktopSize = Size(1440, 900);
+      tester.view.physicalSize = desktopSize;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      // Build a HomeFeed with 30 unique tracks (must paginate into exactly 3 pages of 3x3 = 27 items).
+      final feedItems = [
+        for (var i = 1; i <= 30; i++)
+          {
+            'musicTwoRowItemRenderer': {
+              'title': {
+                'runs': [
+                  {'text': 'Quick Track ${i.toString().padLeft(2, '0')}'},
+                ],
+              },
+              'subtitle': {
+                'runs': [
+                  {'text': 'Artist $i'},
+                ],
+              },
+              'navigationEndpoint': {
+                'watchEndpoint': {
+                  'videoId': 'qa_vid_${i.toString().padLeft(4, '0')}',
+                },
+              },
+              'thumbnailRenderer': {
+                'musicThumbnailRenderer': {
+                  'thumbnail': {
+                    'thumbnails': [
+                      {
+                        'url': 'https://i.ytimg.com/vi/qa_$i/hqdefault.jpg',
+                        'width': 480,
+                        'height': 360,
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+      ];
+      final homePayload = jsonEncode({
+        'contents': {
+          'singleColumnBrowseResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'musicCarouselShelfRenderer': {
+                            'header': {
+                              'musicCarouselShelfBasicHeaderRenderer': {
+                                'title': {
+                                  'runs': [
+                                    {'text': 'Quick picks'},
+                                  ],
+                                },
+                              },
+                            },
+                            'contents': feedItems,
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      });
+
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/browse')) {
+          return http.Response(
+            homePayload,
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final app = AppState(
+        uiMode: UiMode.real,
+        config: AppConfig(bootstrapVisitorData: false),
+        settingsStore: InMemorySettingsStore(),
+        credentialStore: signedInCredentialStore(),
+        httpClient: client,
+        audioEngine: FakeAudioEngine(),
+      );
+      await tester.runAsync(app.init);
+      addTearDown(() => tester.runAsync(app.dispose));
+
+      await tester.pumpWidget(
+        ProductionApp(appState: app, enableStartupSplash: false),
+      );
+      await tester.pumpAndSettle();
+
+      // Pull-to-refresh must NOT exist on Home.
+      expect(find.byType(RefreshIndicator), findsNothing);
+
+      final prevBtn = find.byKey(const ValueKey('quick-access-prev-btn'));
+      final nextBtn = find.byKey(const ValueKey('quick-access-next-btn'));
+      final pageView = find.byKey(const ValueKey('quick-access-page-view'));
+      expect(prevBtn, findsOneWidget);
+      expect(nextBtn, findsOneWidget);
+      expect(pageView, findsOneWidget);
+
+      // Page 1 shows Quick Track 01..09 inside the Quick Access PageView.
+      expect(
+        find.descendant(of: pageView, matching: find.text('Quick Track 01')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: pageView, matching: find.text('Quick Track 09')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: pageView, matching: find.text('Quick Track 10')),
+        findsNothing,
+      );
+
+      // Click '>' -> Page 2 (Quick Track 10..18).
+      await tester.tap(nextBtn);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: pageView, matching: find.text('Quick Track 10')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: pageView, matching: find.text('Quick Track 18')),
+        findsOneWidget,
+      );
+
+      // Click '>' -> Page 3 (Quick Track 19..27; capped at 3 pages, no track 28).
+      await tester.tap(nextBtn);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: pageView, matching: find.text('Quick Track 19')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: pageView, matching: find.text('Quick Track 27')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: pageView, matching: find.text('Quick Track 28')),
+        findsNothing,
+      );
+
+      // Click '<' -> back to Page 2.
+      await tester.tap(prevBtn);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: pageView, matching: find.text('Quick Track 10')),
+        findsOneWidget,
+      );
+
+      // Verify zero RefreshIndicator on Statistics and Downloads tabs too.
+      await tester.tap(find.text(AppStrings.en.navAnalytics));
+      await tester.pumpAndSettle();
+      expect(find.byType(RefreshIndicator), findsNothing);
+
+      await tester.tap(find.text(AppStrings.en.navDownloads));
+      await tester.pumpAndSettle();
+      expect(find.byType(RefreshIndicator), findsNothing);
+
+      // Mobile 390x844 on Home renders with zero overflow.
+      await tester.tap(find.text(AppStrings.en.navHome));
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      expect(find.byType(RefreshIndicator), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

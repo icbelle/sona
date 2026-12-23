@@ -158,147 +158,138 @@ final class _LibraryScreenState extends State<LibraryScreen> {
                 item,
         ];
 
-        return RefreshIndicator(
-          color: palette.accent,
-          onRefresh: () async {
-            await Future.wait([
-              lib.refreshLibrary(),
-              lib.refreshListeningHistory(),
-            ]);
-          },
-          child: ScrollConfiguration(
-            behavior: const NoMouseDragScrollBehavior(),
-            child: FeedEntrance(
-              padding: EdgeInsets.fromLTRB(horizontalPad, 4, horizontalPad, 40),
-              children: [
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          strings.navLibrary,
-                          style: const TextStyle(
-                            fontSize: 30,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.9,
-                            color: AppColors.textPrimary,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          strings.librarySubtitle,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            color: AppColors.textMuted,
-                          ),
-                        ),
-                      ],
-                    ),
-                    InkWell(
-                      onTap: widget.onCreatePlaylist,
-                      borderRadius: BorderRadius.circular(999),
-                      child: Container(
-                        height: 36,
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        decoration: BoxDecoration(
+        return ScrollConfiguration(
+          behavior: const NoMouseDragScrollBehavior(),
+          child: FeedEntrance(
+            padding: EdgeInsets.fromLTRB(horizontalPad, 4, horizontalPad, 40),
+            children: [
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        strings.navLibrary,
+                        style: const TextStyle(
+                          fontSize: 30,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.9,
                           color: AppColors.textPrimary,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              SonaIcons.newPlaylist,
-                              size: 17,
-                              color: AppColors.bg,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              strings.newPlaylist,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.bg,
-                              ),
-                            ),
-                          ],
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-
-                if (lib.playlistsLoading && playlists.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 40),
-                    child: Center(
-                      child: BeatIndicator(
-                        color: palette.accent,
-                        label: strings.loading,
-                        showTimer: true,
-                      ),
-                    ),
-                  )
-                else if (playlists.isEmpty)
-                  Container(
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: AppColors.card,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppColors.border),
-                    ),
-                    child: Center(
-                      child: Text(
-                        query.isNotEmpty
-                            ? ('No matching playlists.')
-                            : ('Your library has no playlists yet.'),
-                        style: const TextStyle(color: AppColors.textMuted),
-                      ),
-                    ),
-                  )
-                else
-                  LibraryGrid(
-                    ids: playlists.map((p) => p.playlistId).toList(),
-                    pinned: lib.isPinnedToSidebar,
-                    accent: palette.accent,
-                    onMove: (a, b) => app.settings.reorderLibrary(
-                      playlists.map((p) => p.playlistId).toList(),
-                      a,
-                      b,
-                    ),
-                    cards: [
-                      for (final pl in playlists)
-                        _LibraryPlaylistCard(
-                          appState: app,
-                          playlist: pl,
-                          strings: strings,
-                          accentColor: palette.accent,
-                          onTap: () => widget.onOpenPlaylist(pl),
+                      const SizedBox(height: 4),
+                      Text(
+                        strings.librarySubtitle,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          color: AppColors.textMuted,
                         ),
+                      ),
                     ],
                   ),
-                if (history.isNotEmpty) ...[
-                  const SizedBox(height: 28),
-                  Text(
-                    strings.youtubeListeningHistory,
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 8),
-                  for (final item in history)
-                    TrackTile(
-                      track: item.track,
-                      accentColor: palette.accent,
-                      onTap: () => app.home.playFromItem(item),
+                  InkWell(
+                    onTap: widget.onCreatePlaylist,
+                    borderRadius: BorderRadius.circular(999),
+                    child: Container(
+                      height: 36,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      decoration: BoxDecoration(
+                        color: AppColors.textPrimary,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            SonaIcons.newPlaylist,
+                            size: 17,
+                            color: AppColors.bg,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            strings.newPlaylist,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.bg,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
+                  ),
                 ],
+              ),
+              const SizedBox(height: 24),
+
+              if (lib.playlistsLoading && playlists.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 40),
+                  child: Center(
+                    child: BeatIndicator(
+                      color: palette.accent,
+                      label: strings.loading,
+                      showTimer: true,
+                    ),
+                  ),
+                )
+              else if (playlists.isEmpty)
+                Container(
+                  padding: const EdgeInsets.all(24),
+                  decoration: BoxDecoration(
+                    color: AppColors.card,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Center(
+                    child: Text(
+                      query.isNotEmpty
+                          ? ('No matching playlists.')
+                          : ('Your library has no playlists yet.'),
+                      style: const TextStyle(color: AppColors.textMuted),
+                    ),
+                  ),
+                )
+              else
+                LibraryGrid(
+                  ids: playlists.map((p) => p.playlistId).toList(),
+                  pinned: lib.isPinnedToSidebar,
+                  accent: palette.accent,
+                  onMove: (a, b) => app.settings.reorderLibrary(
+                    playlists.map((p) => p.playlistId).toList(),
+                    a,
+                    b,
+                  ),
+                  cards: [
+                    for (final pl in playlists)
+                      _LibraryPlaylistCard(
+                        appState: app,
+                        playlist: pl,
+                        strings: strings,
+                        accentColor: palette.accent,
+                        onTap: () => widget.onOpenPlaylist(pl),
+                      ),
+                  ],
+                ),
+              if (history.isNotEmpty) ...[
+                const SizedBox(height: 28),
+                Text(
+                  strings.youtubeListeningHistory,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 8),
+                for (final item in history)
+                  TrackTile(
+                    track: item.track,
+                    accentColor: palette.accent,
+                    onTap: () => app.home.playFromItem(item),
+                  ),
               ],
-            ),
+            ],
           ),
         );
       },

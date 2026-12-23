@@ -494,7 +494,6 @@ final class AppStrings {
   String get profileChoosePhoto => 'Choose Photo';
   String get profileSave => 'Save Profile';
   String profileReset(String service) => 'Reset to $service Profile';
-  String get profileRefreshGoogle => 'Refresh Google Profile';
   String get profileSavedToast => 'Profile settings saved.';
   String profileResetToast(String service) =>
       'Your $service profile is now in use.';

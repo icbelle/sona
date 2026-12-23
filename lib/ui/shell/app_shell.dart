@@ -1120,6 +1120,7 @@ final class _AppShellState extends State<AppShell>
         widget.appState.library.refreshExplore();
       case _NavTab.library:
         widget.appState.library.refreshLibrary();
+        widget.appState.library.refreshListeningHistory();
       case _NavTab.playlist:
         final active = widget.appState.library.activePlaylist;
         if (active != null) {
@@ -3017,31 +3018,43 @@ final class _DesktopPlayerBar extends StatelessWidget {
       height: _AppShellState._barHeight,
       color: AppColors.bg,
       padding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Row(
-        children: [
-          Expanded(
-            flex: 3,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: buildArtworkAndMeta(artSize: 56),
-            ),
-          ),
-          Expanded(
-            flex: 5,
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 612),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final innerW = constraints.maxWidth;
+          // Reserve symmetrical left/right wing space large enough for the
+          // widest right-utility bar so the center controls stay pinned at the
+          // exact horizontal midpoint regardless of layout mode, Now Playing
+          // expansion, or fullscreen viewport width.
+          final minWingWidth = isWideBar ? 344.0 : 300.0;
+          final availableCenter = innerW - (minWingWidth * 2);
+          final centerWidth = availableCenter.clamp(240.0, 650.0);
+          final balanceMoreInset = centerWidth >= 340.0;
+
+          return Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: buildArtworkAndMeta(artSize: 56),
+                  ),
+                ),
+              ),
+              SizedBox(
+                width: centerWidth,
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.only(top: 4, right: 38),
+                      padding: const EdgeInsets.only(top: 4),
                       child: buildTransportButtons(),
                     ),
                     const SizedBox(height: 6),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
+                        if (balanceMoreInset) const SizedBox(width: 38),
                         Expanded(
                           child: ListenableBuilder(
                             listenable: appState.playback,
@@ -3064,11 +3077,22 @@ final class _DesktopPlayerBar extends StatelessWidget {
                   ],
                 ),
               ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          buildRightUtilityControls(),
-        ],
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 12),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: buildRightUtilityControls(),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
 

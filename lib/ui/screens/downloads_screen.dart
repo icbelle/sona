@@ -140,351 +140,344 @@ final class _DownloadsScreenState extends State<DownloadsScreen> {
             activeItems.isNotEmpty &&
             activeItems.every((i) => i.status == DownloadStatus.paused);
 
-        return RefreshIndicator(
-          color: palette.accent,
-          onRefresh: dl.refresh,
-          child: FeedEntrance(
-            padding: EdgeInsets.fromLTRB(horizontalPad, 4, horizontalPad, 40),
-            children: [
-              // Header + Pure-White Primary Pill Button ("Play all offline")
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        strings.navDownloads,
-                        style: const TextStyle(
-                          fontSize: 30,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.9,
-                          color: AppColors.textPrimary,
-                        ),
+        return FeedEntrance(
+          padding: EdgeInsets.fromLTRB(horizontalPad, 4, horizontalPad, 40),
+          children: [
+            // Header + Pure-White Primary Pill Button ("Play all offline")
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      strings.navDownloads,
+                      style: const TextStyle(
+                        fontSize: 30,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.9,
+                        color: AppColors.textPrimary,
                       ),
-                      const SizedBox(height: 4),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      strings.downloadsSubtitle,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _WhitePrimaryButton(
+                      icon: SonaIcons.offline,
+                      label: strings.playAllOffline,
+                      onPressed: allCompleted.isEmpty
+                          ? null
+                          : () async {
+                              await app.queue.loadTracks(
+                                allCompleted.map((d) => d.toTrack()).toList(),
+                                origin: QueueOrigin.download,
+                                autoPlay: true,
+                              );
+                            },
+                    ),
+                    if (dl.items.isNotEmpty)
+                      _DarkPillButton(
+                        icon: SonaIcons.trash,
+                        label: strings.clearAllDownloads,
+                        onPressed: () => _confirmClearAll(strings),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+
+            if (isWide)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 14, child: sizeCard),
+                  const SizedBox(width: 16),
+                  Expanded(flex: 10, child: _buildQuickDownloadCard(strings)),
+                ],
+              )
+            else ...[
+              sizeCard,
+              const SizedBox(height: 14),
+              _buildQuickDownloadCard(strings),
+            ],
+
+            DownloadProgress(
+              downloads: dl,
+              strings: strings,
+              accent: palette.accent,
+            ),
+            // Active Downloads
+            if (activeItems.isNotEmpty) ...[
+              const SizedBox(height: 22),
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: AppColors.card,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        RichText(
+                          text: TextSpan(
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                            ),
+                            children: [
+                              TextSpan(text: strings.activeDownloads),
+                              TextSpan(
+                                text: ' · ${activeItems.length}',
+                                style: const TextStyle(
+                                  color: AppColors.textMuted,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (!dl.batchBusy)
+                          _DarkPillButton(
+                            icon: allPaused ? SonaIcons.play : SonaIcons.pause,
+                            label: allPaused
+                                ? strings.resumeAll
+                                : strings.pauseAll,
+                            onPressed: () async {
+                              for (final item in activeItems) {
+                                if (allPaused) {
+                                  await dl.resume(item.videoId);
+                                } else if (item.status ==
+                                        DownloadStatus.downloading ||
+                                    item.status == DownloadStatus.queued) {
+                                  await dl.pause(item.videoId);
+                                }
+                              }
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    for (var i = 0; i < activeItems.length; i++)
+                      _ActiveDownloadRow(
+                        item: activeItems[i],
+                        strings: strings,
+                        accentColor: palette.accent,
+                        isWide: isWide,
+                        topBorder: i > 0,
+                        onPause: () => dl.pause(activeItems[i].videoId),
+                        onResume: () => dl.resume(activeItems[i].videoId),
+                        onRetry: () => dl.retry(activeItems[i].videoId),
+                        onCancel: () => dl.cancel(activeItems[i].videoId),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+
+            if (failed.isNotEmpty) ...[
+              const SizedBox(height: 22),
+              Text(
+                'Failed downloads · ${failed.length}',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              for (final item in failed)
+                _ActiveDownloadRow(
+                  item: item,
+                  strings: strings,
+                  accentColor: palette.accent,
+                  isWide: isWide,
+                  topBorder: false,
+                  onPause: () => dl.pause(item.videoId),
+                  onResume: () => dl.resume(item.videoId),
+                  onRetry: () => dl.retry(item.videoId),
+                  onCancel: () => dl.cancel(item.videoId),
+                ),
+            ],
+            // Offline library (Table Layout matching Screenshot #5)
+            const SizedBox(height: 28),
+            Wrap(
+              spacing: 10,
+              runSpacing: 6,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  strings.offlineLibrary,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.4,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                Text(
+                  strings.trackCountLabel(completedItems.length),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+
+            if (completedItems.isEmpty)
+              Container(
+                padding: const EdgeInsets.all(28),
+                decoration: BoxDecoration(
+                  color: AppColors.card,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Column(
+                  children: [
+                    const Icon(
+                      SonaIcons.offline,
+                      size: 34,
+                      color: AppColors.textDim,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      query.isNotEmpty
+                          ? strings.filterNoMatches(widget.filterQuery.trim())
+                          : strings.downloadsEmptyTitle,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    if (query.isEmpty) ...[
+                      const SizedBox(height: 6),
                       Text(
-                        strings.downloadsSubtitle,
+                        strings.downloadsEmptyBody,
+                        textAlign: TextAlign.center,
                         style: const TextStyle(
-                          fontSize: 14,
+                          fontSize: 13,
                           color: AppColors.textMuted,
                         ),
                       ),
                     ],
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      _WhitePrimaryButton(
-                        icon: SonaIcons.offline,
-                        label: strings.playAllOffline,
-                        onPressed: allCompleted.isEmpty
-                            ? null
-                            : () async {
-                                await app.queue.loadTracks(
-                                  allCompleted.map((d) => d.toTrack()).toList(),
-                                  origin: QueueOrigin.download,
-                                  autoPlay: true,
-                                );
-                              },
-                      ),
-                      if (dl.items.isNotEmpty)
-                        _DarkPillButton(
-                          icon: SonaIcons.trash,
-                          label: strings.clearAllDownloads,
-                          onPressed: () => _confirmClearAll(strings),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 24),
-
-              if (isWide)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(flex: 14, child: sizeCard),
-                    const SizedBox(width: 16),
-                    Expanded(flex: 10, child: _buildQuickDownloadCard(strings)),
                   ],
-                )
-              else ...[
-                sizeCard,
-                const SizedBox(height: 14),
-                _buildQuickDownloadCard(strings),
-              ],
-
-              DownloadProgress(
-                downloads: dl,
-                strings: strings,
-                accent: palette.accent,
-              ),
-              // Active Downloads
-              if (activeItems.isNotEmpty) ...[
-                const SizedBox(height: 22),
-                Container(
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    color: AppColors.card,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 8,
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+                ),
+              )
+            else
+              Column(
+                children: [
+                  // Table header
+                  if (isWide)
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                      decoration: const BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(color: AppColors.border),
+                        ),
+                      ),
+                      child: Row(
                         children: [
-                          RichText(
-                            text: TextSpan(
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.textPrimary,
+                          const SizedBox(
+                            width: 34,
+                            child: Text(
+                              '#',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textMuted,
                               ),
-                              children: [
-                                TextSpan(text: strings.activeDownloads),
-                                TextSpan(
-                                  text: ' · ${activeItems.length}',
-                                  style: const TextStyle(
-                                    color: AppColors.textMuted,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ],
                             ),
                           ),
-                          if (!dl.batchBusy)
-                            _DarkPillButton(
-                              icon: allPaused
-                                  ? SonaIcons.play
-                                  : SonaIcons.pause,
-                              label: allPaused
-                                  ? strings.resumeAll
-                                  : strings.pauseAll,
-                              onPressed: () async {
-                                for (final item in activeItems) {
-                                  if (allPaused) {
-                                    await dl.resume(item.videoId);
-                                  } else if (item.status ==
-                                          DownloadStatus.downloading ||
-                                      item.status == DownloadStatus.queued) {
-                                    await dl.pause(item.videoId);
-                                  }
-                                }
-                              },
+                          Expanded(
+                            flex: 5,
+                            child: Text(
+                              strings.colSong,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textMuted,
+                              ),
                             ),
+                          ),
+                          SizedBox(
+                            width: 110,
+                            child: Text(
+                              strings.colQuality,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 84,
+                            child: Text(
+                              strings.colSize,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 210,
+                            child: Text(
+                              strings.colAction,
+                              textAlign: TextAlign.right,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                          ),
                         ],
                       ),
-                      const SizedBox(height: 8),
-                      for (var i = 0; i < activeItems.length; i++)
-                        _ActiveDownloadRow(
-                          item: activeItems[i],
-                          strings: strings,
-                          accentColor: palette.accent,
-                          isWide: isWide,
-                          topBorder: i > 0,
-                          onPause: () => dl.pause(activeItems[i].videoId),
-                          onResume: () => dl.resume(activeItems[i].videoId),
-                          onRetry: () => dl.retry(activeItems[i].videoId),
-                          onCancel: () => dl.cancel(activeItems[i].videoId),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-
-              if (failed.isNotEmpty) ...[
-                const SizedBox(height: 22),
-                Text(
-                  'Failed downloads · ${failed.length}',
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                for (final item in failed)
-                  _ActiveDownloadRow(
-                    item: item,
-                    strings: strings,
-                    accentColor: palette.accent,
-                    isWide: isWide,
-                    topBorder: false,
-                    onPause: () => dl.pause(item.videoId),
-                    onResume: () => dl.resume(item.videoId),
-                    onRetry: () => dl.retry(item.videoId),
-                    onCancel: () => dl.cancel(item.videoId),
-                  ),
-              ],
-              // Offline library (Table Layout matching Screenshot #5)
-              const SizedBox(height: 28),
-              Wrap(
-                spacing: 10,
-                runSpacing: 6,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    strings.offlineLibrary,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.4,
-                      color: AppColors.textPrimary,
                     ),
-                  ),
-                  Text(
-                    strings.trackCountLabel(completedItems.length),
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: AppColors.textMuted,
+                  for (var i = 0; i < completedItems.length; i++)
+                    _CompletedTableRow(
+                      index: i + 1,
+                      appState: app,
+                      item: completedItems[i],
+                      strings: strings,
+                      accentColor: palette.accent,
+                      isWide: isWide,
+                      isCurrent: pb.track?.videoId == completedItems[i].videoId,
+                      onPlay: () async {
+                        await app.queue.loadTracks(
+                          [completedItems[i].toTrack()],
+                          origin: QueueOrigin.download,
+                          autoPlay: true,
+                        );
+                      },
+                      onDelete: () => dl.delete(completedItems[i].videoId),
                     ),
-                  ),
                 ],
               ),
-              const SizedBox(height: 14),
-
-              if (completedItems.isEmpty)
-                Container(
-                  padding: const EdgeInsets.all(28),
-                  decoration: BoxDecoration(
-                    color: AppColors.card,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  child: Column(
-                    children: [
-                      const Icon(
-                        SonaIcons.offline,
-                        size: 34,
-                        color: AppColors.textDim,
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        query.isNotEmpty
-                            ? strings.filterNoMatches(widget.filterQuery.trim())
-                            : strings.downloadsEmptyTitle,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      if (query.isEmpty) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          strings.downloadsEmptyBody,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: AppColors.textMuted,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                )
-              else
-                Column(
-                  children: [
-                    // Table header
-                    if (isWide)
-                      Container(
-                        padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-                        decoration: const BoxDecoration(
-                          border: Border(
-                            bottom: BorderSide(color: AppColors.border),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            const SizedBox(
-                              width: 34,
-                              child: Text(
-                                '#',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.textMuted,
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              flex: 5,
-                              child: Text(
-                                strings.colSong,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.textMuted,
-                                ),
-                              ),
-                            ),
-                            SizedBox(
-                              width: 110,
-                              child: Text(
-                                strings.colQuality,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.textMuted,
-                                ),
-                              ),
-                            ),
-                            SizedBox(
-                              width: 84,
-                              child: Text(
-                                strings.colSize,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.textMuted,
-                                ),
-                              ),
-                            ),
-                            SizedBox(
-                              width: 210,
-                              child: Text(
-                                strings.colAction,
-                                textAlign: TextAlign.right,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.textMuted,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    for (var i = 0; i < completedItems.length; i++)
-                      _CompletedTableRow(
-                        index: i + 1,
-                        appState: app,
-                        item: completedItems[i],
-                        strings: strings,
-                        accentColor: palette.accent,
-                        isWide: isWide,
-                        isCurrent:
-                            pb.track?.videoId == completedItems[i].videoId,
-                        onPlay: () async {
-                          await app.queue.loadTracks(
-                            [completedItems[i].toTrack()],
-                            origin: QueueOrigin.download,
-                            autoPlay: true,
-                          );
-                        },
-                        onDelete: () => dl.delete(completedItems[i].videoId),
-                      ),
-                  ],
-                ),
-            ],
-          ),
+          ],
         );
       },
     );
