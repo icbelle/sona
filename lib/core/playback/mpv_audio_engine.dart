@@ -11,10 +11,11 @@ import 'dart:async';
 
 import 'package:media_kit/media_kit.dart' as mk;
 import 'package:ytmusic_client/core/playback/audio_engine.dart';
+import 'package:ytmusic_client/core/playback/diagnostics_formatter.dart';
 import 'package:ytmusic_client/core/playback/loudness.dart';
 
 final class MpvAudioEngine implements AudioEngine {
-  MpvAudioEngine({this.maxRecentLogs = 25, this.tlsCaFile});
+  MpvAudioEngine({this.maxRecentLogs = 80, this.tlsCaFile});
 
   final int maxRecentLogs;
 
@@ -195,7 +196,11 @@ final class MpvAudioEngine implements AudioEngine {
         safeSet('demuxer-readahead-secs', '20'),
         safeSet('demuxer-max-bytes', '16MiB'),
         safeSet('demuxer-max-back-bytes', '4MiB'),
-        safeSet('network-timeout', '15'),
+        safeSet('network-timeout', '12'),
+        safeSet(
+          'stream-lavf-o',
+          'reconnect=1,reconnect_streamed=1,reconnect_delay_max=3',
+        ),
         if (caFile != null && caFile.isNotEmpty) ...[
           safeSet('tls-ca-file', caFile),
           safeSet('tls-verify', 'yes'),
@@ -348,21 +353,7 @@ final class MpvAudioEngine implements AudioEngine {
     }
   }
 
-  static String _sanitizeLogText(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) return '';
-    // Keep googlevideo host + itag/c readable without dumping huge signed tokens.
-    return trimmed.replaceAllMapped(
-      RegExp(r'https://[^\s]+\.googlevideo\.com/videoplayback\?[^\s]+'),
-      (match) {
-        final uri = Uri.tryParse(match.group(0)!);
-        if (uri == null) return match.group(0)!;
-        final itag = uri.queryParameters['itag'] ?? '?';
-        final client = uri.queryParameters['c'] ?? '?';
-        return 'https://${uri.host}/videoplayback?itag=$itag&c=$client&...';
-      },
-    );
-  }
+  static String _sanitizeLogText(String raw) => sanitizeDiagnosticLine(raw);
 
   void _updateDevicesSnapshot(List<mk.AudioDevice> rawDevices) {
     final mapped = <AudioDevice>[];

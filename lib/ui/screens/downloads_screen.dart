@@ -313,6 +313,7 @@ final class _DownloadsScreenState extends State<DownloadsScreen> {
                   accentColor: palette.accent,
                   isWide: isWide,
                   topBorder: false,
+                  failureReason: dl.failureReasonFor(item),
                   onPause: () => dl.pause(item.videoId),
                   onResume: () => dl.resume(item.videoId),
                   onRetry: () => dl.retry(item.videoId),
@@ -627,6 +628,7 @@ final class _ActiveDownloadRow extends StatelessWidget {
     required this.accentColor,
     required this.isWide,
     required this.topBorder,
+    this.failureReason,
     required this.onPause,
     required this.onResume,
     required this.onRetry,
@@ -638,6 +640,7 @@ final class _ActiveDownloadRow extends StatelessWidget {
   final Color accentColor;
   final bool isWide;
   final bool topBorder;
+  final String? failureReason;
   final VoidCallback onPause;
   final VoidCallback onResume;
   final VoidCallback onRetry;
@@ -649,9 +652,8 @@ final class _ActiveDownloadRow extends StatelessWidget {
     final isFailed = item.status == DownloadStatus.failed;
     final isPaused = item.status == DownloadStatus.paused;
     final statusText = isFailed
-        ? (item.errorMessage?.contains('AUTH_REQUIRED') == true ||
-                  item.errorMessage?.contains('InnerTubeAuthException') == true
-              ? strings.streamError('AUTH_REQUIRED')
+        ? (failureReason != null && failureReason!.isNotEmpty
+              ? strings.failedWithReason(failureReason!)
               : strings.failedLabel)
         : (isPaused ? strings.pausedLabel : strings.downloadingLabel);
     final pctText = '$pct%';

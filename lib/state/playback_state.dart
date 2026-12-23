@@ -12,6 +12,7 @@ import 'package:ytmusic_client/core/config/app_config.dart';
 import 'package:ytmusic_client/core/innertube/playback_reporter.dart';
 import 'package:ytmusic_client/core/innertube/playback_tracker.dart';
 import 'package:ytmusic_client/core/playback/audio_engine.dart';
+import 'package:ytmusic_client/core/playback/diagnostics_formatter.dart';
 import 'package:ytmusic_client/core/playback/equalizer.dart';
 import 'package:ytmusic_client/core/playback/loudness.dart';
 import 'package:ytmusic_client/core/playback/queue_source.dart';
@@ -30,6 +31,7 @@ final class PlaybackState extends ChangeNotifier {
     this._resolveVideoStream,
     this.fadeDuration = const Duration(milliseconds: 150),
     this.fadeSteps = 10,
+    this.bufferingStallTimeout = const Duration(seconds: 15),
   });
 
   // Screens that only need track/transport changes can skip mpv clock ticks.
@@ -41,7 +43,7 @@ final class PlaybackState extends ChangeNotifier {
     super.notifyListeners();
   }
 
-  static const int _maxDiagnosticLogs = 25;
+  static const int _maxDiagnosticLogs = 80;
   static const int _maxPrematureEofRecoveries = 2;
   // media_kit forwards low-level FFmpeg socket diagnostics on errorStream
   // even when FFmpeg reconnects while the decoder still has buffered audio.
@@ -75,6 +77,7 @@ final class PlaybackState extends ChangeNotifier {
   _resolveVideoStream;
   final Duration fadeDuration;
   final int fadeSteps;
+  final Duration bufferingStallTimeout;
 
   final List<StreamSubscription<dynamic>> _subs = [];
   final List<String> _diagnosticLogs = [];
@@ -97,10 +100,13 @@ final class PlaybackState extends ChangeNotifier {
   bool _preloadingNext = false;
   int _preloadGeneration = 0;
   bool _retriedExpiredUrl = false;
+  bool _attemptedStallRecovery = false;
   bool _recoveringDeviceError = false;
   bool _recoveringPrematureEof = false;
   int _prematureEofRecoveries = 0;
   Duration _lastNonZeroPosition = Duration.zero;
+  Duration _watchdogAnchorPosition = Duration.zero;
+  Timer? _bufferingWatchdog;
   int _openGeneration = 0;
   bool _openFailedInGeneration = false;
   double _lastNonZeroVolume = 0.5;
@@ -222,6 +228,9 @@ final class PlaybackState extends ChangeNotifier {
                   : PlaybackPhase.idle);
         if (nextPhase != _snapshot.phase) {
           _snapshot = _snapshot.copyWith(phase: nextPhase);
+          if (nextPhase != PlaybackPhase.buffering) {
+            _cancelBufferingWatchdog();
+          }
           unawaited(
             _analyticsTracker?.onPlaybackStateChanged(
               playing: nextPhase == PlaybackPhase.playing,
@@ -243,6 +252,7 @@ final class PlaybackState extends ChangeNotifier {
         }
         if (buffering && _snapshot.phase == PlaybackPhase.playing) {
           _snapshot = _snapshot.copyWith(phase: PlaybackPhase.buffering);
+          _armBufferingWatchdog();
           unawaited(
             _analyticsTracker?.onPlaybackStateChanged(
               playing: false,
@@ -256,6 +266,7 @@ final class PlaybackState extends ChangeNotifier {
           );
           notifyListeners();
         } else if (!buffering && _snapshot.phase == PlaybackPhase.buffering) {
+          _cancelBufferingWatchdog();
           _snapshot = _snapshot.copyWith(phase: PlaybackPhase.playing);
           unawaited(
             _analyticsTracker?.onPlaybackStateChanged(
@@ -283,6 +294,10 @@ final class PlaybackState extends ChangeNotifier {
         }
         if (position > Duration.zero) {
           _lastNonZeroPosition = position;
+        }
+        if (position > _watchdogAnchorPosition) {
+          _cancelBufferingWatchdog();
+          _attemptedStallRecovery = false;
         }
         _snapshot = _snapshot.copyWith(position: position);
         super.notifyListeners();
@@ -366,12 +381,14 @@ final class PlaybackState extends ChangeNotifier {
 
     final gen = ++_openGeneration;
     _preloadGeneration++;
+    _cancelBufferingWatchdog();
     await _cancelActiveFade(restoreEngineVolume: true);
     if (_disposed || gen != _openGeneration) {
       return const CommandFailure(InvalidState('Playback request superseded.'));
     }
     _openFailedInGeneration = false;
     _retriedExpiredUrl = false;
+    _attemptedStallRecovery = false;
     _recoveringPrematureEof = false;
     _prematureEofRecoveries = 0;
     _lastNonZeroPosition = startPosition ?? Duration.zero;
@@ -656,11 +673,12 @@ final class PlaybackState extends ChangeNotifier {
       _maybePreloadNextTrack();
       return result;
     } catch (e) {
+      _cancelBufferingWatchdog();
       final failure = e is AppFailure ? e : mapInnerTubeException(e);
       _lastResolvedStream = null;
       _openFailedInGeneration = true;
       _appendDiagnosticLog(
-        '[resolve:error] ${failure.runtimeType}: ${failure.userMessage}',
+        '[resolve:error] ${failure.runtimeType}: ${e.toString()}',
       );
       _snapshot = _snapshot.copyWith(
         phase: PlaybackPhase.error,
@@ -902,6 +920,7 @@ final class PlaybackState extends ChangeNotifier {
       }
 
       if (_disposed) return const CommandSuccess<void>();
+      _cancelBufferingWatchdog();
       await _reporter.onPause(_snapshot.position);
       await _playbackTracker?.onPause(_snapshot.position);
       await _analyticsTracker?.onPlaybackStateChanged(
@@ -1061,6 +1080,7 @@ final class PlaybackState extends ChangeNotifier {
 
   Future<CommandResult> stop() async {
     try {
+      _cancelBufferingWatchdog();
       await _cancelActiveFade(restoreEngineVolume: true);
       await _reporter.onTrackEnd(_snapshot.position);
       await _playbackTracker?.finishSession(_snapshot.position);
@@ -1071,6 +1091,7 @@ final class PlaybackState extends ChangeNotifier {
       _queueSource.clear();
       _preloadedNextVideoId = null;
       _openFailedInGeneration = false;
+      _attemptedStallRecovery = false;
       _recoveringPrematureEof = false;
       _prematureEofRecoveries = 0;
       _lastNonZeroPosition = Duration.zero;
@@ -1096,6 +1117,7 @@ final class PlaybackState extends ChangeNotifier {
   Future<CommandResult> seek(Duration position) async {
     final safePos = position.isNegative ? Duration.zero : position;
     final fromPos = _snapshot.position;
+    _cancelBufferingWatchdog();
     try {
       await _engine.seek(safePos);
       await _reporter.onSeek(fromPos, safePos);
@@ -1380,6 +1402,8 @@ final class PlaybackState extends ChangeNotifier {
     _lastResolvedStream = stagedStream;
     _preloadGeneration++;
     _retriedExpiredUrl = false;
+    _attemptedStallRecovery = false;
+    _cancelBufferingWatchdog();
     _recoveringPrematureEof = false;
     _prematureEofRecoveries = 0;
     _lastNonZeroPosition = Duration.zero;
@@ -1893,6 +1917,150 @@ final class PlaybackState extends ChangeNotifier {
     }
   }
 
+  void _armBufferingWatchdog() {
+    _bufferingWatchdog?.cancel();
+    if (_disposed ||
+        bufferingStallTimeout <= Duration.zero ||
+        _snapshot.phase != PlaybackPhase.buffering ||
+        _snapshot.track == null) {
+      return;
+    }
+    final gen = _openGeneration;
+    _watchdogAnchorPosition = _snapshot.position;
+    _bufferingWatchdog = Timer(bufferingStallTimeout, () {
+      _bufferingWatchdog = null;
+      unawaited(_handleBufferingStall(gen));
+    });
+  }
+
+  void _cancelBufferingWatchdog() {
+    _bufferingWatchdog?.cancel();
+    _bufferingWatchdog = null;
+  }
+
+  Future<void> _handleBufferingStall(int gen) async {
+    if (_disposed ||
+        gen != _openGeneration ||
+        _snapshot.phase != PlaybackPhase.buffering ||
+        _openFailedInGeneration) {
+      return;
+    }
+    final track = _snapshot.track;
+    if (track == null) return;
+    if (_snapshot.position > _watchdogAnchorPosition) {
+      return;
+    }
+
+    final hasBufferedAudio = _snapshot.bufferedPosition > Duration.zero;
+    if (!_attemptedStallRecovery) {
+      _attemptedStallRecovery = true;
+      if (hasBufferedAudio) {
+        _appendDiagnosticLog(
+          '[watchdog] Buffering stalled ${bufferingStallTimeout.inSeconds}s at '
+          '${_snapshot.position.inSeconds}s with buffered=${_snapshot.bufferedPosition.inSeconds}s; '
+          'reloading audio engine',
+        );
+        _snapshot = _snapshot.copyWith(
+          diagnosticLogs: List<String>.unmodifiable(_diagnosticLogs),
+        );
+        notifyListeners();
+        try {
+          await recreateEngine();
+        } catch (e) {
+          _appendDiagnosticLog('[watchdog:reload-failed] $e');
+        }
+        if (!_disposed &&
+            gen == _openGeneration &&
+            _snapshot.phase == PlaybackPhase.buffering) {
+          _armBufferingWatchdog();
+        }
+        return;
+      }
+
+      _appendDiagnosticLog(
+        '[watchdog] Buffering stalled ${bufferingStallTimeout.inSeconds}s at '
+        '${_snapshot.position.inSeconds}s (buffered=0s); force-refreshing stream',
+      );
+      _snapshot = _snapshot.copyWith(
+        diagnosticLogs: List<String>.unmodifiable(_diagnosticLogs),
+      );
+      notifyListeners();
+
+      final resumePos = _snapshot.position > Duration.zero
+          ? _snapshot.position
+          : _lastNonZeroPosition;
+      try {
+        _queueSource.invalidate(track.videoId);
+        final refreshed = await _queueSource.resolveForPlay(
+          track,
+          forceRefresh: true,
+        );
+        if (_disposed ||
+            gen != _openGeneration ||
+            _snapshot.phase != PlaybackPhase.buffering) {
+          return;
+        }
+        final preferred = refreshed.preferredFormat;
+        if (preferred == null) {
+          throw const InvalidState('No playable audio format found.');
+        }
+        _lastResolvedStream = refreshed;
+        _appendDiagnosticLogs(refreshed.resolutionLogs);
+        final trimDb = _computeTrimDb(refreshed);
+        final af = bandsToAf(_snapshot.equalizer, loudnessTrimDb: trimDb);
+        await Future.wait<void>([
+          _engine.setLoudnessTrimDb(trimDb),
+          _engine.setAudioFilter(af),
+        ]);
+        if (_disposed || gen != _openGeneration) return;
+        await _engine.open(
+          Uri.parse(preferred.url),
+          httpHeaders: _headersForStream(refreshed),
+          startPosition: resumePos > Duration.zero ? resumePos : null,
+          autoPlay: true,
+        );
+        if (!_disposed &&
+            gen == _openGeneration &&
+            !_openFailedInGeneration &&
+            _snapshot.phase == PlaybackPhase.buffering) {
+          _armBufferingWatchdog();
+        }
+        return;
+      } catch (e) {
+        if (_disposed || gen != _openGeneration) return;
+        final failure = e is AppFailure ? e : mapInnerTubeException(e);
+        _openFailedInGeneration = true;
+        _appendDiagnosticLog('[watchdog:refresh-failed] $e');
+        unawaited(_engine.pause().catchError((_) {}));
+        _snapshot = _snapshot.copyWith(
+          phase: PlaybackPhase.error,
+          lastFailure: failure,
+          diagnosticLogs: List<String>.unmodifiable(_diagnosticLogs),
+        );
+        _lastResult = CommandFailure(failure);
+        notifyListeners();
+        return;
+      }
+    }
+
+    // Already attempted recovery and still stalled: surface a clear failure
+    // instead of spinning indefinitely at 0:00.
+    _openFailedInGeneration = true;
+    final message = hasBufferedAudio
+        ? 'Audio output did not respond. Choose your device in Settings > Audio Output or restart the engine.'
+        : 'Stream timed out while buffering. Check your network, VPN/proxy, or antivirus HTTPS scanning, and copy diagnostic logs in Settings.';
+    _appendDiagnosticLog('[watchdog:aborted] $message');
+    unawaited(_engine.pause().catchError((_) {}));
+    final failure = EngineFailure(message);
+    _snapshot = _snapshot.copyWith(
+      phase: PlaybackPhase.error,
+      lastFailure: failure,
+      diagnosticLogs: List<String>.unmodifiable(_diagnosticLogs),
+    );
+    _lastResult = CommandFailure(failure);
+    notifyListeners();
+  }
+
   void _appendDiagnosticLogs(Iterable<String> lines) {
     for (final line in lines) {
       _appendDiagnosticLog(line);
@@ -1900,7 +2068,7 @@ final class PlaybackState extends ChangeNotifier {
   }
 
   void _appendDiagnosticLog(String line) {
-    final trimmed = line.trim();
+    final trimmed = sanitizeDiagnosticLine(line);
     if (trimmed.isEmpty) return;
     _diagnosticLogs.add(trimmed);
     if (_diagnosticLogs.length > _maxDiagnosticLogs) {
@@ -1914,6 +2082,7 @@ final class PlaybackState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _cancelBufferingWatchdog();
     _fadeGeneration++;
     _fadeTimer?.cancel();
     _fadeTimer = null;

@@ -29,9 +29,11 @@ final class PlayerAdapter {
   static const int cpnLength = watchtime_urls.kCpnLength;
   static const int _maxFormatsProbedPerIdentity = 3;
   static const int midFileProbeThresholdBytes = 600000;
+  static const String boundedStartProbeRange = 'bytes=0-65535';
   static const String midFileProbeRange = 'bytes=524288-589823';
   static const String hlsMimeType = 'application/x-mpegURL';
   static const double minWidescreenAspectRatio = 1.22;
+  static const Duration playerResolveTimeout = Duration(seconds: 8);
   static const Duration videoProbeTimeout = Duration(seconds: 4);
   static const Duration hlsManifestProbeTimeout = Duration(seconds: 8);
   static const Duration _videoCacheTtl = Duration(minutes: 25);
@@ -289,7 +291,13 @@ final class PlayerAdapter {
       String? extraHlsManifestUrl;
       List<({String url, bool isHls})> candidateVideoStreams = const [];
       try {
-        var json = await _client.post('player', body, identity: candidate);
+        var json = await _client.post(
+          'player',
+          body,
+          identity: candidate,
+          maxAttempts: 2,
+          timeout: playerResolveTimeout,
+        );
         final status = asJsonMap(json['playabilityStatus']);
         if (identical(candidate, ClientIdentities.webRemix) &&
             status?['status'] == 'UNPLAYABLE' &&
@@ -299,7 +307,13 @@ final class PlayerAdapter {
             ).hasMatch(status.toString()) &&
             await _client.refreshMusicConfig(videoId) &&
             _client.sessionRevision == session) {
-          json = await _client.post('player', body, identity: candidate);
+          json = await _client.post(
+            'player',
+            body,
+            identity: candidate,
+            maxAttempts: 2,
+            timeout: playerResolveTimeout,
+          );
         }
         // Preserve authenticated WEB_REMIX playbackTracking even if its audio
         // streams are ciphered or fail reachability probing and we fall back to
@@ -512,7 +526,25 @@ final class PlayerAdapter {
                 ).catchError((_) => null)
               : null;
 
-          final status = await startProbeFuture;
+          int status;
+          var usedBoundedStartProbe = false;
+          try {
+            status = await startProbeFuture;
+          } on TimeoutException {
+            // Some antivirus HTTPS scanners or transparent proxies buffer an
+            // unbounded `Range: bytes=0-` response until timeout. Fall back
+            // once to a bounded 64 KB start range while keeping the 512 KB
+            // mid-file check active.
+            usedBoundedStartProbe = true;
+            status = await _client.probeStreamUrl(
+              uri,
+              headers: streamHeaders,
+              rangeHeader: boundedStartProbeRange,
+            );
+          }
+          final startRangeLabel = usedBoundedStartProbe
+              ? 'Range:$boundedStartProbeRange (timeout fallback)'
+              : 'Range:bytes=0-';
           if (status == 200 || status == 206) {
             if (midProbeFuture != null) {
               final midStatus = await midProbeFuture;
@@ -522,17 +554,17 @@ final class PlayerAdapter {
                 }
                 logs.add(
                   '[probe] ${candidate.clientName} itag=${fmt.itag} (${fmt.codec}) '
-                  'Range:bytes=0- -> HTTP $status, mid($midFileProbeRange) -> HTTP $midStatus (blocked past 512KB)',
+                  '$startRangeLabel -> HTTP $status, mid($midFileProbeRange) -> HTTP $midStatus (blocked past 512KB)',
                 );
                 continue;
               }
               logs.add(
                 '[probe] ${candidate.clientName} itag=${fmt.itag} (${fmt.codec}) '
-                'Range:bytes=0- -> HTTP $status, mid($midFileProbeRange) -> HTTP $midStatus (OK)',
+                '$startRangeLabel -> HTTP $status, mid($midFileProbeRange) -> HTTP $midStatus (OK)',
               );
             } else {
               logs.add(
-                '[probe] ${candidate.clientName} itag=${fmt.itag} (${fmt.codec}) Range:bytes=0- -> HTTP $status (OK)',
+                '[probe] ${candidate.clientName} itag=${fmt.itag} (${fmt.codec}) $startRangeLabel -> HTTP $status (OK)',
               );
             }
 

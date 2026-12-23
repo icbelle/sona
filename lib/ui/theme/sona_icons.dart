@@ -117,6 +117,7 @@ abstract final class SonaIcons {
   static const IconData folder = PhosphorIconsRegular.folderSimple;
   static const IconData externalLink = PhosphorIconsRegular.arrowSquareOut;
   static const IconData link = PhosphorIconsRegular.link;
+  static const IconData copy = PhosphorIconsRegular.copy;
 
   static const IconData radio = PhosphorIconsRegular.broadcast;
   static const IconData sparkle = PhosphorIconsRegular.sparkle;

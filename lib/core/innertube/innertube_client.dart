@@ -167,6 +167,8 @@ final class InnerTubeClient {
     Map<String, dynamic> body, {
     ClientIdentity? identity,
     Map<String, String>? queryParams,
+    int? maxAttempts,
+    Duration? timeout,
   }) async {
     final activeIdentity = identity ?? config.browseIdentity;
     final strategy = auth;
@@ -217,15 +219,17 @@ final class InnerTubeClient {
     final encodedBody = jsonEncode(payload);
 
     // A timed-out create may already have committed on the server.
-    final maxAttempts =
-        endpoint == 'playlist/create' || endpoint == 'playlist/delete'
-        ? 1
-        : config.maxRetries + 1;
+    final effectiveTimeout = timeout ?? config.requestTimeout;
+    final effectiveMaxAttempts =
+        maxAttempts ??
+        (endpoint == 'playlist/create' || endpoint == 'playlist/delete'
+            ? 1
+            : config.maxRetries + 1);
     Duration? lastRetryAfter;
     int? lastStatusCode;
     String lastErrorMessage = 'Request failed.';
 
-    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+    for (var attempt = 0; attempt < effectiveMaxAttempts; attempt++) {
       requireCurrentSession();
       final headers = _buildHeaders(
         identity: activeIdentity,
@@ -236,7 +240,7 @@ final class InnerTubeClient {
       try {
         final response = await _httpClient
             .post(uri, headers: headers, body: encodedBody)
-            .timeout(config.requestTimeout);
+            .timeout(effectiveTimeout);
 
         final statusCode = response.statusCode;
         lastStatusCode = statusCode;
@@ -254,7 +258,7 @@ final class InnerTubeClient {
           );
           lastRetryAfter = retryAfter;
           lastErrorMessage = 'InnerTube rate limited request (HTTP 429).';
-          if (attempt + 1 < maxAttempts) {
+          if (attempt + 1 < effectiveMaxAttempts) {
             final delay = _retryDelayForAttempt(
               attempt: attempt,
               retryAfter: retryAfter,
@@ -271,7 +275,7 @@ final class InnerTubeClient {
 
         if (statusCode >= 500 && statusCode < 600) {
           lastErrorMessage = 'InnerTube server error (HTTP $statusCode).';
-          if (attempt + 1 < maxAttempts) {
+          if (attempt + 1 < effectiveMaxAttempts) {
             await _sleep(_retryDelayForAttempt(attempt: attempt));
             continue;
           }
@@ -308,8 +312,8 @@ final class InnerTubeClient {
         rethrow;
       } on TimeoutException {
         lastErrorMessage =
-            'InnerTube request timed out after ${config.requestTimeout.inSeconds}s.';
-        if (attempt + 1 < maxAttempts) {
+            'InnerTube request timed out after ${effectiveTimeout.inSeconds}s.';
+        if (attempt + 1 < effectiveMaxAttempts) {
           await _sleep(_retryDelayForAttempt(attempt: attempt));
           continue;
         }
@@ -320,7 +324,7 @@ final class InnerTubeClient {
         );
       } on http.ClientException catch (e) {
         lastErrorMessage = 'Network error: ${e.message}';
-        if (attempt + 1 < maxAttempts) {
+        if (attempt + 1 < effectiveMaxAttempts) {
           await _sleep(_retryDelayForAttempt(attempt: attempt));
           continue;
         }
@@ -331,7 +335,7 @@ final class InnerTubeClient {
         );
       } on SocketException catch (e) {
         lastErrorMessage = 'Socket error: ${e.message}';
-        if (attempt + 1 < maxAttempts) {
+        if (attempt + 1 < effectiveMaxAttempts) {
           await _sleep(_retryDelayForAttempt(attempt: attempt));
           continue;
         }
@@ -359,7 +363,7 @@ final class InnerTubeClient {
     Uri streamUri, {
     required Map<String, String> headers,
     String? rangeHeader = 'bytes=0-',
-    Duration timeout = const Duration(seconds: 8),
+    Duration timeout = const Duration(seconds: 5),
   }) async {
     final request = http.Request('GET', streamUri)
       ..followRedirects = true
@@ -370,7 +374,7 @@ final class InnerTubeClient {
 
     final response = await _httpClient.send(request).timeout(timeout);
     final sub = response.stream.listen((_) {});
-    await sub.cancel();
+    await sub.cancel().timeout(const Duration(seconds: 2), onTimeout: () {});
     return response.statusCode;
   }
 

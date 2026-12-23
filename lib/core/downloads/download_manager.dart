@@ -65,6 +65,7 @@ final class DownloadManager {
     this.chunkSizeBytes = 512 * 1024,
     this.progressThrottle = const Duration(milliseconds: 200),
     this.requestTimeout = const Duration(seconds: 20),
+    this._onDiagnosticLog,
     DateTime Function()? now,
   }) : assert(maxConcurrent >= 1),
        assert(chunkSizeBytes >= 1024),
@@ -81,6 +82,7 @@ final class DownloadManager {
   final int chunkSizeBytes;
   final Duration progressThrottle;
   final Duration requestTimeout;
+  final void Function(String line)? _onDiagnosticLog;
   final DateTime Function() _now;
 
   final StreamController<DownloadItem> _updatesController =
@@ -748,6 +750,7 @@ final class DownloadManager {
         await _handlePausedOutsideStream(videoId);
         return;
       }
+      _onDiagnosticLog?.call('[download:error] $videoId: $e');
       await _downloadDao.updateStatus(
         videoId,
         status: DownloadStatus.failed,

@@ -15,6 +15,7 @@ import 'package:ytmusic_client/core/config/settings_store.dart';
 import 'package:ytmusic_client/core/discord/discord_rpc_transport.dart';
 import 'package:ytmusic_client/core/downloads/download_manager.dart';
 import 'package:ytmusic_client/core/feedback/feedback_config.dart';
+import 'package:ytmusic_client/core/feedback/feedback_models.dart';
 import 'package:ytmusic_client/core/feedback/feedback_service.dart';
 import 'package:ytmusic_client/core/hotkeys/global_hotkey_models.dart';
 import 'package:ytmusic_client/core/hotkeys/global_hotkeys_bridge.dart';
@@ -33,6 +34,7 @@ import 'package:ytmusic_client/core/lyrics/lrclib_client.dart';
 import 'package:ytmusic_client/core/lyrics/lyrics_service.dart';
 import 'package:ytmusic_client/core/palette/palette_service.dart';
 import 'package:ytmusic_client/core/playback/audio_engine.dart';
+import 'package:ytmusic_client/core/playback/diagnostics_formatter.dart';
 import 'package:ytmusic_client/core/playback/mpv_audio_engine.dart';
 import 'package:ytmusic_client/core/playback/queue_source.dart';
 import 'package:ytmusic_client/core/scrobble/scrobble_secret_store.dart';
@@ -841,6 +843,7 @@ final class AppState {
         downloadsDirectory: scope == null
             ? effectiveDownloadsDir
             : path.join(effectiveDownloadsDir, 'profiles', scope),
+        onDiagnosticLog: playback.recordDiagnosticLog,
         now: _now,
       );
       _downloadManager = downloadManager;
@@ -1030,6 +1033,41 @@ final class AppState {
       unawaited(sync.syncNow());
     }
     _initialized = true;
+  }
+
+  /// Builds a privacy-safe plain-text diagnostic snapshot covering playback
+  /// state, stream resolution/probe logs, mpv errors, and failed downloads.
+  /// Never includes cookies, tokens, account identities, or user file paths.
+  String buildDiagnosticsReport() {
+    final pb = playback.snapshot;
+    final failedDownloads = downloads.items
+        .where((item) => item.status == DownloadStatus.failed)
+        .map(
+          (item) =>
+              '${item.videoId}: ${summarizeDownloadFailure(item.errorMessage)} '
+              '(${sanitizeDiagnosticLine(item.errorMessage ?? '')})',
+        )
+        .toList(growable: false);
+
+    return buildDiagnosticReport(
+      timestampUtc: _now().toUtc(),
+      appVersion: kAppVersion,
+      osVersion: detectFeedbackOsVersion(),
+      isAuthenticated: settings.authStatus.isAuthenticated,
+      accountCount: settings.accounts.length,
+      audioDeviceId: pb.audioDeviceId ?? 'auto',
+      audioDeviceCount: playback.currentAudioDevices.length,
+      engineInstanceId: pb.engineInstanceId,
+      playbackPhase: pb.phase.name,
+      resolvedByClient: pb.resolvedByClient,
+      activeVideoId: pb.track?.videoId,
+      position: pb.position,
+      duration: pb.duration,
+      bufferedPosition: pb.bufferedPosition,
+      lastError: pb.lastFailure?.userMessage,
+      failedDownloads: failedDownloads,
+      recentLogs: pb.diagnosticLogs,
+    );
   }
 
   /// Runs the deferred background warm-up (libmpv, analytics, downloads, sync)

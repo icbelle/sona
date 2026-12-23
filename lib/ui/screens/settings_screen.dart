@@ -1182,10 +1182,26 @@ final class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const Divider(height: 1, color: AppColors.border),
           const SizedBox(height: 14),
-          _SurfacePillButton(
-            icon: SonaIcons.refresh,
-            label: strings.recreateEngineLabel(pb.engineInstanceId),
-            onPressed: app.playback.recreateEngine,
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _SurfacePillButton(
+                icon: SonaIcons.refresh,
+                label: strings.recreateEngineLabel(pb.engineInstanceId),
+                onPressed: app.playback.recreateEngine,
+              ),
+              _SurfacePillButton(
+                key: const Key('settings_copy_diagnostics_button'),
+                icon: SonaIcons.copy,
+                label: strings.copyDiagnosticsLabel,
+                onPressed: () {
+                  final report = app.buildDiagnosticsReport();
+                  unawaited(Clipboard.setData(ClipboardData(text: report)));
+                  _showStatus(strings.diagnosticsCopiedToast);
+                },
+              ),
+            ],
           ),
         ],
       ),
@@ -2367,6 +2383,7 @@ final class _EqBezierCurvePainter extends CustomPainter {
 
 final class _SurfacePillButton extends StatelessWidget {
   const _SurfacePillButton({
+    super.key,
     required this.label,
     required this.onPressed,
     this.icon,

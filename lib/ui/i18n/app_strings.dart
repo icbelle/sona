@@ -246,6 +246,7 @@ final class AppStrings {
   String get downloadingLabel => 'Downloading…';
   String get pausedLabel => 'Paused';
   String get failedLabel => 'Failed';
+  String failedWithReason(String reason) => 'Failed — $reason';
   String get offlineLibrary => 'Offline Library';
   String get colSong => 'Song';
   String get colQuality => 'Quality';
@@ -409,6 +410,9 @@ final class AppStrings {
   String get cookiesFailed => 'Cookie import failed.';
   String recreateEngineLabel(int instanceId) =>
       'Restart Engine (mpv #$instanceId)';
+  String get copyDiagnosticsLabel => 'Copy diagnostic logs';
+  String get diagnosticsCopiedToast =>
+      'Diagnostic logs copied (no cookies, tokens, or account data included).';
 
   String get audioOutputTitle => 'Audio Output Device';
   String get audioOutputEmpty => 'Waiting for audio devices...';

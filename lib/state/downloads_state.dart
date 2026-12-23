@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:ytmusic_client/core/downloads/download_manager.dart';
 import 'package:ytmusic_client/core/downloads/download_models.dart';
 import 'package:ytmusic_client/core/innertube/models/models.dart';
+import 'package:ytmusic_client/core/playback/diagnostics_formatter.dart';
 import 'package:ytmusic_client/core/storage/download_dao.dart';
 import 'package:ytmusic_client/state/commands.dart';
 
@@ -64,6 +65,10 @@ final class DownloadsState extends ChangeNotifier implements DownloadBatch {
                 statusFor(id) == DownloadStatus.failed),
       )
       .length;
+
+  /// Returns a concise, privacy-safe failure reason for UI rows.
+  String failureReasonFor(DownloadItem item) =>
+      summarizeDownloadFailure(item.errorMessage);
 
   @override
   void dismissBatch() {

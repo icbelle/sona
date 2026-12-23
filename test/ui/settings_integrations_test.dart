@@ -99,6 +99,8 @@ void main() {
           final generalY = await scrollToKey(
             const Key('settings_smooth_pause_fade_toggle'),
           );
+          await scrollToKey(const Key('settings_copy_diagnostics_button'));
+          expect(app.buildDiagnosticsReport(), contains('Sona Diagnostics'));
           final hotkeysY = await scrollToKey(
             const Key('settings_global_hotkeys_card'),
           );
