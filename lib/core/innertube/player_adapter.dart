@@ -265,6 +265,7 @@ final class PlayerAdapter {
     final logs = <String>[];
     InnerTubeAuthException? lastAuthFailure;
     InnerTubeException? lastOtherFailure;
+    PlaybackTrackingInfo? authenticatedTracking;
 
     for (final candidate in chain) {
       if (_client.sessionRevision != session) {
@@ -300,6 +301,23 @@ final class PlayerAdapter {
             _client.sessionRevision == session) {
           json = await _client.post('player', body, identity: candidate);
         }
+        // Preserve authenticated WEB_REMIX playbackTracking even if its audio
+        // streams are ciphered or fail reachability probing and we fall back to
+        // an anonymous player client (e.g. VISIONOS) for media delivery.
+        final isAuthClient =
+            candidate.sendAuthCookies && _client.auth.isAuthenticated;
+        if (isAuthClient && authenticatedTracking == null) {
+          final extracted = _parsePlaybackTracking(
+            asJsonMap(json['playbackTracking']),
+            cpn: cpn,
+            authenticated: true,
+          );
+          if (extracted != null &&
+              (extracted.videostatsPlaybackUrl != null ||
+                  extracted.videostatsWatchtimeUrl != null)) {
+            authenticatedTracking = extracted;
+          }
+        }
         extraHlsManifestUrl = asNonEmptyString(
           asJsonMap(json['streamingData'])?['hlsManifestUrl'],
         );
@@ -329,6 +347,7 @@ final class PlayerAdapter {
           resolvedAt: _now().toUtc(),
           resolvedByClient: candidate.clientName,
           httpHeaders: candidate.toStreamHttpHeaders(),
+          trackingAuthenticated: isAuthClient,
         );
       } on InnerTubeAuthException catch (e) {
         logs.add(
@@ -350,13 +369,21 @@ final class PlayerAdapter {
         continue;
       }
 
+      final effectiveTracking =
+          (parsed.playbackTracking?.authenticated ?? false)
+          ? parsed.playbackTracking
+          : (authenticatedTracking ?? parsed.playbackTracking);
+
       if (!shouldProbe) {
         _preferredClientName = candidate.clientName;
         _preferredClientSessionRevision = session;
         logs.add(
           '[player] ${candidate.clientName}: resolved itag=${parsed.preferredFormat?.itag} (probe skipped)',
         );
-        return parsed.copyWith(resolutionLogs: List.unmodifiable(logs));
+        return parsed.copyWith(
+          playbackTracking: effectiveTracking,
+          resolutionLogs: List.unmodifiable(logs),
+        );
       }
 
       final streamHeaders = candidate.toStreamHttpHeaders();
@@ -426,6 +453,7 @@ final class PlayerAdapter {
               }
               return parsed.copyWith(
                 audioFormats: List.unmodifiable(reordered),
+                playbackTracking: effectiveTracking,
                 resolvedByClient: candidate.clientName,
                 httpHeaders: streamHeaders,
                 resolutionLogs: List.unmodifiable(logs),
@@ -555,6 +583,7 @@ final class PlayerAdapter {
 
             return parsed.copyWith(
               audioFormats: List.unmodifiable(reordered),
+              playbackTracking: effectiveTracking,
               resolvedByClient: candidate.clientName,
               httpHeaders: streamHeaders,
               resolutionLogs: List.unmodifiable(logs),
@@ -1246,6 +1275,70 @@ final class PlayerAdapter {
     );
   }
 
+  /// Fetches fresh authenticated `WEB_REMIX` `playbackTracking` URLs for
+  /// [videoId] without touching audio streaming or blocking playback startup.
+  ///
+  /// YouTube Music only credits listening history when `api/stats/playback` and
+  /// `api/stats/watchtime` pings use `ei`/`plid`/`vm` tokens minted by an
+  /// authenticated `WEB_REMIX` `/player` response for the active Google account.
+  Future<PlaybackTrackingInfo?> fetchAuthenticatedPlaybackTracking(
+    String videoId,
+  ) async {
+    final cleanId = videoId.trim();
+    if (cleanId.isEmpty || !_client.auth.isAuthenticated) {
+      return null;
+    }
+    final session = _client.sessionRevision;
+    final cpn = _cpnGenerator();
+    final body = <String, dynamic>{
+      'videoId': cleanId,
+      'cpn': cpn,
+      'contentCheckOk': true,
+      'racyCheckOk': true,
+      'playbackContext': {
+        'contentPlaybackContext': <String, dynamic>{
+          'html5Preference': 'HTML5_PREF_WANTS',
+        },
+      },
+    };
+    try {
+      var json = await _client.post(
+        'player',
+        body,
+        identity: ClientIdentities.webRemix,
+      );
+      if (_client.sessionRevision != session) return null;
+      final status = asJsonMap(json['playabilityStatus']);
+      if (status?['status'] == 'UNPLAYABLE' &&
+          RegExp(
+            r'reload|refresh',
+            caseSensitive: false,
+          ).hasMatch(status.toString()) &&
+          await _client.refreshMusicConfig(cleanId) &&
+          _client.sessionRevision == session) {
+        json = await _client.post(
+          'player',
+          body,
+          identity: ClientIdentities.webRemix,
+        );
+      }
+      if (_client.sessionRevision != session) return null;
+      final tracking = _parsePlaybackTracking(
+        asJsonMap(json['playbackTracking']),
+        cpn: cpn,
+        authenticated: true,
+      );
+      if (tracking == null ||
+          (tracking.videostatsPlaybackUrl == null &&
+              tracking.videostatsWatchtimeUrl == null)) {
+        return null;
+      }
+      return tracking;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Pure parser for InnerTube `player` JSON payloads.
   static StreamInfo parsePlayerResponse(
     Map<String, dynamic> json, {
@@ -1254,6 +1347,7 @@ final class PlayerAdapter {
     DateTime? resolvedAt,
     String? resolvedByClient,
     Map<String, String> httpHeaders = const {},
+    bool trackingAuthenticated = false,
   }) {
     final timestamp = (resolvedAt ?? DateTime.now()).toUtc();
     final playability = asJsonMap(json['playabilityStatus']);
@@ -1318,6 +1412,7 @@ final class PlayerAdapter {
     final tracking = _parsePlaybackTracking(
       asJsonMap(json['playbackTracking']),
       cpn: cpn,
+      authenticated: trackingAuthenticated,
     );
 
     final resolvedVideoId =
@@ -1426,9 +1521,10 @@ final class PlayerAdapter {
   static PlaybackTrackingInfo? _parsePlaybackTracking(
     Map<String, dynamic>? tracking, {
     required String cpn,
+    bool authenticated = false,
   }) {
     if (tracking == null) {
-      return PlaybackTrackingInfo(cpn: cpn);
+      return PlaybackTrackingInfo(cpn: cpn, authenticated: authenticated);
     }
     String? readBaseUrl(String key) =>
         asNonEmptyString(asJsonMap(tracking[key])?['baseUrl']);
@@ -1440,6 +1536,7 @@ final class PlayerAdapter {
       videostatsDelayplayUrl: readBaseUrl('videostatsDelayplayUrl'),
       atrUrl: readBaseUrl('atrUrl'),
       ptrackingUrl: readBaseUrl('ptrackingUrl'),
+      authenticated: authenticated,
     );
   }
 

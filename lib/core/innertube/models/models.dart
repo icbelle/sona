@@ -251,6 +251,7 @@ final class PlaybackTrackingInfo {
     this.videostatsDelayplayUrl,
     this.atrUrl,
     this.ptrackingUrl,
+    this.authenticated = false,
   });
 
   final String cpn;
@@ -259,6 +260,11 @@ final class PlaybackTrackingInfo {
   final String? videostatsDelayplayUrl;
   final String? atrUrl;
   final String? ptrackingUrl;
+
+  /// True when these tracking URLs were issued by an authenticated `WEB_REMIX`
+  /// `/player` response bound to the signed-in Google account (as opposed to an
+  /// anonymous player fallback such as `VISIONOS`).
+  final bool authenticated;
 
   bool get hasAnyUrl =>
       (videostatsPlaybackUrl?.isNotEmpty ?? false) ||
@@ -275,7 +281,8 @@ final class PlaybackTrackingInfo {
       other.videostatsWatchtimeUrl == videostatsWatchtimeUrl &&
       other.videostatsDelayplayUrl == videostatsDelayplayUrl &&
       other.atrUrl == atrUrl &&
-      other.ptrackingUrl == ptrackingUrl;
+      other.ptrackingUrl == ptrackingUrl &&
+      other.authenticated == authenticated;
 
   @override
   int get hashCode => Object.hash(
@@ -285,12 +292,13 @@ final class PlaybackTrackingInfo {
     videostatsDelayplayUrl,
     atrUrl,
     ptrackingUrl,
+    authenticated,
   );
 
   @override
   String toString() =>
       'PlaybackTrackingInfo(cpn: $cpn, hasPlayback: ${videostatsPlaybackUrl != null}, '
-      'hasWatchtime: ${videostatsWatchtimeUrl != null})';
+      'hasWatchtime: ${videostatsWatchtimeUrl != null}, auth: $authenticated)';
 }
 
 enum StreamOrigin { stream, cache, download }
@@ -346,6 +354,7 @@ final class StreamInfo {
 
   StreamInfo copyWith({
     List<AudioFormat>? audioFormats,
+    PlaybackTrackingInfo? playbackTracking,
     String? resolvedByClient,
     Map<String, String>? httpHeaders,
     List<String>? resolutionLogs,
@@ -361,7 +370,7 @@ final class StreamInfo {
       origin: origin,
       resolvedAt: resolvedAt,
       expiresAt: expiresAt,
-      playbackTracking: playbackTracking,
+      playbackTracking: playbackTracking ?? this.playbackTracking,
       resolvedByClient: resolvedByClient ?? this.resolvedByClient,
       httpHeaders: httpHeaders ?? this.httpHeaders,
       resolutionLogs: resolutionLogs ?? this.resolutionLogs,

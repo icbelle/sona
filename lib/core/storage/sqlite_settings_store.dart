@@ -24,9 +24,25 @@ final class SqliteSettingsStore implements SettingsStore {
   final SettingsStore? _legacyFallbackStore;
   final DateTime Function() _now;
   bool _migrationChecked = false;
+  Future<Map<String, dynamic>>? _inFlightRead;
 
   @override
-  Future<Map<String, dynamic>> readAll() async {
+  Future<Map<String, dynamic>> readAll() {
+    final active = _inFlightRead;
+    if (active != null) {
+      return active.then(Map<String, dynamic>.from);
+    }
+    late final Future<Map<String, dynamic>> pending;
+    pending = _readAllUncoalesced().whenComplete(() {
+      if (identical(_inFlightRead, pending)) {
+        _inFlightRead = null;
+      }
+    });
+    _inFlightRead = pending;
+    return pending.then(Map<String, dynamic>.from);
+  }
+
+  Future<Map<String, dynamic>> _readAllUncoalesced() async {
     final rows = await _db.db.query(
       'settings',
       columns: ['key', 'value_json'],
@@ -68,11 +84,13 @@ final class SqliteSettingsStore implements SettingsStore {
     if (values.isEmpty) {
       return;
     }
+    _inFlightRead = null;
     final nowMs = _now().toUtc().millisecondsSinceEpoch;
     final deviceId = _db.deviceId;
     await _db.transaction((txn) async {
+      final batch = txn.batch();
       for (final entry in values.entries) {
-        await txn.insert('settings', {
+        batch.insert('settings', {
           'key': entry.key,
           'value_json': jsonEncode(entry.value),
           'updated_at_ms': nowMs,
@@ -80,6 +98,7 @@ final class SqliteSettingsStore implements SettingsStore {
           'device_id': deviceId,
         }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
+      await batch.commit(noResult: true);
     });
     _migrationChecked = true;
   }

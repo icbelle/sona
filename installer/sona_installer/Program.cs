@@ -14,9 +14,14 @@ internal static class Program
     private static int Main(string[] args)
     {
         var options = new HashSet<string>(args, StringComparer.OrdinalIgnoreCase);
-        var silent = options.Contains("/SILENT") || options.Contains("/VERYSILENT");
+        var silent = options.Contains("--silent") ||
+                     options.Contains("/S") ||
+                     options.Contains("/SILENT") ||
+                     options.Contains("/VERYSILENT");
         var isUpdateFlag = options.Contains("--update") || options.Contains("/SONAUPDATE=1");
-        var closeApps = options.Contains("/CLOSEAPPLICATIONS") || isUpdateFlag;
+        var closeApps = options.Contains("/CLOSEAPPLICATIONS") ||
+                        options.Contains("--close-apps") ||
+                        isUpdateFlag;
         var restartApps = options.Contains("/RESTARTAPPLICATIONS") || isUpdateFlag;
         var finishUninstall = args.Length == 2 && options.Contains("--finish-uninstall");
 
@@ -41,7 +46,7 @@ internal static class Program
             else if (silent)
             {
                 var location = InstallerEngine.FindInstallation();
-                var shouldRelaunch = restartApps || location.Existing;
+                var shouldRelaunch = restartApps;
                 LogInfo($"mode=silent dir=\"{location.Directory}\" existing={location.Existing} closeApps={closeApps} relaunch={shouldRelaunch}");
                 InstallerEngine.Install(location.Directory, location.DesktopShortcut, closeApps, null);
                 if (shouldRelaunch)
@@ -63,7 +68,7 @@ internal static class Program
         catch (Exception error)
         {
             LogError(error, "fatal");
-            if (!finishUninstall)
+            if (!finishUninstall && !silent)
             {
                 MessageBox.Show(
                     $"Sona could not update:\n\n{error.Message}\n\nLog: {LogFilePath}",

@@ -24,6 +24,8 @@ export 'package:ytmusic_client/core/analytics/analytics_models.dart'
         SourceBreakdown,
         TopArtist,
         TopTrack;
+export 'package:ytmusic_client/core/discord/discord_rpc_models.dart'
+    show DiscordRpcSettings;
 export 'package:ytmusic_client/core/downloads/download_models.dart'
     show DownloadItem, DownloadReconcileResult, DownloadStatus;
 export 'package:ytmusic_client/core/feedback/feedback_config.dart'
@@ -37,6 +39,16 @@ export 'package:ytmusic_client/core/feedback/feedback_models.dart'
     show FeedbackErrorCode, FeedbackException, FeedbackPayload, FeedbackType;
 export 'package:ytmusic_client/core/feedback/feedback_service.dart'
     show FeedbackService;
+export 'package:ytmusic_client/core/hotkeys/global_hotkey_models.dart'
+    show
+        GlobalHotkeyAction,
+        HotkeyBinding,
+        HotkeyBindingsConfig,
+        kDefaultGlobalHotkeyBindings,
+        kHotkeyModAlt,
+        kHotkeyModControl,
+        kHotkeyModShift,
+        kHotkeyModWin;
 export 'package:ytmusic_client/core/innertube/saved_account.dart'
     show SavedAccount;
 export 'package:ytmusic_client/core/innertube/auth.dart'
@@ -112,6 +124,10 @@ export 'package:ytmusic_client/core/playback/equalizer.dart'
         kEqMinGainDb,
         kEqualizerBandFrequenciesHz,
         kEqualizerBandLabels;
+export 'package:ytmusic_client/core/scrobble/scrobble_config.dart'
+    show kDefaultListenBrainzBaseUrl;
+export 'package:ytmusic_client/core/scrobble/scrobble_models.dart'
+    show ScrobbleProfileStatus, ScrobbleProvider;
 export 'package:ytmusic_client/core/sync/sync_models.dart'
     show
         SettingsSyncAction,

@@ -840,6 +840,8 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetupWindowChannel();
   SetupGoogleAuthChannel();
+  SetupDiscordRpcChannel();
+  SetupGlobalHotkeysChannel();
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
   SetupFileDropTarget();
 
@@ -959,6 +961,160 @@ void FlutterWindow::SetupGoogleAuthChannel() {
             }
           }
           google_auth_window_->Launch(GetHandle(), title, std::move(result));
+        } else {
+          result->NotImplemented();
+        }
+      });
+}
+
+void FlutterWindow::SetupDiscordRpcChannel() {
+  discord_rpc_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "sona/discord_rpc",
+          &flutter::StandardMethodCodec::GetInstance());
+
+  discord_rpc_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        auto read_string = [](const flutter::EncodableMap& map,
+                              const char* key) -> std::string {
+          const auto it = map.find(flutter::EncodableValue(key));
+          if (it == map.end()) return {};
+          const auto* str = std::get_if<std::string>(&it->second);
+          return str ? *str : std::string{};
+        };
+
+        if (call.method_name() == "updateActivity") {
+          const auto* args =
+              std::get_if<flutter::EncodableMap>(call.arguments());
+          if (!args) {
+            result->Error("INVALID_ARGS", "Expected map arguments");
+            return;
+          }
+          const std::string client_id = read_string(*args, "clientId");
+          const std::string payload = read_string(*args, "payloadJson");
+          if (!client_id.empty() && !payload.empty()) {
+            discord_ipc_.UpdateActivity(client_id, payload);
+          }
+          result->Success();
+        } else if (call.method_name() == "clearActivity") {
+          const auto* args =
+              std::get_if<flutter::EncodableMap>(call.arguments());
+          if (args) {
+            discord_ipc_.ClearActivity(read_string(*args, "clientId"),
+                                       read_string(*args, "payloadJson"));
+          } else {
+            discord_ipc_.ClearActivity("", "");
+          }
+          result->Success();
+        } else if (call.method_name() == "disconnect") {
+          discord_ipc_.Disconnect();
+          result->Success();
+        } else if (call.method_name() == "isConnected") {
+          result->Success(flutter::EncodableValue(discord_ipc_.IsConnected()));
+        } else {
+          result->NotImplemented();
+        }
+      });
+}
+
+void FlutterWindow::SetupGlobalHotkeysChannel() {
+  global_hotkeys_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "sona/global_hotkeys",
+          &flutter::StandardMethodCodec::GetInstance());
+
+  global_hotkeys_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        if (call.method_name() == "setBindings") {
+          const auto* args =
+              std::get_if<flutter::EncodableMap>(call.arguments());
+          if (!args) {
+            result->Error("INVALID_ARGS", "Expected map arguments");
+            return;
+          }
+
+          bool enabled = false;
+          const auto enabled_it = args->find(flutter::EncodableValue("enabled"));
+          if (enabled_it != args->end()) {
+            if (const auto* flag = std::get_if<bool>(&enabled_it->second)) {
+              enabled = *flag;
+            }
+          }
+
+          std::vector<GlobalHotkeySpec> specs;
+          const auto list_it = args->find(flutter::EncodableValue("bindings"));
+          if (list_it != args->end()) {
+            if (const auto* raw_list =
+                    std::get_if<flutter::EncodableList>(&list_it->second)) {
+              specs.reserve(raw_list->size());
+              for (const auto& entry : *raw_list) {
+                const auto* map = std::get_if<flutter::EncodableMap>(&entry);
+                if (!map) continue;
+                GlobalHotkeySpec spec;
+                auto read_int = [&](const char* key) -> int {
+                  const auto it = map->find(flutter::EncodableValue(key));
+                  if (it == map->end()) return 0;
+                  if (const auto* v = std::get_if<int32_t>(&it->second)) {
+                    return static_cast<int>(*v);
+                  }
+                  if (const auto* v64 = std::get_if<int64_t>(&it->second)) {
+                    return static_cast<int>(*v64);
+                  }
+                  return 0;
+                };
+                const auto act_it = map->find(flutter::EncodableValue("action"));
+                if (act_it != map->end()) {
+                  if (const auto* s = std::get_if<std::string>(&act_it->second)) {
+                    spec.action = *s;
+                  }
+                }
+                spec.id = read_int("id");
+                spec.modifiers = static_cast<UINT>(read_int("modifiers"));
+                spec.vk_code = static_cast<UINT>(read_int("vk"));
+                if (spec.id > 0 && spec.vk_code != 0 && !spec.action.empty()) {
+                  specs.push_back(std::move(spec));
+                }
+              }
+            }
+          }
+
+          const auto failed =
+              global_hotkeys_.SetBindings(GetHandle(), enabled, specs);
+          flutter::EncodableList failed_list;
+          failed_list.reserve(failed.size());
+          for (const auto& action : failed) {
+            failed_list.push_back(flutter::EncodableValue(action));
+          }
+          flutter::EncodableMap response;
+          response[flutter::EncodableValue("failedActions")] =
+              flutter::EncodableValue(std::move(failed_list));
+          result->Success(flutter::EncodableValue(std::move(response)));
+        } else if (call.method_name() == "unregisterAll") {
+          global_hotkeys_.UnregisterAll();
+          result->Success();
+        } else if (call.method_name() == "toggleWindowVisibility") {
+          HWND hwnd = GetHandle();
+          bool visible_after = true;
+          if (hwnd != nullptr) {
+            if (::IsWindowVisible(hwnd) && !::IsIconic(hwnd)) {
+              ::ShowWindow(hwnd, SW_HIDE);
+              visible_after = false;
+            } else {
+              if (::IsIconic(hwnd)) {
+                ::ShowWindow(hwnd, SW_RESTORE);
+              } else {
+                ::ShowWindow(hwnd, SW_SHOW);
+              }
+              ::BringWindowToTop(hwnd);
+              ::SetForegroundWindow(hwnd);
+              visible_after = true;
+            }
+          }
+          result->Success(flutter::EncodableValue(visible_after));
         } else {
           result->NotImplemented();
         }
@@ -1176,6 +1332,10 @@ std::optional<std::string> FlutterWindow::PickImageFile() {
 
 void FlutterWindow::OnDestroy() {
   TeardownFileDropTarget();
+  global_hotkeys_.UnregisterAll();
+  global_hotkeys_channel_ = nullptr;
+  discord_ipc_.Shutdown();
+  discord_rpc_channel_ = nullptr;
   local_meter_.Stop();
   meter_channel_ = nullptr;
   if (google_auth_window_) {
@@ -1206,6 +1366,16 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_HOTKEY: {
+      const auto action = global_hotkeys_.ActionForId(static_cast<int>(wparam));
+      if (action.has_value() && global_hotkeys_channel_) {
+        global_hotkeys_channel_->InvokeMethod(
+            "onHotkeyPressed",
+            std::make_unique<flutter::EncodableValue>(*action));
+        return 0;
+      }
+      break;
+    }
     case WM_CLOSE:
       if (google_auth_window_) {
         google_auth_window_->Close();

@@ -832,74 +832,56 @@ class _Cards extends State<_ContextCards> {
 
     final reduceMotion = app.settings.reduceVisualMotion;
 
-    return box(
+    return _FramelessLyricsPreview(
       key: const ValueKey('queue-lyrics-preview-card'),
-      InkWell(
-        onTap: widget.onLyrics,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                widget.strings.lyricsPreview,
+      label: widget.strings.lyricsPreview,
+      reduceMotion: reduceMotion,
+      onTap: widget.onLyrics,
+      child: lines.isEmpty
+          ? Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 4),
+              child: Text(
+                isLoading
+                    ? widget.strings.loading
+                    : widget.strings.lyricsNotFound,
                 style: const TextStyle(
                   fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textPrimary,
+                  color: AppColors.textMuted,
+                  height: 1.4,
                 ),
               ),
-              const SizedBox(height: 8),
-              if (lines.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Text(
-                    isLoading
-                        ? widget.strings.loading
-                        : widget.strings.lyricsNotFound,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: AppColors.textMuted,
-                      height: 1.4,
-                    ),
+            )
+          : AnimatedSwitcher(
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 280),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, animation) {
+                if (reduceMotion) return child;
+                return FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 0.05),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
                   ),
-                )
-              else
-                AnimatedSwitcher(
-                  duration: reduceMotion
-                      ? Duration.zero
-                      : const Duration(milliseconds: 280),
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  transitionBuilder: (child, animation) {
-                    if (reduceMotion) return child;
-                    return FadeTransition(
-                      opacity: animation,
-                      child: SlideTransition(
-                        position: Tween<Offset>(
-                          begin: const Offset(0, 0.05),
-                          end: Offset.zero,
-                        ).animate(animation),
-                        child: child,
-                      ),
-                    );
-                  },
-                  child: _LyricsPreviewScroller(
-                    key: ValueKey('lyrics_preview_$trackKey'),
-                    trackKey: trackKey,
-                    lines: lines,
-                    activeIndex: activeIndex,
-                    isSynced: isSynced,
-                    isPlaying: isPlaying,
-                    accentColor: widget.accent,
-                    reduceMotion: reduceMotion,
-                    onInterpolateTick: onInterpolateTick,
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
+                );
+              },
+              child: _LyricsPreviewScroller(
+                key: ValueKey('lyrics_preview_$trackKey'),
+                trackKey: trackKey,
+                lines: lines,
+                activeIndex: activeIndex,
+                isSynced: isSynced,
+                isPlaying: isPlaying,
+                accentColor: widget.accent,
+                reduceMotion: reduceMotion,
+                onInterpolateTick: onInterpolateTick,
+              ),
+            ),
     );
   }
 
@@ -1073,8 +1055,89 @@ class _Cards extends State<_ContextCards> {
   }
 }
 
+/// Frameless, transparent open-space container for the right sidebar's
+/// `Lyrics preview` section. Renders completely transparent at rest (no card
+/// fill, border, or elevation) and reveals only a subtle 4% surface wash on
+/// pointer hover to indicate that clicking opens the full lyrics view.
+final class _FramelessLyricsPreview extends StatefulWidget {
+  const _FramelessLyricsPreview({
+    super.key,
+    required this.label,
+    required this.reduceMotion,
+    required this.onTap,
+    required this.child,
+  });
+
+  final String label;
+  final bool reduceMotion;
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  State<_FramelessLyricsPreview> createState() =>
+      _FramelessLyricsPreviewState();
+}
+
+final class _FramelessLyricsPreviewState
+    extends State<_FramelessLyricsPreview> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final hoverDuration =
+        widget.reduceMotion || MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 150);
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 2),
+      child: Semantics(
+        button: true,
+        label: widget.label,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: AnimatedContainer(
+              key: const ValueKey('queue-lyrics-preview-surface'),
+              duration: hoverDuration,
+              curve: Curves.easeOutCubic,
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+              decoration: BoxDecoration(
+                color: _hovered
+                    ? Colors.white.withValues(alpha: 0.04)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.label,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.5,
+                      color: AppColors.textDim,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  widget.child,
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Smooth auto-scrolling lyrics preview matching `NowPlayingScreen`'s
-/// `_SyncedLyricsView` motion inside the Queue Drawer card.
+/// `_SyncedLyricsView` motion inside the Queue Drawer sidebar.
 final class _LyricsPreviewScroller extends StatefulWidget {
   const _LyricsPreviewScroller({
     super.key,
@@ -1102,8 +1165,8 @@ final class _LyricsPreviewScroller extends StatefulWidget {
 }
 
 final class _LyricsPreviewScrollerState extends State<_LyricsPreviewScroller> {
-  static const double _viewportHeight = 164.0;
-  static const double _topPadding = 10.0;
+  static const double _viewportHeight = 172.0;
+  static const double _topPadding = 22.0;
   static const Duration _scrollAnimDuration = Duration(milliseconds: 460);
   static const Duration _interpolatedTickInterval = Duration(milliseconds: 100);
 
@@ -1224,7 +1287,7 @@ final class _LyricsPreviewScrollerState extends State<_LyricsPreviewScroller> {
         .dy;
     final desiredTop = index <= 0
         ? _topPadding
-        : viewportBox.size.height * 0.16;
+        : viewportBox.size.height * 0.20;
     final delta = lineTopInViewport - desiredTop;
     final maxExtent = _scrollController.position.maxScrollExtent;
     final targetOffset = (_scrollController.offset + delta).clamp(
@@ -1269,6 +1332,7 @@ final class _LyricsPreviewScrollerState extends State<_LyricsPreviewScroller> {
         key: _viewportKey,
         height: _viewportHeight,
         child: ShaderMask(
+          key: const ValueKey('queue-lyrics-preview-mask'),
           shaderCallback: (bounds) => const LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
@@ -1278,7 +1342,7 @@ final class _LyricsPreviewScrollerState extends State<_LyricsPreviewScroller> {
               Colors.white,
               Colors.transparent,
             ],
-            stops: [0.0, 0.08, 0.78, 1.0],
+            stops: [0.0, 0.14, 0.80, 1.0],
           ).createShader(bounds),
           blendMode: BlendMode.dstIn,
           child: SingleChildScrollView(
@@ -1313,73 +1377,72 @@ final class _LyricsPreviewScrollerState extends State<_LyricsPreviewScroller> {
     final isActive = widget.isSynced && index == activeIdx;
     final isPast = widget.isSynced && activeIdx >= 0 && index < activeIdx;
     final textColor = !widget.isSynced
-        ? Colors.white.withValues(alpha: 0.80)
+        ? Colors.white.withValues(alpha: 0.82)
         : isActive
         ? Colors.white
         : (activeIdx < 0 && index == 0)
         ? Colors.white.withValues(alpha: 0.88)
         : isPast
-        ? Colors.white.withValues(alpha: 0.24)
-        : Colors.white.withValues(alpha: 0.46);
+        ? Colors.white.withValues(alpha: 0.34)
+        : Colors.white.withValues(alpha: 0.56);
 
     return KeyedSubtree(
       key: _lineKeys[index],
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
-        child: AnimatedContainer(
-          duration: animDuration,
-          curve: Curves.easeOutCubic,
-          decoration: BoxDecoration(
-            color: isActive
-                ? Colors.white.withValues(alpha: 0.08)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                AnimatedContainer(
-                  duration: animDuration,
-                  curve: Curves.easeOutCubic,
-                  width: 2.5,
-                  margin: const EdgeInsets.symmetric(vertical: 5),
-                  decoration: BoxDecoration(
-                    color: isActive ? widget.accentColor : Colors.transparent,
-                    borderRadius: BorderRadius.circular(99),
-                  ),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AnimatedContainer(
+                duration: animDuration,
+                curve: Curves.easeOutCubic,
+                width: 2.5,
+                margin: const EdgeInsets.symmetric(vertical: 5),
+                decoration: BoxDecoration(
+                  color: isActive ? widget.accentColor : Colors.transparent,
+                  borderRadius: BorderRadius.circular(99),
                 ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(9, 5, 6, 5),
-                    child: AnimatedDefaultTextStyle(
-                      duration: animDuration,
-                      curve: Curves.easeOutCubic,
-                      style: TextStyle(
-                        fontSize: 15,
-                        height: 1.38,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.15,
-                        color: textColor,
-                        shadows: isActive
-                            ? [
-                                Shadow(
-                                  color: Colors.white.withValues(alpha: 0.24),
-                                  blurRadius: 12,
-                                ),
-                              ]
-                            : null,
-                      ),
-                      child: Text(
-                        text,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(9, 4, 4, 4),
+                  child: AnimatedDefaultTextStyle(
+                    duration: animDuration,
+                    curve: Curves.easeOutCubic,
+                    style: TextStyle(
+                      fontSize: 15,
+                      height: 1.38,
+                      fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+                      letterSpacing: -0.15,
+                      color: textColor,
+                      shadows: isActive
+                          ? [
+                              Shadow(
+                                color: Colors.black.withValues(alpha: 0.55),
+                                blurRadius: 8,
+                              ),
+                              Shadow(
+                                color: Colors.white.withValues(alpha: 0.18),
+                                blurRadius: 10,
+                              ),
+                            ]
+                          : [
+                              Shadow(
+                                color: Colors.black.withValues(alpha: 0.45),
+                                blurRadius: 6,
+                              ),
+                            ],
+                    ),
+                    child: Text(
+                      text,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

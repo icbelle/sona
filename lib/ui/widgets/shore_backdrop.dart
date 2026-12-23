@@ -31,6 +31,7 @@ class ShoreBackdrop extends SoundCanvas {
     super.key,
     super.palette,
     super.enabled,
+    super.fallback,
     required super.child,
     required super.isPlaying,
     super.hasTrack,

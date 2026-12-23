@@ -306,5 +306,130 @@ void main() {
         3,
       );
     });
+
+    test('plain-only /api/get hit continues to /api/search to find synced lyrics and upgrades stale plain SQLite cache', () async {
+      final db = await AppDatabase.openInMemory();
+      addTearDown(db.close);
+      final cacheDao = LyricsCacheDao(db);
+
+      const track = Track(
+        videoId: 'sienna_end_world',
+        title: 'The End Of The World (From \u201CAvengers: Doomsday\u201D)',
+        artists: [ArtistRef(name: 'SIENNA SPIRO')],
+        album: AlbumRef(
+          name: 'The End Of The World (From \u201CAvengers: Doomsday\u201D)',
+        ),
+        duration: Duration(seconds: 170),
+      );
+
+      // Pre-seed SQLite cache with a previously stored plain-only record.
+      await cacheDao.upsert(
+        LyricsDocument(
+          videoId: track.videoId,
+          source: LyricsSource.lrclib,
+          originProvider: LyricsSource.lrclib,
+          synced: false,
+          plainLyrics: 'Why does the sun go on shining?',
+        ),
+      );
+
+      var getCalls = 0;
+      var searchCalls = 0;
+      final mockHttp = MockClient((req) async {
+        if (req.url.host == 'lrclib.net' && req.url.path == '/api/get') {
+          getCalls++;
+          // Mimics LRCLIB returning record 42079988: plainLyrics only, no syncedLyrics.
+          return http.Response(
+            jsonEncode({
+              'id': 42079988,
+              'trackName':
+                  'The End Of The World - From \u201CAvengers: Doomsday\u201D',
+              'artistName': 'SIENNA SPIRO',
+              'albumName':
+                  'The End Of The World (From \u201CAvengers: Doomsday\u201D)',
+              'duration': 169,
+              'instrumental': false,
+              'syncedLyrics': null,
+              'plainLyrics': 'Why does the sun go on shining?',
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.host == 'lrclib.net' && req.url.path == '/api/search') {
+          searchCalls++;
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 42079988,
+                'trackName': 'The End Of The World - From \u201CAvengers: Doomsday\u201D',
+                'artistName': 'SIENNA SPIRO',
+                'duration': 169,
+                'instrumental': false,
+                'syncedLyrics': null,
+                'plainLyrics': 'Why does the sun go on shining?',
+              },
+              {
+                'id': 41834555,
+                'trackName': 'The End Of The World (From \u201CAvengers: Doomsday\u201D)',
+                'artistName': 'SIENNA SPIRO',
+                'duration': 170,
+                'instrumental': false,
+                'syncedLyrics':
+                    '[00:07.32] Why does the sun go on shining?\n'
+                    '[00:14.36] Why does the sea rush to shore?',
+                'plainLyrics': 'Why does the sun go on shining?\nWhy does the sea rush to shore?',
+              },
+            ]),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      addTearDown(mockHttp.close);
+
+      final service = LyricsService(
+        cacheDao: cacheDao,
+        lrclibClient: LrclibClient(httpClient: mockHttp),
+        innerTubeLyricsAdapter: LyricsAdapter(
+          InnerTubeClient(
+            httpClient: mockHttp,
+            config: AppConfig(),
+            auth: SapisidHashAuth(store: InMemoryCredentialStore()),
+            credentialStore: InMemoryCredentialStore(),
+          ),
+        ),
+      );
+
+      final upgraded = await service.fetchForTrack(track);
+      expect(getCalls, 1);
+      expect(searchCalls, 1);
+      expect(upgraded.synced, isTrue);
+      expect(upgraded.lines, hasLength(2));
+      expect(upgraded.lines.first.timestampMs, 7320);
+
+      // Subsequent fetch hits upgraded synced SQLite cache with 0 extra HTTP calls.
+      final cachedAgain = await service.fetchForTrack(track);
+      expect(cachedAgain.source, LyricsSource.cache);
+      expect(cachedAgain.synced, isTrue);
+      expect(getCalls, 1);
+      expect(searchCalls, 1);
+    });
+
+    test('stripEditionSuffixes strips soundtrack qualifiers so base-title synced lyrics match', () {
+      expect(
+        LrclibClient.stripEditionSuffixes(
+          'The End Of The World (From \u201CAvengers: Doomsday\u201D)',
+        ),
+        'The End Of The World',
+      );
+      expect(
+        LrclibClient.stripEditionSuffixes(
+          'The End Of The World - From "Avengers: Doomsday"',
+        ),
+        'The End Of The World',
+      );
+    });
   });
 }

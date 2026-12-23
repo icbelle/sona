@@ -12,6 +12,8 @@
 
 #include "google_auth_window.h"
 #include "audio_loopback.h"
+#include "discord_ipc.h"
+#include "global_hotkeys.h"
 #include "win32_window.h"
 
 class WindowFileDropTarget;
@@ -33,6 +35,8 @@ class FlutterWindow : public Win32Window {
  private:
   void SetupWindowChannel();
   void SetupGoogleAuthChannel();
+  void SetupDiscordRpcChannel();
+  void SetupGlobalHotkeysChannel();
   void SetupFileDropTarget();
   void TeardownFileDropTarget();
   void SetFullscreen(bool fullscreen);
@@ -55,6 +59,16 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       google_auth_channel_;
   std::unique_ptr<GoogleAuthWindow> google_auth_window_;
+
+  // Native Win32 Named Pipe Discord Rich Presence channel.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      discord_rpc_channel_;
+  DiscordIpcClient discord_ipc_;
+
+  // Native Win32 RegisterHotKey global shortcuts channel.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      global_hotkeys_channel_;
+  GlobalHotkeysManager global_hotkeys_;
 
   // Native OLE IDropTarget for dragging local/browser images & GIFs into Sona dialogs.
   HWND drop_target_hwnd_ = nullptr;

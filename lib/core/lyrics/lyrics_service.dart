@@ -22,6 +22,7 @@ final class LyricsService {
   final LrclibClient _lrclibClient;
   final LyricsAdapter _innerTubeLyricsAdapter;
   final DateTime Function() _now;
+  final Set<String> _checkedPlainUpgrade = <String>{};
 
   Future<LyricsDocument> fetchForTrack(
     Track track, {
@@ -29,12 +30,19 @@ final class LyricsService {
     bool forceRefresh = false,
   }) async {
     final nowMs = _now().toUtc().millisecondsSinceEpoch;
+    LyricsDocument? cachedPlainFallback;
 
     if (!forceRefresh) {
       try {
         final cached = await _cacheDao.findByVideoId(track.videoId);
         if (cached != null && cached.hasLyrics && !cached.instrumental) {
-          return cached;
+          if (cached.synced || _checkedPlainUpgrade.contains(track.videoId)) {
+            return cached;
+          }
+          // Try once per session to upgrade a plain-only cached entry if
+          // synced LRC lyrics are now available on LRCLIB.
+          _checkedPlainUpgrade.add(track.videoId);
+          cachedPlainFallback = cached;
         }
       } catch (_) {
         // Ignore transient DB read failure and fall through to providers.
@@ -68,13 +76,23 @@ final class LyricsService {
         );
         if (doc.instrumental) {
           instrumental = doc;
+        } else if (doc.synced) {
+          await _safeCacheUpsert(doc);
+          return doc;
         } else if (doc.hasLyrics) {
+          if (cachedPlainFallback != null) {
+            return cachedPlainFallback;
+          }
           await _safeCacheUpsert(doc);
           return doc;
         }
       }
     } catch (_) {
       // Fall through to secondary provider.
+    }
+
+    if (cachedPlainFallback != null) {
+      return cachedPlainFallback;
     }
 
     // 2. Secondary fallback: InnerTube watch-next MPLY browse.

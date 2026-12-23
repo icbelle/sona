@@ -28,6 +28,9 @@ final class SettingsState extends ChangeNotifier {
     this._onEqualizerChanged,
     this._onEqualizerPreview,
     this._onLoudnessChanged,
+    this._onSmoothPauseFadeChanged,
+    this._onDiscordRpcSettingsChanged,
+    this._onGlobalHotkeysChanged,
     this._onWatchtimeGateChanged,
     this._onLocaleChanged,
     this._onPlayerPreferencesLoaded,
@@ -36,6 +39,7 @@ final class SettingsState extends ChangeNotifier {
 
   static const bool defaultWatchtimeReportingEnabled = false;
   static const bool defaultReportYouTubeHistory = true;
+  static const bool defaultSmoothPauseFadeEnabled = true;
   static const bool defaultResonanceEnabled = true;
   static const bool defaultReducedMotion = false;
   static const int defaultCacheBudgetBytes = 512 * 1024 * 1024;
@@ -59,6 +63,10 @@ final class SettingsState extends ChangeNotifier {
   final Future<void> Function(EqualizerSettings eq)? _onEqualizerChanged;
   final void Function(EqualizerSettings eq)? _onEqualizerPreview;
   final Future<void> Function(bool enabled)? _onLoudnessChanged;
+  final void Function(bool enabled)? _onSmoothPauseFadeChanged;
+  final void Function(DiscordRpcSettings settings)?
+  _onDiscordRpcSettingsChanged;
+  final void Function(HotkeyBindingsConfig config)? _onGlobalHotkeysChanged;
   final void Function(bool enabled)? _onWatchtimeGateChanged;
   final Future<void> Function(String localeCode)? _onLocaleChanged;
   final Future<void> Function()? _onPlayerPreferencesLoaded;
@@ -102,6 +110,9 @@ final class SettingsState extends ChangeNotifier {
   EqualizerSettings _equalizer = EqualizerSettings.flat;
   int _cacheBudgetBytes = defaultCacheBudgetBytes;
   bool _loudnessNormalizationEnabled = true;
+  bool _smoothPauseFadeEnabled = defaultSmoothPauseFadeEnabled;
+  DiscordRpcSettings _discordRpcSettings = const DiscordRpcSettings();
+  HotkeyBindingsConfig _globalHotkeysConfig = HotkeyBindingsConfig.defaults();
   bool _watchtimeReportingEnabled = defaultWatchtimeReportingEnabled;
   bool _reportYouTubeHistory = defaultReportYouTubeHistory;
   final _liveBackdrop = ValueNotifier(defaultResonanceEnabled);
@@ -480,6 +491,8 @@ final class SettingsState extends ChangeNotifier {
   EqualizerSettings get equalizer => _equalizer;
   int get cacheBudgetBytes => _cacheBudgetBytes;
   bool get loudnessNormalizationEnabled => _loudnessNormalizationEnabled;
+  bool get smoothPauseFadeEnabled => _smoothPauseFadeEnabled;
+  DiscordRpcSettings get discordRpcSettings => _discordRpcSettings;
 
   /// Disabled by default (`false`) until live-capture parity verification completes.
   bool get watchtimeReportingEnabled => _watchtimeReportingEnabled;
@@ -671,6 +684,12 @@ final class SettingsState extends ChangeNotifier {
     'ytmLyricsPreviewEnabled': false,
     'equalizer': EqualizerSettings.flat.toJson(),
     'loudnessNormalizationEnabled': true,
+    'smoothPauseFadeEnabled': defaultSmoothPauseFadeEnabled,
+    'discordRpcEnabled': false,
+    'discordRpcShowWhenPaused': false,
+    'discordRpcShowListenButton': true,
+    'discordRpcCustomAppId': '',
+    'globalHotkeys': HotkeyBindingsConfig.defaults().toJson(),
     'watchtimeReportingEnabled': defaultWatchtimeReportingEnabled,
     'reportYouTubeHistory': defaultReportYouTubeHistory,
     'localVolume': 1.0,
@@ -707,6 +726,16 @@ final class SettingsState extends ChangeNotifier {
       if (!_deviceFlags.contains(key)) _preferences[key] = value<bool>(key);
     }
     _loudnessNormalizationEnabled = value<bool>('loudnessNormalizationEnabled');
+    _smoothPauseFadeEnabled = value<bool>('smoothPauseFadeEnabled');
+    _discordRpcSettings = DiscordRpcSettings(
+      enabled: value<bool>('discordRpcEnabled'),
+      showWhenPaused: value<bool>('discordRpcShowWhenPaused'),
+      showListenButton: value<bool>('discordRpcShowListenButton'),
+      customApplicationId: value<String>('discordRpcCustomAppId').trim(),
+    );
+    _globalHotkeysConfig = HotkeyBindingsConfig.fromJson(
+      _records['${prefix}globalHotkeys'],
+    );
     _watchtimeReportingEnabled = value<bool>('watchtimeReportingEnabled');
     _reportYouTubeHistory = value<bool>('reportYouTubeHistory');
     _liveBackdrop.value = value<bool>('heatwaveEnabled');
@@ -760,6 +789,9 @@ final class SettingsState extends ChangeNotifier {
 
     await _onEqualizerChanged?.call(_equalizer);
     await _onLoudnessChanged?.call(_loudnessNormalizationEnabled);
+    _onSmoothPauseFadeChanged?.call(_smoothPauseFadeEnabled);
+    _onDiscordRpcSettingsChanged?.call(_discordRpcSettings);
+    _onGlobalHotkeysChanged?.call(_globalHotkeysConfig);
     _onWatchtimeGateChanged?.call(_watchtimeReportingEnabled);
     _onThemeColorChanged?.call(activeStaticThemePalette);
     await _onLocaleChanged?.call(_localeCode);
@@ -1267,6 +1299,56 @@ final class SettingsState extends ChangeNotifier {
     }
   }
 
+  Future<CommandResult> setSmoothPauseFadeEnabled(bool enabled) async {
+    if (_smoothPauseFadeEnabled == enabled) {
+      return CommandSuccess<bool>(enabled);
+    }
+    _smoothPauseFadeEnabled = enabled;
+    _onSmoothPauseFadeChanged?.call(enabled);
+    await _persistSettings();
+    final result = CommandSuccess<bool>(enabled);
+    _lastResult = result;
+    notifyListeners();
+    return result;
+  }
+
+  HotkeyBindingsConfig get globalHotkeysConfig => _globalHotkeysConfig;
+
+  Future<CommandResult> setGlobalHotkeysConfig(
+    HotkeyBindingsConfig config,
+  ) async {
+    if (_globalHotkeysConfig == config) {
+      return CommandSuccess<HotkeyBindingsConfig>(config);
+    }
+    _globalHotkeysConfig = config;
+    await _persistSettings();
+    final result = CommandSuccess<HotkeyBindingsConfig>(config);
+    _lastResult = result;
+    notifyListeners();
+    return result;
+  }
+
+  Future<CommandResult> updateDiscordRpcSettings({
+    bool? enabled,
+    bool? showWhenPaused,
+    bool? showListenButton,
+    String? customApplicationId,
+  }) async {
+    final next = _discordRpcSettings.copyWith(
+      enabled: enabled,
+      showWhenPaused: showWhenPaused,
+      showListenButton: showListenButton,
+      customApplicationId: customApplicationId?.trim(),
+    );
+    _discordRpcSettings = next;
+    _onDiscordRpcSettingsChanged?.call(next);
+    await _persistSettings();
+    final result = CommandSuccess<DiscordRpcSettings>(next);
+    _lastResult = result;
+    notifyListeners();
+    return result;
+  }
+
   Future<CommandResult> setCacheBudget(int bytes) async {
     if (bytes <= 0) {
       const result = CommandFailure(
@@ -1466,6 +1548,12 @@ final class SettingsState extends ChangeNotifier {
       'localAutoplay': localAutoplay,
       'equalizer': _equalizer.toJson(),
       'loudnessNormalizationEnabled': _loudnessNormalizationEnabled,
+      'smoothPauseFadeEnabled': _smoothPauseFadeEnabled,
+      'discordRpcEnabled': _discordRpcSettings.enabled,
+      'discordRpcShowWhenPaused': _discordRpcSettings.showWhenPaused,
+      'discordRpcShowListenButton': _discordRpcSettings.showListenButton,
+      'discordRpcCustomAppId': _discordRpcSettings.customApplicationId,
+      'globalHotkeys': _globalHotkeysConfig.toJson(),
       'watchtimeReportingEnabled': _watchtimeReportingEnabled,
       'reportYouTubeHistory': _reportYouTubeHistory,
       'heatwaveEnabled': heatwaveEnabled,

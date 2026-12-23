@@ -83,6 +83,9 @@ class _Curtain extends State<QueueCurtain> with SingleTickerProviderStateMixin {
           );
         }
 
+        final prelayerOpacity =
+            1.0 - const Interval(.65, 1.0, curve: Curves.easeOut).transform(t);
+
         return SizedBox(
           width: 348 * width,
           child: ClipRect(
@@ -93,15 +96,29 @@ class _Curtain extends State<QueueCurtain> with SingleTickerProviderStateMixin {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  layer(
-                    0,
-                    ColoredBox(color: Color.lerp(bg, widget.accent, .38)!),
-                  ),
-                  layer(
-                    1,
-                    ColoredBox(color: Color.lerp(bg, widget.accent, .17)!),
-                  ),
-                  layer(2, ColoredBox(color: bg, child: child)),
+                  if (prelayerOpacity > 0.001) ...[
+                    layer(
+                      0,
+                      ColoredBox(
+                        color: Color.lerp(
+                          bg,
+                          widget.accent,
+                          .38,
+                        )!.withValues(alpha: prelayerOpacity),
+                      ),
+                    ),
+                    layer(
+                      1,
+                      ColoredBox(
+                        color: Color.lerp(
+                          bg,
+                          widget.accent,
+                          .17,
+                        )!.withValues(alpha: prelayerOpacity),
+                      ),
+                    ),
+                  ],
+                  layer(2, child!),
                 ],
               ),
             ),

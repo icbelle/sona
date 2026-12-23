@@ -585,6 +585,7 @@ internal static class InstallerEngine
         key.SetValue("DisplayIcon", Path.Combine(directory, Executable));
         key.SetValue("InstallLocation", directory);
         key.SetValue("UninstallString", $"\"{Path.Combine(directory, Uninstaller)}\" --uninstall");
+        key.SetValue("QuietUninstallString", $"\"{Path.Combine(directory, Uninstaller)}\" --uninstall --silent");
         key.SetValue("EstimatedSize", (int)Math.Min(int.MaxValue, (bytes + 1023) / 1024), RegistryValueKind.DWord);
         key.SetValue("NoModify", 1, RegistryValueKind.DWord);
         key.SetValue("NoRepair", 1, RegistryValueKind.DWord);

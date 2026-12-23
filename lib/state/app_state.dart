@@ -12,9 +12,12 @@ import 'package:path/path.dart' as path;
 import 'package:ytmusic_client/core/analytics/analytics_tracker.dart';
 import 'package:ytmusic_client/core/config/app_config.dart';
 import 'package:ytmusic_client/core/config/settings_store.dart';
+import 'package:ytmusic_client/core/discord/discord_rpc_transport.dart';
 import 'package:ytmusic_client/core/downloads/download_manager.dart';
 import 'package:ytmusic_client/core/feedback/feedback_config.dart';
 import 'package:ytmusic_client/core/feedback/feedback_service.dart';
+import 'package:ytmusic_client/core/hotkeys/global_hotkey_models.dart';
+import 'package:ytmusic_client/core/hotkeys/global_hotkeys_bridge.dart';
 import 'package:ytmusic_client/core/innertube/auth.dart';
 import 'package:ytmusic_client/core/innertube/browse_adapter.dart';
 import 'package:ytmusic_client/core/innertube/home_adapter.dart';
@@ -32,12 +35,14 @@ import 'package:ytmusic_client/core/palette/palette_service.dart';
 import 'package:ytmusic_client/core/playback/audio_engine.dart';
 import 'package:ytmusic_client/core/playback/mpv_audio_engine.dart';
 import 'package:ytmusic_client/core/playback/queue_source.dart';
+import 'package:ytmusic_client/core/scrobble/scrobble_secret_store.dart';
 import 'package:ytmusic_client/core/storage/analytics_dao.dart';
 import 'package:ytmusic_client/core/storage/app_database.dart';
 import 'package:ytmusic_client/core/storage/download_dao.dart';
 import 'package:ytmusic_client/core/storage/listening_session_dao.dart';
 import 'package:ytmusic_client/core/storage/lyrics_cache_dao.dart';
 import 'package:ytmusic_client/core/storage/palette_cache_dao.dart';
+import 'package:ytmusic_client/core/storage/scrobble_dao.dart';
 import 'package:ytmusic_client/core/storage/sqlite_settings_store.dart';
 import 'package:ytmusic_client/core/storage/sync_dao.dart';
 import 'package:ytmusic_client/core/storage/track_dao.dart';
@@ -49,9 +54,11 @@ import 'package:ytmusic_client/core/sync/sync_engine.dart';
 import 'package:ytmusic_client/core/sync/sync_transport.dart';
 import 'package:ytmusic_client/state/analytics_state.dart';
 import 'package:ytmusic_client/state/commands.dart';
+import 'package:ytmusic_client/state/discord_rpc_state.dart';
 import 'package:ytmusic_client/state/downloads_state.dart';
 import 'package:ytmusic_client/state/feedback_state.dart';
 import 'package:ytmusic_client/state/home_state.dart';
+import 'package:ytmusic_client/state/hotkeys_state.dart';
 import 'package:ytmusic_client/state/library_state.dart';
 import 'package:ytmusic_client/state/links_state.dart';
 import 'package:ytmusic_client/state/lyrics_state.dart';
@@ -59,6 +66,7 @@ import 'package:ytmusic_client/state/models/models.dart';
 import 'package:ytmusic_client/state/palette_state.dart';
 import 'package:ytmusic_client/state/playback_state.dart';
 import 'package:ytmusic_client/state/queue_state.dart';
+import 'package:ytmusic_client/state/scrobble_state.dart';
 import 'package:ytmusic_client/state/search_state.dart';
 import 'package:ytmusic_client/state/settings_state.dart';
 import 'package:ytmusic_client/state/sync_state.dart';
@@ -93,6 +101,9 @@ final class AppState {
     GoogleSignInLauncher? googleSignInLauncher,
     UpdateService? updateService,
     FeedbackService? feedbackService,
+    DiscordRpcTransport? discordRpcTransport,
+    ScrobbleSecretStore? scrobbleSecretStore,
+    GlobalHotkeysBridge? globalHotkeysBridge,
     Future<void> Function()? beforeUpdateExit,
     List<String> launchArgs = const [],
     AudioEngine? audioEngine,
@@ -138,8 +149,8 @@ final class AppState {
     final browseAdapter = BrowseAdapter(innerTubeClient);
     final searchAdapter = SearchAdapter(innerTubeClient);
     final lyricsAdapter = LyricsAdapter(innerTubeClient);
-    final playerAdapter = PlayerAdapter(innerTubeClient);
-    final queueSource = QueueSource(playerAdapter: playerAdapter);
+    final playerAdapter = PlayerAdapter(innerTubeClient, now: clock);
+    final queueSource = QueueSource(playerAdapter: playerAdapter, now: clock);
     final engine = audioEngine ?? MpvAudioEngine();
 
     late final SettingsState settings;
@@ -148,6 +159,9 @@ final class AppState {
     late final LibraryState library;
     late final SearchState search;
     late final AnalyticsState analytics;
+    late final DiscordRpcState discordRpc;
+    late final ScrobbleState scrobble;
+    late final HotkeysState hotkeys;
     late final AppState appState;
     final sync = SyncState();
     final palette = PaletteState();
@@ -166,6 +180,8 @@ final class AppState {
       auth: auth,
       config: effectiveConfig,
       isEnabled: () => settings.reportYouTubeHistory,
+      fetchAuthenticatedTracking:
+          playerAdapter.fetchAuthenticatedPlaybackTracking,
       now: clock,
     );
 
@@ -216,6 +232,7 @@ final class AppState {
       onSigningOutLastAccount: () async {
         await playback.resetForProfileChange();
         await queue.clear();
+        await discordRpc.clearPresence();
         palette.resetDefault();
       },
       onThemeColorChanged: palette.setStaticOverride,
@@ -233,6 +250,7 @@ final class AppState {
         unawaited(library.restorePinnedSidebarPlaylists(accountId: active?.id));
         appState._analyticsTracker?.onAccountChanged(active?.id);
         unawaited(analytics.syncSavedAccounts());
+        unawaited(scrobble.reloadActiveProfile());
         search.clearAccountResults();
         unawaited(search.restoreLocalHistory());
 
@@ -261,6 +279,9 @@ final class AppState {
       onLoudnessChanged: (enabled) async {
         await playback.setLoudnessNormalization(enabled);
       },
+      onSmoothPauseFadeChanged: playback.setSmoothPauseFadeEnabled,
+      onDiscordRpcSettingsChanged: (cfg) => discordRpc.applySettings(cfg),
+      onGlobalHotkeysChanged: (cfg) => unawaited(hotkeys.applyConfig(cfg)),
       onWatchtimeGateChanged: (_) {
         reporter.notifyGateChanged();
         playback.notifyReportingStatusChanged();
@@ -392,8 +413,14 @@ final class AppState {
       },
     );
     late final void Function() playbackTrackHistoryListener;
+    discordRpc = DiscordRpcState(
+      transport: discordRpcTransport ?? const NoopDiscordRpcTransport(),
+      now: clock,
+    );
     playbackTrackHistoryListener = () {
-      if (appState._disposed || !settings.hasSignedInSession) return;
+      if (appState._disposed) return;
+      discordRpc.onPlaybackUpdated(playback.snapshot);
+      if (!settings.hasSignedInSession) return;
       final track = playback.snapshot.track;
       if (track == null || track.videoId.trim().isEmpty) return;
       settings.recordLastPlayedTrack(track);
@@ -424,6 +451,52 @@ final class AppState {
       service: effectiveFeedbackService,
       settingsStore: effectiveSettingsStore,
       now: clock,
+    );
+    scrobble = ScrobbleState(
+      httpClient: effectiveHttpClient,
+      settingsStore: effectiveSettingsStore,
+      secretStore: scrobbleSecretStore ?? InMemoryScrobbleSecretStore(),
+      activeProfileId: () => settings.libraryScope,
+      now: clock,
+    );
+    playback.attachScrobbleCoordinator(scrobble.coordinator);
+    hotkeys = HotkeysState(
+      bridge: globalHotkeysBridge ?? const NoopGlobalHotkeysBridge(),
+      persistConfig: settings.setGlobalHotkeysConfig,
+      onPlayPause: () async {
+        await appState.togglePlayPauseOrResumeLast();
+      },
+      onNextTrack: () async {
+        await queue.next();
+      },
+      onPreviousTrack: () async {
+        await queue.previous();
+      },
+      onVolumeUp: () async {
+        final nextVol = stepVolumeLinear(
+          playback.snapshot.volume,
+          increase: true,
+          keyboard: true,
+        );
+        await playback.setVolume(nextVol);
+      },
+      onVolumeDown: () async {
+        final nextVol = stepVolumeLinear(
+          playback.snapshot.volume,
+          increase: false,
+          keyboard: true,
+        );
+        await playback.setVolume(nextVol);
+      },
+      onMuteToggle: () async {
+        await playback.toggleMute();
+      },
+      onLikeToggle: () async {
+        final track = playback.snapshot.track;
+        if (track != null) {
+          await library.toggleLike(track);
+        }
+      },
     );
 
     appState = AppState._(
@@ -460,6 +533,9 @@ final class AppState {
       settings: settings,
       sync: sync,
       feedback: feedback,
+      discordRpc: discordRpc,
+      scrobble: scrobble,
+      hotkeys: hotkeys,
       updates: UpdateState(
         updateService ??
             (Platform.isWindows
@@ -515,6 +591,9 @@ final class AppState {
     required this.settings,
     required this.sync,
     required this.feedback,
+    required this.discordRpc,
+    required this.scrobble,
+    required this.hotkeys,
     required this.updates,
     required this._homeRatingsListener,
     required this._queueRatingsListener,
@@ -571,6 +650,9 @@ final class AppState {
   final SettingsState settings;
   final SyncState sync;
   final FeedbackState feedback;
+  final DiscordRpcState discordRpc;
+  final ScrobbleState scrobble;
+  final HotkeysState hotkeys;
   final UpdateState updates;
 
   AppBootstrapInfo get bootstrapInfo => AppBootstrapInfo(
@@ -788,6 +870,7 @@ final class AppState {
       analyticsDao: analyticsDao,
       trackDao: trackDao,
     );
+    scrobble.attachDao(ScrobbleDao(db, now: _now));
 
     final tracker = AnalyticsTracker(
       sessionDao: sessionDao,
@@ -881,6 +964,7 @@ final class AppState {
         analytics.restoreArtistCache(),
         analytics.restoreAccountListening(),
         feedback.restore(),
+        scrobble.reloadActiveProfile(),
         updates.restore(),
         sync.restore(),
       ]);
@@ -937,6 +1021,7 @@ final class AppState {
       analytics.restoreArtistCache(),
       analytics.restoreAccountListening(),
       feedback.restore(),
+      scrobble.reloadActiveProfile(),
       sync.restore(),
     ]);
     if (_disposed) return;
@@ -993,6 +1078,9 @@ final class AppState {
     settings.dispose();
     sync.dispose();
     feedback.dispose();
+    discordRpc.dispose();
+    scrobble.dispose();
+    hotkeys.dispose();
     if (_ownsDatabase) {
       await _database?.close();
     }

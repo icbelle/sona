@@ -726,7 +726,7 @@ void main() {
             .first;
         final check = find.widgetWithText(OutlinedButton, strings.updateCheck);
         final position = tester.state<ScrollableState>(settingsScroll).position;
-        for (var step = 0; step < 12 && check.evaluate().isEmpty; step++) {
+        for (var step = 0; step < 30 && check.evaluate().isEmpty; step++) {
           position.jumpTo(
             (position.pixels + 350).clamp(0.0, position.maxScrollExtent),
           );
@@ -935,7 +935,7 @@ void main() {
             RegExp(r'\b(?:GB|MB|quota|storage|cache)\b', caseSensitive: false),
           ),
         );
-        for (var step = 0; step < 12; step++) {
+        for (var step = 0; step < 30; step++) {
           expect(quotaChoice, findsNothing);
           if (position.extentAfter == 0) break;
           position.jumpTo(

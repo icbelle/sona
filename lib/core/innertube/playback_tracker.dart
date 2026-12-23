@@ -19,6 +19,7 @@ final class PlaybackTracker {
     required this._auth,
     required this._config,
     required this._isEnabled,
+    this._fetchAuthenticatedTracking,
     DateTime Function()? now,
     String Function()? cpnGenerator,
     this.startReportThreshold = const Duration(seconds: 3),
@@ -32,6 +33,8 @@ final class PlaybackTracker {
   final AuthStrategy _auth;
   final AppConfig _config;
   final bool Function() _isEnabled;
+  final Future<PlaybackTrackingInfo?> Function(String videoId)?
+  _fetchAuthenticatedTracking;
   final DateTime Function() _now;
   final String Function() _cpnGenerator;
 
@@ -41,7 +44,10 @@ final class PlaybackTracker {
   final Duration minFinalReportActive;
 
   bool _disposed = false;
+  int _sessionSeq = 0;
+  final Set<String> _consumedTrackingCpns = <String>{};
   Track? _activeTrack;
+  Duration _resolvedTrackDuration = Duration.zero;
   PlaybackTrackingInfo? _activeTracking;
   StreamOrigin _activeOrigin = StreamOrigin.stream;
   String? _sessionCpn;
@@ -62,6 +68,20 @@ final class PlaybackTracker {
   int get watchtimePingsSent => _watchtimePingsSent;
   String? get activeSessionCpn => _sessionCpn;
 
+  /// Rewrites `s.youtube.com/api/stats/*` beacons onto the YouTube Music origin
+  /// (`music.youtube.com/api/stats/*`) so `Origin`, `Referer`, `SAPISIDHASH`,
+  /// and first-party cookies remain same-origin with `WEB_REMIX`.
+  static Uri normalizeTrackingUri(Uri uri, {Uri? musicOrigin}) {
+    if (uri.host.toLowerCase() == 's.youtube.com' &&
+        uri.path.startsWith('/api/stats/')) {
+      final targetHost = (musicOrigin?.host ?? 'music.youtube.com').trim();
+      if (targetHost.isNotEmpty) {
+        return uri.replace(host: targetHost);
+      }
+    }
+    return uri;
+  }
+
   /// Pure URI builder for the initial `videostatsPlaybackUrl` ping.
   static Uri? buildStartPingUri({
     required String? baseUrl,
@@ -71,18 +91,21 @@ final class PlaybackTracker {
     required Duration currentPosition,
     String clientName = 'WEB_REMIX',
     String? clientVersion,
+    Uri? musicOrigin,
   }) {
     if (!isValidCpn(cpn) || videoId.trim().isEmpty) {
       return null;
     }
-    final base = parseValidTrackingUrl(baseUrl);
-    if (base == null) {
+    final parsedBase = parseValidTrackingUrl(baseUrl);
+    if (parsedBase == null) {
       return null;
     }
+    final base = normalizeTrackingUri(parsedBase, musicOrigin: musicOrigin);
     final lenSec = _formatSeconds(_clampNonNegativeSeconds(trackDuration));
     final cmtSec = _formatSeconds(_clampNonNegativeSeconds(currentPosition));
     final merged = <String, String>{
       ...base.queryParameters,
+      if (!base.queryParameters.containsKey('ns')) 'ns': 'yt',
       'ver': '2',
       'cpn': cpn,
       'c': clientName,
@@ -110,20 +133,23 @@ final class PlaybackTracker {
     String state = 'playing',
     String clientName = 'WEB_REMIX',
     String? clientVersion,
+    Uri? musicOrigin,
   }) {
     if (!isValidCpn(cpn) || videoId.trim().isEmpty) {
       return null;
     }
-    final base = parseValidTrackingUrl(baseUrl);
-    if (base == null) {
+    final parsedBase = parseValidTrackingUrl(baseUrl);
+    if (parsedBase == null) {
       return null;
     }
+    final base = normalizeTrackingUri(parsedBase, musicOrigin: musicOrigin);
     final startSec = _clampNonNegativeSeconds(segmentStart);
     final endSec = _clampNonNegativeSeconds(segmentEnd);
     final safeEnd = endSec < startSec ? startSec : endSec;
 
     final merged = <String, String>{
       ...base.queryParameters,
+      if (!base.queryParameters.containsKey('ns')) 'ns': 'yt',
       'ver': '2',
       'cpn': cpn,
       'c': clientName,
@@ -142,6 +168,17 @@ final class PlaybackTracker {
     return base.replace(queryParameters: merged);
   }
 
+  Duration get _effectiveTrackDuration => _resolvedTrackDuration > Duration.zero
+      ? _resolvedTrackDuration
+      : (_activeTrack?.duration ?? Duration.zero);
+
+  void updateTrackDuration(Duration duration) {
+    if (_disposed || _activeTrack == null || duration <= Duration.zero) {
+      return;
+    }
+    _resolvedTrackDuration = duration;
+  }
+
   bool get _canReport =>
       !_disposed &&
       _isEnabled() &&
@@ -158,12 +195,10 @@ final class PlaybackTracker {
     Duration startPosition = Duration.zero,
   }) {
     if (_disposed) return;
+    final seq = ++_sessionSeq;
     _activeTrack = track;
-    _activeTracking = streamInfo.playbackTracking;
+    _resolvedTrackDuration = track.duration;
     _activeOrigin = streamInfo.origin;
-
-    final rawCpn = streamInfo.playbackTracking?.cpn ?? '';
-    _sessionCpn = isValidCpn(rawCpn) ? rawCpn : _cpnGenerator();
     _sessionWallStart = _now().toUtc();
     _totalActive = Duration.zero;
     _activeSinceLastWatchtime = Duration.zero;
@@ -172,6 +207,73 @@ final class PlaybackTracker {
     _hasOpenSegment = true;
     _startReported = false;
     _firstWatchtimeReported = false;
+
+    final incoming = streamInfo.playbackTracking;
+    if (_fetchAuthenticatedTracking != null) {
+      final hasFreshAuthTracking =
+          incoming != null &&
+          incoming.authenticated &&
+          isValidCpn(incoming.cpn) &&
+          !_consumedTrackingCpns.contains(incoming.cpn);
+      if (hasFreshAuthTracking) {
+        _markCpnConsumed(incoming.cpn);
+        _activeTracking = incoming;
+        _sessionCpn = incoming.cpn;
+      } else {
+        // Never send YouTube history pings using anonymous VISIONOS tracking
+        // URLs or an already-consumed cached CPN; fetch fresh authenticated
+        // WEB_REMIX tracking in the background.
+        _activeTracking = null;
+        _sessionCpn = null;
+        if (_isEnabled() &&
+            _auth.isAuthenticated &&
+            _activeOrigin == StreamOrigin.stream) {
+          unawaited(_hydrateAuthenticatedTracking(seq, track.videoId));
+        }
+      }
+      return;
+    }
+
+    _activeTracking = incoming;
+    final rawCpn = incoming?.cpn ?? '';
+    _sessionCpn = isValidCpn(rawCpn) ? rawCpn : _cpnGenerator();
+  }
+
+  Future<void> _hydrateAuthenticatedTracking(int seq, String videoId) async {
+    final fetcher = _fetchAuthenticatedTracking;
+    if (fetcher == null) return;
+    final hydrated = await fetcher(videoId);
+    if (_disposed ||
+        seq != _sessionSeq ||
+        _activeTrack?.videoId != videoId ||
+        hydrated == null) {
+      return;
+    }
+    _activeTracking = hydrated;
+    _sessionCpn = isValidCpn(hydrated.cpn) ? hydrated.cpn : _cpnGenerator();
+    _markCpnConsumed(_sessionCpn!);
+
+    if (!_canReport || !_hasOpenSegment) return;
+
+    if (!_startReported && _totalActive >= startReportThreshold) {
+      _startReported = true;
+      await _sendStartPing(currentPosition: _lastPosition);
+    }
+
+    final threshold = _firstWatchtimeReported
+        ? periodicWatchtimeInterval
+        : firstWatchtimeInterval;
+    if (_activeSinceLastWatchtime >= threshold &&
+        _lastPosition > _segmentStart) {
+      _firstWatchtimeReported = true;
+      await _sendWatchtimePing(
+        endPosition: _lastPosition,
+        isFinal: false,
+        state: 'playing',
+      );
+      _segmentStart = _lastPosition;
+      _activeSinceLastWatchtime = Duration.zero;
+    }
   }
 
   /// Advances active playback accounting and fires start (~3s) & periodic (~30s/40s) pings.
@@ -289,10 +391,11 @@ final class PlaybackTracker {
             baseUrl: tracking.videostatsPlaybackUrl,
             cpn: cpn,
             videoId: track.videoId,
-            trackDuration: track.duration,
+            trackDuration: _effectiveTrackDuration,
             currentPosition: endPos,
             clientName: _config.browseIdentity.clientName,
             clientVersion: _config.browseIdentity.clientVersion,
+            musicOrigin: _config.musicOrigin,
           );
         }
         if (endPos > _segmentStart) {
@@ -302,7 +405,7 @@ final class PlaybackTracker {
             baseUrl: tracking.videostatsWatchtimeUrl,
             cpn: cpn,
             videoId: track.videoId,
-            trackDuration: track.duration,
+            trackDuration: _effectiveTrackDuration,
             segmentStart: _segmentStart,
             segmentEnd: endPos,
             currentPosition: endPos,
@@ -311,6 +414,7 @@ final class PlaybackTracker {
             state: 'paused',
             clientName: _config.browseIdentity.clientName,
             clientVersion: _config.browseIdentity.clientVersion,
+            musicOrigin: _config.musicOrigin,
           );
         }
       }
@@ -333,8 +437,17 @@ final class PlaybackTracker {
     _resetSession();
   }
 
+  void _markCpnConsumed(String cpn) {
+    if (_consumedTrackingCpns.length >= 64) {
+      _consumedTrackingCpns.remove(_consumedTrackingCpns.first);
+    }
+    _consumedTrackingCpns.add(cpn);
+  }
+
   void _resetSession() {
+    _sessionSeq++;
     _activeTrack = null;
+    _resolvedTrackDuration = Duration.zero;
     _activeTracking = null;
     _sessionCpn = null;
     _sessionWallStart = null;
@@ -357,10 +470,11 @@ final class PlaybackTracker {
       baseUrl: tracking.videostatsPlaybackUrl,
       cpn: cpn,
       videoId: track.videoId,
-      trackDuration: track.duration,
+      trackDuration: _effectiveTrackDuration,
       currentPosition: currentPosition,
       clientName: _config.browseIdentity.clientName,
       clientVersion: _config.browseIdentity.clientVersion,
+      musicOrigin: _config.musicOrigin,
     );
     if (uri == null) return;
 
@@ -388,7 +502,7 @@ final class PlaybackTracker {
       baseUrl: tracking.videostatsWatchtimeUrl,
       cpn: cpn,
       videoId: track.videoId,
-      trackDuration: track.duration,
+      trackDuration: _effectiveTrackDuration,
       segmentStart: _segmentStart,
       segmentEnd: endPosition,
       currentPosition: endPosition,
@@ -397,6 +511,7 @@ final class PlaybackTracker {
       state: state,
       clientName: _config.browseIdentity.clientName,
       clientVersion: _config.browseIdentity.clientVersion,
+      musicOrigin: _config.musicOrigin,
     );
     if (uri == null) return;
 
@@ -413,12 +528,20 @@ final class PlaybackTracker {
 
   Future<bool> _sendGetDetached(Uri uri) async {
     if (_disposed || !_isEnabled() || !_auth.isAuthenticated) return false;
+    final visitorData = _auth is SapisidHashAuth
+        ? _auth.activeAccount?.visitorData
+        : null;
     final headers = <String, String>{
       'User-Agent': _config.browseIdentity.userAgent,
+      'Accept-Language': '${_config.hl}-${_config.gl},${_config.hl};q=0.9',
+      'X-YouTube-Client-Name': _config.browseIdentity.clientIdHeader,
+      'X-YouTube-Client-Version': _config.browseIdentity.clientVersion,
       if (_config.browseIdentity.origin != null)
         'Origin': _config.browseIdentity.origin!,
       if (_config.browseIdentity.referer != null)
         'Referer': _config.browseIdentity.referer!,
+      if (visitorData != null && visitorData.isNotEmpty)
+        'X-Goog-Visitor-Id': visitorData,
       ..._auth.buildHeaders(origin: _config.musicOrigin),
     };
     try {

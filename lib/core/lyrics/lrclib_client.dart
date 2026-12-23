@@ -46,6 +46,8 @@ final class LrclibMatch {
   final String? plainLyrics;
   final bool instrumental;
 
+  bool get hasSynced => syncedLyrics != null && syncedLyrics!.trim().isNotEmpty;
+
   bool get hasText => syncedLyrics != null || plainLyrics != null;
 
   bool get hasAnyLyrics =>
@@ -78,6 +80,17 @@ final class LrclibClient {
     ),
   ];
 
+  static final List<RegExp> _editionSuffixPatterns = [
+    RegExp(
+      r'\s*[\(\[]\s*(?:from\s+[^\)\]]+|remaster(?:ed)?(?:\s+\d{4})?|\d{4}\s+remaster(?:ed)?|single\s+version|album\s+version|radio\s+edit|deluxe(?:\s+edition)?|original\s+motion\s+picture\s+soundtrack)\s*[\)\]]',
+      caseSensitive: false,
+    ),
+    RegExp(
+      r'\s*[-–—]\s*(?:from\s+.+|remaster(?:ed)?(?:\s+\d{4})?|\d{4}\s+remaster(?:ed)?|single\s+version|radio\s+edit)\s*$',
+      caseSensitive: false,
+    ),
+  ];
+
   /// Strips common YouTube video suffixes such as `(Official Video)` or `[Lyrics]`.
   static String cleanTrackName(String raw) {
     var cleaned = raw.trim();
@@ -88,8 +101,22 @@ final class LrclibClient {
     return cleaned.isEmpty ? raw.trim() : cleaned;
   }
 
+  /// Strips soundtrack and release-edition qualifiers such as
+  /// `(From "Avengers: Doomsday")` or `- 2023 Remaster` as a secondary search
+  /// fallback when the full title only matches plain-text entries.
+  static String stripEditionSuffixes(String raw) {
+    var cleaned = cleanTrackName(raw);
+    for (final pattern in _editionSuffixPatterns) {
+      cleaned = cleaned.replaceAll(pattern, '');
+    }
+    cleaned = cleaned.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+    return cleaned.isEmpty ? cleanTrackName(raw) : cleaned;
+  }
+
   /// Fetches lyrics from LRCLIB `/api/get` with fallback to `/api/search`.
   ///
+  /// Never short-circuits on a plain-only `/api/get` response so `/api/search`
+  /// can still discover synced LRC entries for the same recording.
   /// Returns `null` on 404, 429, 5xx, timeout, or network error without throwing.
   Future<LrclibMatch?> fetchLyrics({
     required String trackName,
@@ -103,16 +130,25 @@ final class LrclibClient {
       return null;
     }
 
+    final durationSeconds = duration != null && duration.inSeconds > 0
+        ? duration.inSeconds
+        : null;
+
+    LrclibMatch? plainFallback;
+
     final exactMatch = await _tryGetEndpoint(
       trackName: trimmedTrack,
       artistName: trimmedArtist,
       albumName: albumName?.trim(),
-      durationSeconds: duration != null && duration.inSeconds > 0
-          ? duration.inSeconds
-          : null,
+      durationSeconds: durationSeconds,
     );
-    if (exactMatch != null && exactMatch.hasText) {
-      return exactMatch;
+    if (exactMatch != null) {
+      if (exactMatch.hasSynced) {
+        return exactMatch;
+      }
+      if (exactMatch.hasText) {
+        plainFallback = exactMatch;
+      }
     }
 
     final cleanedTrack = cleanTrackName(trimmedTrack);
@@ -121,34 +157,55 @@ final class LrclibClient {
         trackName: cleanedTrack,
         artistName: trimmedArtist,
         albumName: albumName?.trim(),
-        durationSeconds: duration != null && duration.inSeconds > 0
-            ? duration.inSeconds
-            : null,
+        durationSeconds: durationSeconds,
       );
-      if (cleanedMatch != null && cleanedMatch.hasText) {
-        return cleanedMatch;
+      if (cleanedMatch != null) {
+        if (cleanedMatch.hasSynced) {
+          return cleanedMatch;
+        }
+        if (cleanedMatch.hasText) {
+          plainFallback ??= cleanedMatch;
+        }
       }
     }
 
     final result = await _trySearchEndpoint(
       trackName: cleanedTrack,
       artistName: trimmedArtist,
-      durationSeconds: duration != null && duration.inSeconds > 0
-          ? duration.inSeconds
-          : null,
+      durationSeconds: durationSeconds,
     );
-    if (result?.hasText == true) return result;
+    if (result != null) {
+      if (result.hasSynced) return result;
+      if (result.hasText) plainFallback ??= result;
+    }
+
+    final baseTrack = stripEditionSuffixes(cleanedTrack);
+    if (baseTrack != cleanedTrack) {
+      final baseResult = await _trySearchEndpoint(
+        trackName: baseTrack,
+        artistName: trimmedArtist,
+        durationSeconds: durationSeconds,
+      );
+      if (baseResult != null) {
+        if (baseResult.hasSynced) return baseResult;
+        if (baseResult.hasText) plainFallback ??= baseResult;
+      }
+    }
+
     // Provider-specific separators and guest credits often differ across releases.
     if (trimmedArtist.isNotEmpty) {
       final alternative = await _trySearchEndpoint(
-        trackName: cleanedTrack,
+        trackName: baseTrack,
         artistName: trimmedArtist,
-        durationSeconds: duration?.inSeconds,
+        durationSeconds: durationSeconds,
         titleOnly: true,
       );
-      if (alternative?.hasText == true) return alternative;
+      if (alternative != null) {
+        if (alternative.hasSynced) return alternative;
+        if (alternative.hasText) plainFallback ??= alternative;
+      }
     }
-    return result ?? exactMatch;
+    return plainFallback ?? exactMatch;
   }
 
   static String _key(String s) =>
@@ -237,7 +294,14 @@ final class LrclibClient {
           continue;
         }
 
-        if (_key(cleanTrackName(candidate.trackName)) != _key(trackName)) {
+        final candidateCleanKey = _key(cleanTrackName(candidate.trackName));
+        final wantedCleanKey = _key(trackName);
+        final exactTitleMatch = candidateCleanKey == wantedCleanKey;
+        final baseTitleMatch =
+            !exactTitleMatch &&
+            _key(stripEditionSuffixes(candidate.trackName)) ==
+                _key(stripEditionSuffixes(trackName));
+        if (!exactTitleMatch && !baseTitleMatch) {
           continue;
         }
         final wanted = _credits(artistName);
@@ -251,8 +315,8 @@ final class LrclibClient {
                             5)))) {
           continue;
         }
-        var score = common.length * 3;
-        if (candidate.syncedLyrics != null) {
+        var score = common.length * 3 + (exactTitleMatch ? 4 : 0);
+        if (candidate.hasSynced) {
           score += 50;
         } else if (candidate.plainLyrics != null) {
           score += 20;

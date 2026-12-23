@@ -53,6 +53,8 @@ final class FakeAudioEngine implements AudioEngine {
   final List<double> appliedLoudnessTrims = [];
   final List<Duration> seekPositions = [];
   final List<String> selectedDevicesHistory = [];
+  final List<double> volumeHistory = [];
+  final List<String> controlEvents = [];
   int playCalls = 0;
   int pauseCalls = 0;
   int stopCalls = 0;
@@ -182,18 +184,21 @@ final class FakeAudioEngine implements AudioEngine {
   @override
   Future<void> play() async {
     playCalls++;
+    controlEvents.add('play');
     _playingController.add(true);
   }
 
   @override
   Future<void> pause() async {
     pauseCalls++;
+    controlEvents.add('pause');
     _playingController.add(false);
   }
 
   @override
   Future<void> stop() async {
     stopCalls++;
+    controlEvents.add('stop');
     _currentUri = null;
     _preloadedUri = null;
     _activeIndex = -1;
@@ -209,6 +214,8 @@ final class FakeAudioEngine implements AudioEngine {
   @override
   Future<void> setVolume(double volume01) async {
     _volume = volume01.clamp(0.0, 1.0).toDouble();
+    volumeHistory.add(_volume);
+    controlEvents.add('vol:${_volume.toStringAsFixed(2)}');
   }
 
   @override

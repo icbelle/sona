@@ -141,6 +141,27 @@ final class AppDatabase {
       'CREATE INDEX IF NOT EXISTS play_event_account_lookup '
       'ON play_event_accounts(account_id, provider, event_id)',
     );
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS pending_scrobbles (
+        id               TEXT PRIMARY KEY,
+        profile_id       TEXT NOT NULL,
+        provider         TEXT NOT NULL,
+        artist           TEXT NOT NULL,
+        track_title      TEXT NOT NULL,
+        album            TEXT,
+        duration_sec     INTEGER NOT NULL,
+        started_at_sec   INTEGER NOT NULL,
+        video_id         TEXT,
+        attempts         INTEGER NOT NULL DEFAULT 0,
+        next_retry_at_ms INTEGER NOT NULL DEFAULT 0,
+        last_error       TEXT,
+        created_at_ms    INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_pending_scrobbles_profile '
+      'ON pending_scrobbles(profile_id, started_at_sec, created_at_ms)',
+    );
     final effectiveDeviceId = await _ensureDeviceId(
       db,
       preferredDeviceId: deviceId,

@@ -20,6 +20,9 @@ import 'package:ytmusic_client/platform/app_paths.dart';
 import 'package:ytmusic_client/platform/file_settings_store.dart';
 import 'package:ytmusic_client/platform/media_controls_bridge.dart';
 import 'package:ytmusic_client/platform/secure_credential_store.dart';
+import 'package:ytmusic_client/platform/secure_scrobble_secret_store.dart';
+import 'package:ytmusic_client/platform/windows_discord_rpc_transport.dart';
+import 'package:ytmusic_client/platform/windows_global_hotkeys_bridge.dart';
 import 'package:ytmusic_client/platform/windows_google_sign_in_launcher.dart';
 import 'package:ytmusic_client/platform/windows_smtc_bridge.dart';
 import 'package:ytmusic_client/state/app_state.dart';
@@ -93,6 +96,13 @@ Future<Widget> _initialize(
     credentialStore: SecureCredentialStore(),
     googleSignInLauncher: Platform.isWindows
         ? const WindowsGoogleSignInLauncher()
+        : null,
+    discordRpcTransport: Platform.isWindows
+        ? const WindowsDiscordRpcTransport()
+        : null,
+    scrobbleSecretStore: SecureScrobbleSecretStore(),
+    globalHotkeysBridge: Platform.isWindows
+        ? WindowsGlobalHotkeysBridge()
         : null,
     settingsStore: settingsStore,
     audioEngine: MpvAudioEngine(),

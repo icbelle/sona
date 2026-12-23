@@ -50,6 +50,7 @@ import 'package:ytmusic_client/ui/widgets/interactive_seek_bar.dart';
 import 'package:ytmusic_client/ui/widgets/motion/notice_stack.dart';
 import 'package:ytmusic_client/ui/widgets/profile_avatar.dart';
 import 'package:ytmusic_client/ui/widgets/account_switcher_dialog.dart';
+import 'package:ytmusic_client/ui/widgets/performance_backdrop.dart';
 import 'package:ytmusic_client/ui/widgets/shore_backdrop.dart';
 import 'package:ytmusic_client/ui/widgets/sona_logo_mark.dart';
 import 'package:ytmusic_client/ui/widgets/player_buttons.dart';
@@ -236,7 +237,7 @@ final class _AppShellState extends State<AppShell>
   String? _lastAccountId;
   int _highlightedSuggestionIdx = -1;
 
-  String _filterQuery = '';
+  bool _hasSearchText = false;
   String? _linkBannerMessage;
   bool _linkBannerError = false;
   Timer? _linkBannerTimer;
@@ -308,6 +309,7 @@ final class _AppShellState extends State<AppShell>
           final q = entry.searchQuery?.trim() ?? '';
           if (q.isNotEmpty) {
             _searchController.text = q;
+            _hasSearchText = true;
             if (widget.appState.search.query != q) {
               unawaited(widget.appState.search.search(q));
             }
@@ -401,7 +403,7 @@ final class _AppShellState extends State<AppShell>
     _searchFocusNode.unfocus();
     _searchController.clear();
     setState(() {
-      _filterQuery = '';
+      _hasSearchText = false;
       if (id == null) {
         _nowPlayingOpen = false;
         _nowPlayingMounted = false;
@@ -644,10 +646,12 @@ final class _AppShellState extends State<AppShell>
       switch (entity) {
         case FeedTrack(:final track):
           _searchController.text = track.title;
+          setState(() => _hasSearchText = track.title.isNotEmpty);
           await widget.appState.queue.startRadio(track);
           return;
         case FeedArtist(:final browseId, :final name):
           _searchController.text = name;
+          setState(() => _hasSearchText = name.isNotEmpty);
           await widget.appState.library.openArtist(
             browseId: browseId.isNotEmpty ? browseId : null,
             artistName: name,
@@ -655,6 +659,7 @@ final class _AppShellState extends State<AppShell>
           return;
         case FeedAlbum(:final browseId, :final album, :final thumbnails):
           _searchController.text = album.name;
+          setState(() => _hasSearchText = album.name.isNotEmpty);
           _openPlaylist(
             LibraryPlaylist(
               browseId: browseId,
@@ -666,6 +671,7 @@ final class _AppShellState extends State<AppShell>
           return;
         case FeedPlaylist(:final browseId, :final title, :final thumbnails):
           _searchController.text = title;
+          setState(() => _hasSearchText = title.isNotEmpty);
           _openPlaylist(
             LibraryPlaylist(
               browseId: browseId,
@@ -831,6 +837,7 @@ final class _AppShellState extends State<AppShell>
 
   bool _onGlobalKeyEvent(KeyEvent event) {
     if (event is! KeyDownEvent) return false;
+    if (widget.appState.hotkeys.isRecordingSuspended) return false;
     if (AnalyticsAccountFilter.handlesKey(event.logicalKey)) return false;
     final key = event.logicalKey;
     final ctrlPressed = HardwareKeyboard.instance.isControlPressed;
@@ -879,7 +886,8 @@ final class _AppShellState extends State<AppShell>
           setState(() {});
           return true;
         }
-        if (key == LogicalKeyboardKey.enter &&
+        if ((key == LogicalKeyboardKey.enter ||
+                key == LogicalKeyboardKey.numpadEnter) &&
             _highlightedSuggestionIdx >= 0 &&
             _highlightedSuggestionIdx < suggestions.length) {
           final strings = AppStrings.ofCode(
@@ -1105,7 +1113,7 @@ final class _AppShellState extends State<AppShell>
     if (trimmed.isEmpty) {
       _linkBannerTimer?.cancel();
       setState(() {
-        _filterQuery = '';
+        _hasSearchText = false;
         _linkBannerMessage = null;
       });
       return;
@@ -1128,7 +1136,7 @@ final class _AppShellState extends State<AppShell>
             ? resolvedTitle
             : (parsed.videoId ?? parsed.playlistId ?? trimmed);
         setState(() {
-          _filterQuery = '';
+          _hasSearchText = false;
           _linkBannerMessage = strings.linkPlaying(displayLabel);
           _linkBannerError = false;
         });
@@ -1146,7 +1154,7 @@ final class _AppShellState extends State<AppShell>
     // Live YouTube Music global search via InnerTube /search
     _linkBannerTimer?.cancel();
     setState(() {
-      _filterQuery = '';
+      _hasSearchText = trimmed.isNotEmpty;
       _linkBannerMessage = null;
     });
     _pushHistoryEntry(
@@ -1231,20 +1239,20 @@ final class _AppShellState extends State<AppShell>
       _NavTab.home => HomeScreen(
         appState: widget.appState,
         strings: strings,
-        filterQuery: _filterQuery,
+        filterQuery: '',
         onOpenSettings: () => _selectTab(_NavTab.settings),
         onOpenNowPlaying: () => _openNowPlaying(NowPlayingTab.player),
       ),
       _NavTab.explore => ExploreScreen(
         appState: widget.appState,
         strings: strings,
-        filterQuery: _filterQuery,
+        filterQuery: '',
         onOpenPlaylist: _openPlaylist,
       ),
       _NavTab.library => LibraryScreen(
         appState: widget.appState,
         strings: strings,
-        filterQuery: _filterQuery,
+        filterQuery: '',
         onOpenPlaylist: _openPlaylist,
         onCreatePlaylist: () => _showCreatePlaylistDialog(strings),
         onOpenSettings: () => _selectTab(_NavTab.settings),
@@ -1252,7 +1260,7 @@ final class _AppShellState extends State<AppShell>
       _NavTab.playlist => PlaylistDetailScreen(
         appState: widget.appState,
         strings: strings,
-        filterQuery: _filterQuery,
+        filterQuery: '',
       ),
       _NavTab.artist => ArtistDetailScreen(
         appState: widget.appState,
@@ -1271,7 +1279,7 @@ final class _AppShellState extends State<AppShell>
       _NavTab.downloads => DownloadsScreen(
         appState: widget.appState,
         strings: strings,
-        filterQuery: _filterQuery,
+        filterQuery: '',
         onOpenNowPlaying: () => _openNowPlaying(NowPlayingTab.player),
       ),
       _NavTab.analytics => AnalyticsScreen(
@@ -1454,6 +1462,101 @@ final class _AppShellState extends State<AppShell>
   // Desktop 3-Column Floating-Panel Shell (>= 900px)
   // ---------------------------------------------------------------------------
 
+  Widget _buildDesktopWorkspaceBackdrop({
+    required BuildContext context,
+    required AppPaletteColors palette,
+    required Widget child,
+  }) {
+    if (SharedShoreScope.isOuterShoreActive(context)) {
+      return child;
+    }
+
+    final app = widget.appState;
+    final pbSnap = app.playback.snapshot;
+    final reducedMotion =
+        app.settings.reducedMotion || MediaQuery.disableAnimationsOf(context);
+    final isHome = _activeTab == _NavTab.home;
+
+    // Lightweight static dynamic-theme ambient wash used when Shore is off,
+    // reduced motion is active, or on non-Home tabs so the transparent right
+    // sidebar and frameless Lyrics preview still float over Sona's live theme.
+    Widget ambientGradient(Widget content) => Stack(
+      key: const ValueKey('desktop-ambient-backdrop'),
+      fit: StackFit.expand,
+      children: [
+        RepaintBoundary(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: const Alignment(0.55, 0.35),
+                radius: 1.35,
+                colors: [
+                  Color.alphaBlend(
+                    palette.accent.withValues(alpha: 0.16),
+                    palette.darkSurface,
+                  ),
+                  Color.alphaBlend(
+                    palette.dominant.withValues(alpha: 0.20),
+                    AppColors.panelDeep,
+                  ),
+                  AppColors.bg,
+                ],
+              ),
+            ),
+          ),
+        ),
+        content,
+      ],
+    );
+
+    if (isHome) {
+      if (app.settings.performanceMode) {
+        return SharedShoreScope(
+          outerShoreActive: true,
+          child: PerformanceBackdrop(palette: palette, child: child),
+        );
+      }
+      if (!reducedMotion) {
+        return SharedShoreScope(
+          outerShoreActive: true,
+          child: ValueListenableBuilder<bool>(
+            valueListenable: app.settings.liveBackdrop,
+            child: child,
+            builder: (_, enabled, content) => ShoreBackdrop(
+              enabled: enabled,
+              palette: app.palette.palette,
+              isPlaying: pbSnap.phase == PlaybackPhase.playing,
+              hasTrack: pbSnap.track != null,
+              reducedMotion: reducedMotion,
+              fallback: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: const Alignment(0.55, 0.35),
+                    radius: 1.35,
+                    colors: [
+                      Color.alphaBlend(
+                        palette.accent.withValues(alpha: 0.16),
+                        palette.darkSurface,
+                      ),
+                      Color.alphaBlend(
+                        palette.dominant.withValues(alpha: 0.20),
+                        AppColors.panelDeep,
+                      ),
+                      AppColors.bg,
+                    ],
+                  ),
+                ),
+              ),
+              child: content!,
+            ),
+          ),
+        );
+      }
+    }
+
+    return ambientGradient(child);
+  }
+
   Widget _buildDesktopShell(
     BuildContext context,
     AppStrings strings,
@@ -1467,85 +1570,91 @@ final class _AppShellState extends State<AppShell>
         Expanded(
           child: TickerMode(
             enabled: !_isNowPlayingFullyOpen,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-              child: Row(
-                children: [
-                  // 1. Collapsible Left Sidebar (236px expanded <-> 72px compact rail) on refined obsidian panel
-                  AnimatedContainer(
-                    duration: widget.appState.settings.reduceVisualMotion
-                        ? Duration.zero
-                        : const Duration(milliseconds: 240),
-                    curve: Curves.easeOutCubic,
-                    width: _sidebarExpanded ? 236 : 72,
-                    child: _FloatingPanel(
-                      color: AppColors.panel,
-                      child: _DesktopSidebar(
-                        key: const ValueKey('desktop-sidebar'),
-                        appState: widget.appState,
-                        strings: strings,
-                        selected: _activeTab,
-                        expanded: _sidebarExpanded,
-                        accentColor: palette.accent,
-                        onToggleExpand: () => setState(
-                          () => _sidebarExpanded = !_sidebarExpanded,
-                        ),
-                        onSelect: _selectTab,
-                        onOpenPlaylist: _openPlaylist,
-                        onCreatePlaylist: () =>
-                            _showCreatePlaylistDialog(strings),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-
-                  // 2. Center Main Panel (pure #000000 canvas with clean top bar)
-                  Expanded(
-                    child: _FloatingPanel(
-                      color:
-                          SharedShoreScope.isOuterShoreActive(context) &&
-                              _activeTab == _NavTab.home
-                          ? Colors.transparent
-                          : AppColors.bg,
-                      child: Column(
-                        children: [
-                          _buildTopBar(
-                            context,
-                            strings,
-                            palette,
-                            compact: false,
-                          ),
-                          AppUpdateBanner(
-                            updates: widget.appState.updates,
-                            strings: strings,
-                          ),
-                          Expanded(child: _buildActiveScreen(strings)),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                  QueueCurtain(
-                    open: showQueue,
-                    accent: palette.accent,
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 8),
+            child: _buildDesktopWorkspaceBackdrop(
+              context: context,
+              palette: palette,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                child: Row(
+                  children: [
+                    // 1. Collapsible Left Sidebar (236px expanded <-> 72px compact rail) on refined obsidian panel
+                    AnimatedContainer(
+                      duration: widget.appState.settings.reduceVisualMotion
+                          ? Duration.zero
+                          : const Duration(milliseconds: 240),
+                      curve: Curves.easeOutCubic,
+                      width: _sidebarExpanded ? 236 : 72,
                       child: _FloatingPanel(
-                        width: 340,
-                        child: QueueDrawerContent(
-                          onLyrics: () => _openNowPlaying(NowPlayingTab.lyrics),
+                        color: AppColors.panel,
+                        child: _DesktopSidebar(
+                          key: const ValueKey('desktop-sidebar'),
                           appState: widget.appState,
                           strings: strings,
+                          selected: _activeTab,
+                          expanded: _sidebarExpanded,
                           accentColor: palette.accent,
-                          onClose: () =>
-                              setState(() => _queueDrawerOpen = false),
-                          onOpenNowPlaying: () =>
-                              _openNowPlaying(NowPlayingTab.upNext),
+                          onToggleExpand: () => setState(
+                            () => _sidebarExpanded = !_sidebarExpanded,
+                          ),
+                          onSelect: _selectTab,
+                          onOpenPlaylist: _openPlaylist,
+                          onCreatePlaylist: () =>
+                              _showCreatePlaylistDialog(strings),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+
+                    // 2. Center Main Panel (transparent on Home so shared backdrop spans continuously)
+                    Expanded(
+                      child: _FloatingPanel(
+                        color: _activeTab == _NavTab.home
+                            ? Colors.transparent
+                            : AppColors.bg,
+                        child: Column(
+                          children: [
+                            _buildTopBar(
+                              context,
+                              strings,
+                              palette,
+                              compact: false,
+                            ),
+                            AppUpdateBanner(
+                              updates: widget.appState.updates,
+                              strings: strings,
+                            ),
+                            Expanded(child: _buildActiveScreen(strings)),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    // 3. Right Sidebar (transparent container so app background shows through Lyrics preview)
+                    QueueCurtain(
+                      open: showQueue,
+                      accent: palette.accent,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: _FloatingPanel(
+                          key: const ValueKey('desktop-queue-panel'),
+                          width: 340,
+                          color: Colors.transparent,
+                          child: QueueDrawerContent(
+                            onLyrics: () =>
+                                _openNowPlaying(NowPlayingTab.lyrics),
+                            appState: widget.appState,
+                            strings: strings,
+                            accentColor: palette.accent,
+                            onClose: () =>
+                                setState(() => _queueDrawerOpen = false),
+                            onOpenNowPlaying: () =>
+                                _openNowPlaying(NowPlayingTab.upNext),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1710,6 +1819,7 @@ final class _AppShellState extends State<AppShell>
                             key: const Key('global-search'),
                             controller: _searchController,
                             focusNode: _searchFocusNode,
+                            textInputAction: TextInputAction.search,
                             onTap: () {
                               if (!_suggestionsVisible) {
                                 _showSuggestionsOverlay();
@@ -1719,12 +1829,19 @@ final class _AppShellState extends State<AppShell>
                               }
                             },
                             onChanged: (value) {
-                              setState(() {
-                                _filterQuery = value.trim();
-                                if (_filterQuery.isEmpty) {
-                                  _linkBannerMessage = null;
-                                }
-                              });
+                              final hasText = value.isNotEmpty;
+                              final shouldClearBanner =
+                                  value.trim().isEmpty &&
+                                  _linkBannerMessage != null;
+                              if (hasText != _hasSearchText ||
+                                  shouldClearBanner) {
+                                setState(() {
+                                  _hasSearchText = hasText;
+                                  if (shouldClearBanner) {
+                                    _linkBannerMessage = null;
+                                  }
+                                });
+                              }
 
                               _highlightedSuggestionIdx = -1;
                               _suggestionDebounce?.cancel();
@@ -1767,7 +1884,7 @@ final class _AppShellState extends State<AppShell>
                                         _searchController.clear();
                                         _linkBannerTimer?.cancel();
                                         setState(() {
-                                          _filterQuery = '';
+                                          _hasSearchText = false;
                                           _linkBannerMessage = null;
                                         });
                                         if (_searchFocusNode.hasFocus) {
@@ -2007,6 +2124,7 @@ final class _TopCircleIconBtnState extends State<_TopCircleIconBtn> {
 
 final class _FloatingPanel extends StatelessWidget {
   const _FloatingPanel({
+    super.key,
     required this.child,
     this.width,
     this.color = AppColors.panel,

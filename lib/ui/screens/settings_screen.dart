@@ -21,6 +21,7 @@ import 'package:ytmusic_client/ui/theme/app_theme.dart';
 import 'package:ytmusic_client/ui/theme/sona_icons.dart';
 import 'package:ytmusic_client/ui/widgets/app_controls.dart';
 import 'package:ytmusic_client/ui/widgets/feedback_dialog.dart';
+import 'package:ytmusic_client/ui/widgets/global_hotkeys_card.dart';
 import 'package:ytmusic_client/ui/widgets/profile_avatar.dart';
 import 'package:ytmusic_client/ui/widgets/sona_select_menu.dart';
 import 'package:ytmusic_client/ui/widgets/status_pill.dart';
@@ -49,6 +50,11 @@ final class _SettingsScreenState extends State<SettingsScreen> {
   final LayerLink _fallbackGuideLink = LayerLink();
   final TextEditingController _profileNameController = TextEditingController();
   final TextEditingController _profileAvatarController =
+      TextEditingController();
+  final TextEditingController _discordAppIdController = TextEditingController();
+  final TextEditingController _listenBrainzTokenController =
+      TextEditingController();
+  final TextEditingController _listenBrainzBaseUrlController =
       TextEditingController();
 
   String? _statusMessage;
@@ -88,6 +94,10 @@ final class _SettingsScreenState extends State<SettingsScreen> {
     _profileControllersSynced = true;
     _profileNameController.text = settings.customDisplayName ?? '';
     _profileAvatarController.text = settings.customAvatarPath ?? '';
+    _discordAppIdController.text =
+        settings.discordRpcSettings.customApplicationId;
+    final scrobbleStatus = widget.appState.scrobble.status;
+    _listenBrainzBaseUrlController.text = scrobbleStatus.listenBrainzBaseUrl;
   }
 
   @override
@@ -95,6 +105,9 @@ final class _SettingsScreenState extends State<SettingsScreen> {
     widget.appState.settings.removeListener(_onSettingsAccountChanged);
     _profileNameController.dispose();
     _profileAvatarController.dispose();
+    _discordAppIdController.dispose();
+    _listenBrainzTokenController.dispose();
+    _listenBrainzBaseUrlController.dispose();
     super.dispose();
   }
 
@@ -140,6 +153,9 @@ final class _SettingsScreenState extends State<SettingsScreen> {
       animation: Listenable.merge([
         app.settings,
         app.feedback,
+        app.discordRpc,
+        app.scrobble,
+        app.hotkeys,
         app.playback.transport,
         app.sync,
         app.palette,
@@ -234,12 +250,351 @@ final class _SettingsScreenState extends State<SettingsScreen> {
               _buildAudioDevicesCard(app, strings, palette, pb),
             ],
             const SizedBox(height: 16),
+            GlobalHotkeysCard(
+              hotkeys: app.hotkeys,
+              strings: strings,
+              accentColor: palette.accent,
+              onStatus: _showStatus,
+            ),
+            const SizedBox(height: 16),
+            _buildDiscordRpcCard(app, strings, palette),
+            const SizedBox(height: 16),
+            _buildScrobblingCard(app, strings, palette),
+            const SizedBox(height: 16),
             _buildUpdatesCard(app.updates, strings),
             const SizedBox(height: 16),
             _buildFeedbackCard(app, strings, palette),
           ],
         );
       },
+    );
+  }
+
+  Widget _buildDiscordRpcCard(
+    AppState app,
+    AppStrings strings,
+    AppPaletteColors palette,
+  ) {
+    final rpcSettings = app.settings.discordRpcSettings;
+    final rpcState = app.discordRpc;
+    return Container(
+      key: const Key('settings_discord_rpc_card'),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            strings.discordRpcTitle,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            strings.discordRpcSubtitle,
+            style: const TextStyle(fontSize: 13, color: AppColors.textMuted),
+          ),
+          const SizedBox(height: 8),
+          _SettingsRow(
+            topDivider: false,
+            title: strings.discordRpcEnableTitle,
+            subtitle: strings.discordRpcEnableSubtitle,
+            trailing: AppToggle(
+              key: const Key('settings_discord_rpc_toggle'),
+              value: rpcSettings.enabled,
+              accentColor: palette.accent,
+              semanticLabel: strings.discordRpcEnableTitle,
+              onChanged: (value) => unawaited(
+                app.settings.updateDiscordRpcSettings(enabled: value),
+              ),
+            ),
+          ),
+          _SettingsRow(
+            title: strings.discordRpcShowPausedTitle,
+            subtitle: strings.discordRpcShowPausedSubtitle,
+            trailing: AppToggle(
+              key: const Key('settings_discord_rpc_paused_toggle'),
+              value: rpcSettings.showWhenPaused,
+              accentColor: palette.accent,
+              semanticLabel: strings.discordRpcShowPausedTitle,
+              onChanged: (value) => unawaited(
+                app.settings.updateDiscordRpcSettings(showWhenPaused: value),
+              ),
+            ),
+          ),
+          _SettingsRow(
+            title: strings.discordRpcListenButtonTitle,
+            subtitle: strings.discordRpcListenButtonSubtitle,
+            trailing: AppToggle(
+              key: const Key('settings_discord_rpc_button_toggle'),
+              value: rpcSettings.showListenButton,
+              accentColor: palette.accent,
+              semanticLabel: strings.discordRpcListenButtonTitle,
+              onChanged: (value) => unawaited(
+                app.settings.updateDiscordRpcSettings(showListenButton: value),
+              ),
+            ),
+          ),
+          if (!rpcState.isConfigured)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 10),
+              child: Text(
+                strings.discordRpcUnconfiguredNote,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textMuted,
+                ),
+              ),
+            ),
+          if (!rpcState.hasBundledAppId) ...[
+            const SizedBox(height: 6),
+            Text(
+              strings.discordRpcAppIdLabel,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('settings_discord_app_id_field'),
+                    controller: _discordAppIdController,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textPrimary,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: strings.discordRpcAppIdHint,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  key: const Key('settings_discord_app_id_save'),
+                  onPressed: () async {
+                    await app.settings.updateDiscordRpcSettings(
+                      customApplicationId: _discordAppIdController.text.trim(),
+                    );
+                    if (mounted) _showStatus(strings.discordRpcAppIdSaved);
+                  },
+                  child: Text(strings.discordRpcAppIdSave),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildScrobblingCard(
+    AppState app,
+    AppStrings strings,
+    AppPaletteColors palette,
+  ) {
+    final st = app.scrobble.status;
+    return Container(
+      key: const Key('settings_scrobbling_card'),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                strings.scrobblingTitle,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              if (st.pendingQueueCount > 0)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    StatusPill(
+                      label: strings.scrobblePendingQueue(st.pendingQueueCount),
+                      color: Colors.amber,
+                      filled: true,
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton(
+                      key: const Key('settings_scrobble_flush_button'),
+                      onPressed: st.busy
+                          ? null
+                          : () async {
+                              final count = await app.scrobble
+                                  .flushPendingQueue();
+                              if (mounted) {
+                                _showStatus(
+                                  strings.scrobbleFlushedToast(count),
+                                );
+                              }
+                            },
+                      child: Text(strings.scrobbleFlushNow),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            strings.scrobblingSubtitle,
+            style: const TextStyle(fontSize: 13, color: AppColors.textMuted),
+          ),
+          const SizedBox(height: 14),
+          const Divider(height: 1, color: AppColors.border),
+          const SizedBox(height: 14),
+
+          // ListenBrainz
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                strings.listenBrainzTitle,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              StatusPill(
+                label:
+                    st.listenBrainzConnected && st.listenBrainzUsername != null
+                    ? strings.scrobbleConnectedAs(st.listenBrainzUsername!)
+                    : strings.scrobbleNotConnected,
+                color: st.listenBrainzConnected
+                    ? AppColors.statusGreen
+                    : AppColors.textDim,
+                filled: st.listenBrainzConnected,
+              ),
+            ],
+          ),
+          _SettingsRow(
+            topDivider: false,
+            title: strings.listenBrainzEnableTitle,
+            subtitle: strings.listenBrainzEnableSubtitle,
+            trailing: AppToggle(
+              key: const Key('settings_listenbrainz_toggle'),
+              value: st.listenBrainzEnabled,
+              accentColor: palette.accent,
+              semanticLabel: strings.listenBrainzEnableTitle,
+              onChanged: st.listenBrainzConnected
+                  ? (v) => unawaited(app.scrobble.setListenBrainzEnabled(v))
+                  : null,
+            ),
+          ),
+          if (!st.listenBrainzConnected) ...[
+            TextField(
+              key: const Key('settings_listenbrainz_token_field'),
+              controller: _listenBrainzTokenController,
+              obscureText: true,
+              style: const TextStyle(
+                fontSize: 13,
+                color: AppColors.textPrimary,
+              ),
+              decoration: InputDecoration(
+                labelText: strings.listenBrainzTokenLabel,
+                hintText: strings.listenBrainzTokenHint,
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(
+                  width: 240,
+                  child: TextField(
+                    key: const Key('settings_listenbrainz_url_field'),
+                    controller: _listenBrainzBaseUrlController,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textPrimary,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: strings.listenBrainzBaseUrlLabel,
+                      hintText: kDefaultListenBrainzBaseUrl,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                    ),
+                  ),
+                ),
+                FilledButton(
+                  key: const Key('settings_listenbrainz_connect_button'),
+                  onPressed: st.busy
+                      ? null
+                      : () async {
+                          final res = await app.scrobble.connectListenBrainz(
+                            token: _listenBrainzTokenController.text,
+                            baseUrl: _listenBrainzBaseUrlController.text,
+                          );
+                          if (!mounted) return;
+                          if (res case CommandSuccess<String>(:final value)) {
+                            _listenBrainzTokenController.clear();
+                            _showStatus(
+                              strings.listenBrainzConnectedToast(value!),
+                            );
+                          } else if (res case CommandFailure(:final failure)) {
+                            _showStatus(failure.userMessage, isError: true);
+                          }
+                        },
+                  child: Text(strings.listenBrainzConnect),
+                ),
+              ],
+            ),
+          ] else
+            OutlinedButton(
+              key: const Key('settings_listenbrainz_disconnect_button'),
+              onPressed: st.busy
+                  ? null
+                  : () async {
+                      await app.scrobble.disconnectListenBrainz();
+                      if (mounted) {
+                        _showStatus(strings.listenBrainzDisconnectedToast);
+                      }
+                    },
+              child: Text(strings.listenBrainzDisconnect),
+            ),
+        ],
+      ),
     );
   }
 
@@ -678,6 +1033,17 @@ final class _SettingsScreenState extends State<SettingsScreen> {
               accentColor: palette.accent,
               semanticLabel: strings.loudnessTitle,
               onChanged: settings.setLoudnessNormalization,
+            ),
+          ),
+          _SettingsRow(
+            title: strings.smoothPauseFadeTitle,
+            subtitle: strings.smoothPauseFadeSubtitle,
+            trailing: AppToggle(
+              key: const Key('settings_smooth_pause_fade_toggle'),
+              value: settings.smoothPauseFadeEnabled,
+              accentColor: palette.accent,
+              semanticLabel: strings.smoothPauseFadeTitle,
+              onChanged: settings.setSmoothPauseFadeEnabled,
             ),
           ),
 

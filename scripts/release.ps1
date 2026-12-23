@@ -853,6 +853,141 @@ function Build-HybridPatchArtifacts {
   }
 }
 
+function Build-WinGetManifests {
+  param(
+    [PSCustomObject]$Target,
+    [string]$DistDir,
+    [string]$InstallerName,
+    [string]$Sha256Upper
+  )
+
+  $schemaVersion = '1.9.0'
+  $pkgId = 'icbelle.Sona'
+  $manifestDir = Join-Path $DistDir ("winget\manifests\i\icbelle\Sona\$($Target.Version)")
+  $null = New-Item -ItemType Directory -Path $manifestDir -Force
+
+  $installerUrl = "https://github.com/icbelle/sona/releases/download/$($Target.Tag)/$InstallerName"
+  $releaseNotesUrl = "https://github.com/icbelle/sona/releases/tag/$($Target.Tag)"
+
+  $versionYaml = @"
+# Created using scripts/release.ps1
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.version.$schemaVersion.schema.json
+
+PackageIdentifier: $pkgId
+PackageVersion: $($Target.Version)
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: $schemaVersion
+"@
+
+  $installerYaml = @"
+# Created using scripts/release.ps1
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.installer.$schemaVersion.schema.json
+
+PackageIdentifier: $pkgId
+PackageVersion: $($Target.Version)
+Platform:
+- Windows.Desktop
+MinimumOSVersion: 10.0.19041.0
+InstallerType: exe
+Scope: user
+InstallModes:
+- interactive
+- silent
+InstallerSwitches:
+  Silent: /VERYSILENT /CLOSEAPPLICATIONS
+  SilentWithProgress: /SILENT /CLOSEAPPLICATIONS
+  Upgrade: /VERYSILENT /CLOSEAPPLICATIONS
+UpgradeBehavior: install
+AppsAndFeaturesEntries:
+- DisplayName: Sona
+  Publisher: Sona
+  DisplayVersion: $($Target.Version)
+  InstallerType: exe
+Installers:
+- Architecture: x64
+  InstallerUrl: $installerUrl
+  InstallerSha256: $Sha256Upper
+ManifestType: installer
+ManifestVersion: $schemaVersion
+"@
+
+  $localeYaml = @"
+# Created using scripts/release.ps1
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.defaultLocale.$schemaVersion.schema.json
+
+PackageIdentifier: $pkgId
+PackageVersion: $($Target.Version)
+PackageLocale: en-US
+Publisher: icbelle
+PublisherUrl: https://github.com/icbelle/sona
+PublisherSupportUrl: https://github.com/icbelle/sona/issues
+PackageName: Sona
+PackageUrl: https://github.com/icbelle/sona
+License: GPL-3.0-only
+LicenseUrl: https://github.com/icbelle/sona/blob/main/LICENSE
+ShortDescription: Native Windows desktop client for YouTube Music with gapless playback, synced lyrics, 10-band EQ, Discord RPC, and scrobbling.
+Tags:
+- music
+- youtube-music
+- audio-player
+- media-player
+- lyrics
+- equalizer
+- scrobbling
+ReleaseNotesUrl: $releaseNotesUrl
+ManifestType: defaultLocale
+ManifestVersion: $schemaVersion
+"@
+
+  $versionFile = Join-Path $manifestDir "$pkgId.yaml"
+  $installerFile = Join-Path $manifestDir "$pkgId.installer.yaml"
+  $localeFile = Join-Path $manifestDir "$pkgId.locale.en-US.yaml"
+
+  Write-Utf8NoBom -Path $versionFile -Content ($versionYaml.Replace("`r`n", "`n").TrimEnd() + "`n")
+  Write-Utf8NoBom -Path $installerFile -Content ($installerYaml.Replace("`r`n", "`n").TrimEnd() + "`n")
+  Write-Utf8NoBom -Path $localeFile -Content ($localeYaml.Replace("`r`n", "`n").TrimEnd() + "`n")
+
+  return [PSCustomObject]@{
+    ManifestDir   = $manifestDir
+    VersionFile   = $versionFile
+    InstallerFile = $installerFile
+    LocaleFile    = $localeFile
+    SchemaVersion = $schemaVersion
+  }
+}
+
+function Invoke-WinGetManifestValidation {
+  param(
+    [string]$ManifestDir,
+    [switch]$FatalOnError
+  )
+
+  $wingetCmd = Get-Command winget -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $wingetCmd) {
+    Write-CheckLine -Status 'WARN' -Label 'winget validate' -Detail 'winget CLI not found on PATH; skipping local schema validation.'
+    return $true
+  }
+
+  $prevPref = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $validateOut = @(& $wingetCmd.Source validate --manifest $ManifestDir 2>&1)
+  $validateExit = $LASTEXITCODE
+  $ErrorActionPreference = $prevPref
+
+  if ($validateExit -eq 0) {
+    Write-CheckLine -Status 'PASS' -Label 'winget validate' -Detail "Manifests valid ($ManifestDir)"
+    return $true
+  }
+
+  $joined = ($validateOut | ForEach-Object { $_.ToString() }) -join ' | '
+  Write-CheckLine -Status 'FAIL' -Label 'winget validate' -Detail $joined
+  if ($FatalOnError) {
+    throw "winget validate failed with exit code ${validateExit}: $joined"
+  }
+  return $false
+}
+
 Push-Location -LiteralPath $repoRoot
 try {
   $pubspecPath = Join-Path $repoRoot 'pubspec.yaml'
@@ -1086,6 +1221,20 @@ try {
     $draftFlag = if ($Publish) { '' } else { ' --draft' }
     $preFlag = if ($target.IsPre) { ' --prerelease' } else { '' }
     Write-Host "  9. gh release create $($target.Tag) `"$installerPath`" `"$checksumPath`" `"$patchZipPath`" `"$patchChecksumPath`" `"$manifestPath`" --title `"Sona $($target.Tag)`" --notes-file `"$combinedNotesPath`"$draftFlag$preFlag"
+    Write-Host "  10. Generate & validate WinGet manifests under dist\winget\manifests\i\icbelle\Sona\$($target.Version)\"
+
+    $dryWingetSha = '0' * 64
+    if (Test-Path -LiteralPath $installerPath -PathType Leaf) {
+      $dryWingetSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $installerPath).Hash.ToUpperInvariant()
+    }
+    Write-Step 'DRY-RUN WinGet Manifest Generation (into gitignored dist\winget\)'
+    $dryWinget = Build-WinGetManifests `
+      -Target $target `
+      -DistDir $distDir `
+      -InstallerName $installerName `
+      -Sha256Upper $dryWingetSha
+    Write-CheckLine -Status 'PASS' -Label 'WinGet manifests' -Detail "$($dryWinget.ManifestDir) (schema $($dryWinget.SchemaVersion))"
+    $null = Invoke-WinGetManifestValidation -ManifestDir $dryWinget.ManifestDir -FatalOnError
 
     $dryPatchResult = $null
     $dryUpdaterExe = Join-Path $releaseDir 'sona_updater.exe'
@@ -1240,6 +1389,15 @@ try {
   Write-Host "  Patch SHA : $($patchResult.PatchSha256Upper)"
   Write-Host "  Manifest  : $($patchResult.ManifestPath)"
 
+  Write-Step 'Generating & validating WinGet manifests'
+  $wingetResult = Build-WinGetManifests `
+    -Target $target `
+    -DistDir $distDir `
+    -InstallerName $installerName `
+    -Sha256Upper $sha256Upper
+  Write-Host "  WinGet Dir: $($wingetResult.ManifestDir)"
+  $null = Invoke-WinGetManifestValidation -ManifestDir $wingetResult.ManifestDir -FatalOnError
+
   # ---------------------------------------------------------------------------
   # 7. Automated VirusTotal API v3 scan
   # ---------------------------------------------------------------------------
@@ -1376,6 +1534,7 @@ try {
   Write-Host (Format-Inv '  Fast Patch     : {0} ({1:N2} MiB)' @($patchResult.PatchZipPath, ($patchResult.PatchSizeBytes / 1MB)))
   Write-Host "  Patch SHA-256  : $($patchResult.PatchSha256Upper)"
   Write-Host "  Manifest       : $($patchResult.ManifestPath)"
+  Write-Host "  WinGet Dir     : $($wingetResult.ManifestDir)"
   Write-Host "  VirusTotal     : $($vtResult.Score) ($($vtResult.Suspicious) suspicious)"
   Write-Host "  VT Report URL  : $($vtResult.ReportUrl)"
 }

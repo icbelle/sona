@@ -686,4 +686,89 @@ final class AppStrings {
   // First-launch and signed-out screen
   String get signInTitle => 'Sign In';
   String get continueWithGoogle => 'Continue with Google';
+
+  // Phase 1: Smooth pause/resume fade
+  String get smoothPauseFadeTitle => 'Smooth pause/resume fade';
+  String get smoothPauseFadeSubtitle =>
+      'Gently fades audio volume over 150 ms when pausing or resuming playback.';
+
+  // Phase 2: Discord Rich Presence
+  String get discordRpcTitle => 'Discord Rich Presence';
+  String get discordRpcSubtitle =>
+      'Display what you are listening to on your Discord profile via local IPC.';
+  String get discordRpcEnableTitle => 'Enable Discord Rich Presence';
+  String get discordRpcEnableSubtitle =>
+      'Shows live track title, artist, album art, and elapsed time while Discord is open.';
+  String get discordRpcShowPausedTitle => 'Show while paused';
+  String get discordRpcShowPausedSubtitle =>
+      'Keep your current track visible with a Paused badge instead of clearing presence.';
+  String get discordRpcListenButtonTitle =>
+      'Show "Listen on YouTube Music" button';
+  String get discordRpcListenButtonSubtitle =>
+      'Attach a direct link button to the currently playing YouTube Music track.';
+  String get discordRpcAppIdLabel =>
+      'Discord Application ID (optional override)';
+  String get discordRpcAppIdHint => 'e.g. 1234567890123456789';
+  String get discordRpcAppIdSave => 'Save App ID';
+  String get discordRpcAppIdSaved => 'Discord Application ID saved.';
+  String get discordRpcUnconfiguredNote =>
+      'No Discord Application ID is bundled in this build. Enter your own Application ID from the Discord Developer Portal to enable Rich Presence.';
+
+  // Phase 3: ListenBrainz Scrobbling
+  String get scrobblingTitle => 'Integrations & Scrobbling';
+  String get scrobblingSubtitle =>
+      'Scrobble played tracks to ListenBrainz per profile with offline retry queuing.';
+  String get listenBrainzTitle => 'ListenBrainz';
+  String get listenBrainzEnableTitle => 'Enable ListenBrainz scrobbling';
+  String get listenBrainzEnableSubtitle =>
+      'Submit playing_now and completed listens to ListenBrainz or a compatible server.';
+  String get listenBrainzTokenLabel => 'ListenBrainz User Token';
+  String get listenBrainzTokenHint => 'Paste your ListenBrainz user token';
+  String get listenBrainzBaseUrlLabel => 'API Server URL (optional)';
+  String get listenBrainzConnect => 'Verify & Connect';
+  String get listenBrainzDisconnect => 'Disconnect';
+  String listenBrainzConnectedToast(String user) =>
+      'Connected ListenBrainz as $user.';
+  String get listenBrainzDisconnectedToast => 'Disconnected ListenBrainz.';
+  String scrobbleConnectedAs(String user) => 'Connected as $user';
+  String get scrobbleNotConnected => 'Not connected';
+  String scrobblePendingQueue(int count) => count == 1
+      ? '1 offline scrobble queued'
+      : '$count offline scrobbles queued';
+  String get scrobbleFlushNow => 'Retry now';
+  String scrobbleFlushedToast(int count) => count == 1
+      ? 'Submitted 1 queued scrobble.'
+      : 'Submitted $count queued scrobbles.';
+
+  // Phase 4: Global Hotkeys
+  String get globalHotkeysTitle => 'Global Hotkeys';
+  String get globalHotkeysSubtitle =>
+      'Control Sona while unfocused or inside fullscreen apps using native Windows hotkeys.';
+  String get globalHotkeysEnableTitle => 'Enable global hotkeys';
+  String get globalHotkeysEnableSubtitle =>
+      'Registers the shortcuts below system-wide with Windows.';
+  String get globalHotkeysReset => 'Reset to defaults';
+  String get globalHotkeysResetToast => 'Global hotkeys reset to defaults.';
+  String get globalHotkeysNotSet => 'Not set';
+  String get globalHotkeysPressPrompt => 'Press shortcut (Esc to cancel)';
+  String get globalHotkeysClearTooltip => 'Unbind shortcut';
+  String get globalHotkeysNeedsModifier =>
+      'Include Ctrl, Alt, Shift, or Win (or use a Function or Media key).';
+  String get globalHotkeysUnsupportedKey =>
+      'This key cannot be used as a Windows global hotkey.';
+  String globalHotkeysDuplicateConflict(String others) =>
+      'Duplicate shortcut: also assigned to $others.';
+  String get globalHotkeysOsConflict =>
+      'Could not register: already claimed by Windows or another app.';
+  String globalHotkeysActionLabel(String storageKey) => switch (storageKey) {
+    'playPause' => 'Play / Pause',
+    'nextTrack' => 'Next track',
+    'previousTrack' => 'Previous track',
+    'volumeUp' => 'Volume up',
+    'volumeDown' => 'Volume down',
+    'muteToggle' => 'Mute / Unmute',
+    'likeToggle' => 'Like / Unlike track',
+    'toggleWindow' => 'Show / Hide Sona window',
+    _ => storageKey,
+  };
 }

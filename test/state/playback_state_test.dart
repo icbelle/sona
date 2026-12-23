@@ -1334,4 +1334,205 @@ void main() {
     );
     expect(app.playback.snapshot.videoHttpHeaders, isEmpty);
   });
+
+  test('smooth pause/resume fade ramps engine volume without mutating logical volume, cancels on rapid toggle, and restores on track switch or recreate', () async {
+    final engine = FakeAudioEngine();
+    final settingsStore = InMemorySettingsStore();
+    final mockHttp = MockClient((req) async {
+      if (req.url.path.endsWith('/player')) {
+        final vid =
+            (jsonDecode(req.body) as Map<String, dynamic>)['videoId'] as String;
+        return http.Response(
+          jsonEncode(
+            _playerResponseJson(
+              vid,
+              streamUrl: 'https://rr1.googlevideo.com/videoplayback?id=$vid',
+            ),
+          ),
+          200,
+          headers: jsonHeaders,
+        );
+      }
+      return http.Response('', 206);
+    });
+
+    final app = AppState(
+      uiMode: UiMode.debug,
+      config: AppConfig(playerIdentity: ClientIdentities.webRemix),
+      credentialStore: InMemoryCredentialStore(),
+      settingsStore: settingsStore,
+      httpClient: mockHttp,
+      audioEngine: engine,
+    );
+    await app.init();
+    addTearDown(app.dispose);
+
+    expect(app.settings.smoothPauseFadeEnabled, isTrue);
+    await app.playback.setVolume(0.8);
+    expect(app.playback.snapshot.volume, closeTo(0.8, 1e-6));
+
+    await app.playback.play(
+      const Track(
+        videoId: 'fade_1',
+        title: 'Fade Track 1',
+        duration: Duration(minutes: 3),
+      ),
+      origin: QueueOrigin.home,
+    );
+    engine.controlEvents.clear();
+    engine.volumeHistory.clear();
+
+    // 1. Pause fades engine volume smoothly down to 0.0 BEFORE pause(), while UI logical volume stays 0.80.
+    await app.playback.pause();
+    expect(app.playback.snapshot.phase, PlaybackPhase.paused);
+    expect(app.playback.snapshot.volume, closeTo(0.8, 1e-6));
+    expect(app.settings.localVolume, closeTo(0.8, 1e-6));
+    expect(engine.volume, closeTo(0.0, 1e-6));
+    expect(engine.pauseCalls, 1);
+    final pauseIdx = engine.controlEvents.indexOf('pause');
+    expect(pauseIdx, greaterThan(1));
+    expect(engine.controlEvents[pauseIdx - 1], 'vol:0.00');
+
+    // 2. Resume starts from 0.0, issues play(), and ramps smoothly back up to 0.80.
+    engine.controlEvents.clear();
+    await app.playback.resume();
+    expect(app.playback.snapshot.phase, PlaybackPhase.playing);
+    expect(app.playback.snapshot.volume, closeTo(0.8, 1e-6));
+    expect(engine.volume, closeTo(0.8, 1e-6));
+    final playIdx = engine.controlEvents.indexOf('play');
+    expect(playIdx, greaterThan(0));
+    expect(engine.controlEvents[playIdx - 1], 'vol:0.00');
+    expect(engine.controlEvents.last, 'vol:0.80');
+
+    // 3. Rapid play/pause toggle mid-fade cancels pause cleanly without issuing engine.pause().
+    final pausesBeforeRapid = engine.pauseCalls;
+    final pendingPause = app.playback.togglePlayPause();
+    await Future<void>.delayed(const Duration(milliseconds: 35));
+    await app.playback.togglePlayPause();
+    await pendingPause;
+    expect(engine.pauseCalls, pausesBeforeRapid);
+    expect(app.playback.snapshot.phase, PlaybackPhase.playing);
+    expect(app.playback.snapshot.volume, closeTo(0.8, 1e-6));
+    expect(engine.volume, closeTo(0.8, 1e-6));
+
+    // 4. Switching tracks while paused at 0% engine volume restores logical volume 0.80 cleanly.
+    await app.playback.pause();
+    expect(engine.volume, closeTo(0.0, 1e-6));
+    await app.playback.play(
+      const Track(
+        videoId: 'fade_2',
+        title: 'Fade Track 2',
+        duration: Duration(minutes: 3),
+      ),
+      origin: QueueOrigin.home,
+    );
+    expect(app.playback.snapshot.volume, closeTo(0.8, 1e-6));
+    expect(engine.volume, closeTo(0.8, 1e-6));
+
+    // 5. User volume change during fade-out cancels fade and persists the user's new volume.
+    final pauseDuringVolChange = app.playback.pause();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await app.playback.setVolume(0.45);
+    await pauseDuringVolChange;
+    expect(app.playback.snapshot.volume, closeTo(0.45, 1e-6));
+    expect(app.settings.localVolume, closeTo(0.45, 1e-6));
+    expect(engine.volume, closeTo(0.45, 1e-6));
+
+    // 6. Disabling smoothPauseFadeEnabled persists and pauses immediately without ramping.
+    await app.settings.setSmoothPauseFadeEnabled(false);
+    await app.playback.play(
+      const Track(
+        videoId: 'fade_3',
+        title: 'Fade Track 3',
+        duration: Duration(minutes: 3),
+      ),
+      origin: QueueOrigin.home,
+    );
+    engine.controlEvents.clear();
+    await app.playback.pause();
+    expect(engine.controlEvents, ['pause']);
+    expect(engine.volume, closeTo(0.45, 1e-6));
+
+    final app2 = AppState(
+      uiMode: UiMode.debug,
+      config: AppConfig(playerIdentity: ClientIdentities.webRemix),
+      credentialStore: InMemoryCredentialStore(),
+      settingsStore: settingsStore,
+      httpClient: mockHttp,
+      audioEngine: FakeAudioEngine(),
+    );
+    await app2.init();
+    addTearDown(app2.dispose);
+    expect(app2.settings.smoothPauseFadeEnabled, isFalse);
+    expect(app2.settings.localVolume, closeTo(0.45, 1e-6));
+  });
+
+  test('gapless preload refreshes an expired staged URL when entering the final 20-second lead window without duplicate requests', () async {
+    var fakeNow = DateTime.now().toUtc();
+    final engine = FakeAudioEngine();
+    final resolveCounts = <String, int>{};
+
+    final mockHttp = MockClient((req) async {
+      if (req.url.path.endsWith('/player')) {
+        final vid =
+            (jsonDecode(req.body) as Map<String, dynamic>)['videoId'] as String;
+        final attempt = (resolveCounts[vid] ?? 0) + 1;
+        resolveCounts[vid] = attempt;
+        return http.Response(
+          jsonEncode(
+            _playerResponseJson(
+              vid,
+              streamUrl:
+                  'https://rr1.googlevideo.com/videoplayback?id=$vid&attempt=$attempt',
+            ),
+          ),
+          200,
+          headers: jsonHeaders,
+        );
+      }
+      return http.Response('', 206);
+    });
+
+    final app = AppState(
+      uiMode: UiMode.debug,
+      config: AppConfig(playerIdentity: ClientIdentities.webRemix),
+      credentialStore: InMemoryCredentialStore(),
+      httpClient: mockHttp,
+      audioEngine: engine,
+      now: () => fakeNow,
+    );
+    await app.init();
+    addTearDown(app.dispose);
+
+    await app.queue.loadTracks(const [
+      Track(
+        videoId: 'gl_1',
+        title: 'Long Mix 1',
+        duration: Duration(minutes: 3),
+      ),
+      Track(
+        videoId: 'gl_2',
+        title: 'Next Track 2',
+        duration: Duration(minutes: 3),
+      ),
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(resolveCounts['gl_2'], 1);
+    expect(engine.preloadedUris.last.queryParameters['attempt'], '1');
+
+    // Mid-track ticks while URL is still valid must NOT duplicate /player calls.
+    engine.emitDuration(const Duration(minutes: 3));
+    engine.emitPosition(const Duration(minutes: 1));
+    engine.emitPosition(const Duration(minutes: 2));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(resolveCounts['gl_2'], 1);
+
+    // Advance clock past the 6-hour stream TTL (e.g. after long pause), then enter last 20s -> refreshes once!
+    fakeNow = fakeNow.add(const Duration(hours: 7));
+    engine.emitPosition(const Duration(minutes: 2, seconds: 45));
+    engine.emitPosition(const Duration(minutes: 2, seconds: 46));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(resolveCounts['gl_2'], 2);
+    expect(engine.preloadedUris.last.queryParameters['attempt'], '2');
+  });
 }

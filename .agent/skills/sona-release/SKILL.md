@@ -66,7 +66,7 @@ Before running a live release, confirm the shell environment has:
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version <version> -NotesFile "<notes-file>" -DryRun
    ```
-2. Run the live release pipeline (builds and uploads `Sona-Setup-<version>.exe`, `Sona-AppPatch-<version>.zip`, `Sona-Manifest-<version>.json`, and `.sha256` checksums):
+2. Run the live release pipeline (builds and uploads `Sona-Setup-<version>.exe`, `Sona-AppPatch-<version>.zip`, `Sona-Manifest-<version>.json`, `.sha256` checksums, and generates validated WinGet manifests under `dist\winget\manifests\i\icbelle\Sona\<version>\`):
    - **Draft release (safe default):**
      ```powershell
      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Version <version> -NotesFile "<notes-file>"
@@ -89,4 +89,5 @@ Once `scripts/release.ps1` exits `0`, return a concise summary including:
 - GitHub Release URL
 - Installer filename, size, and `SHA-256` checksum
 - Fast patch filename (`Sona-AppPatch-<version>.zip`), size, `SHA-256` checksum, and manifest (`Sona-Manifest-<version>.json`)
+- WinGet manifest path (`dist\winget\manifests\i\icbelle\Sona\<version>\`) and optional submission command (`scripts\submit_winget.ps1 -Version <version> -Submit`)
 - VirusTotal detection score (e.g., `0/60`) and permanent report URL (`https://www.virustotal.com/gui/file/<sha256>`)

@@ -1,8 +1,13 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ytmusic_client/core/config/app_config.dart';
+import 'package:ytmusic_client/core/config/client_identity.dart';
 import 'package:ytmusic_client/core/innertube/auth.dart';
+import 'package:ytmusic_client/core/innertube/innertube_client.dart';
 import 'package:ytmusic_client/core/innertube/models/models.dart';
 import 'package:ytmusic_client/core/innertube/playback_tracker.dart';
 import 'package:ytmusic_client/core/innertube/player_adapter.dart';
@@ -10,6 +15,7 @@ import 'package:ytmusic_client/core/innertube/player_adapter.dart';
 StreamInfo _streamWithTracking({
   StreamOrigin origin = StreamOrigin.stream,
   String cpn = 'AbCdEfGhIjKlMnOp',
+  bool authenticated = false,
   String? playbackUrl =
       'https://s.youtube.com/api/stats/playback?cl=111&ei=abc',
   String? watchtimeUrl =
@@ -37,6 +43,7 @@ StreamInfo _streamWithTracking({
             cpn: cpn,
             videostatsPlaybackUrl: playbackUrl,
             videostatsWatchtimeUrl: watchtimeUrl,
+            authenticated: authenticated,
           ),
   );
 }
@@ -272,6 +279,232 @@ void main() {
       }
       await offlineTracker.finishSession(const Duration(seconds: 34));
       expect(requests, isEmpty);
+    });
+
+    test('rewrites s.youtube.com stats URLs to music.youtube.com and sends WEB_REMIX headers', () async {
+      final requests = <http.Request>[];
+      final mockHttp = MockClient((req) async {
+        requests.add(req);
+        return http.Response('', 204);
+      });
+
+      final auth = SapisidHashAuth(store: InMemoryCredentialStore());
+      await auth.importCookieHeader('SAPISID=secret_val; SID=sid_val');
+
+      final tracker = PlaybackTracker(
+        httpClient: mockHttp,
+        auth: auth,
+        config: AppConfig(),
+        isEnabled: () => true,
+      );
+
+      tracker.startSession(
+        track: const Track(videoId: 'vid_hist_01', title: 'Zero Duration Song'),
+        streamInfo: _streamWithTracking(authenticated: true),
+      );
+      tracker.updateTrackDuration(const Duration(minutes: 2, seconds: 30));
+
+      await tracker.onPositionTick(const Duration(seconds: 4), playing: true);
+      expect(requests, hasLength(1));
+      expect(requests.first.url.host, 'music.youtube.com');
+      expect(requests.first.url.path, '/api/stats/playback');
+      expect(requests.first.url.queryParameters['ns'], 'yt');
+      expect(requests.first.url.queryParameters['len'], '150');
+      expect(requests.first.headers['X-YouTube-Client-Name'], '67');
+      expect(
+        requests.first.headers['X-YouTube-Client-Version'],
+        ClientIdentities.webRemix.clientVersion,
+      );
+    });
+
+    test('hydrates authenticated WEB_REMIX tracking instead of pinging anonymous VISIONOS URLs and refreshes on replay', () async {
+      final requests = <http.Request>[];
+      final mockHttp = MockClient((req) async {
+        requests.add(req);
+        return http.Response('', 204);
+      });
+
+      final auth = SapisidHashAuth(store: InMemoryCredentialStore());
+      await auth.importCookieHeader('SAPISID=secret_val; SID=sid_val');
+
+      final hydrationCompleter = Completer<PlaybackTrackingInfo?>();
+      var fetchCount = 0;
+      final tracker = PlaybackTracker(
+        httpClient: mockHttp,
+        auth: auth,
+        config: AppConfig(),
+        isEnabled: () => true,
+        fetchAuthenticatedTracking: (videoId) async {
+          fetchCount++;
+          if (fetchCount == 1) {
+            return hydrationCompleter.future;
+          }
+          return const PlaybackTrackingInfo(
+            cpn: 'ReplayFreshCpn02',
+            videostatsPlaybackUrl:
+                'https://s.youtube.com/api/stats/playback?ei=auth_replay_02',
+            videostatsWatchtimeUrl:
+                'https://s.youtube.com/api/stats/watchtime?ei=auth_replay_02',
+            authenticated: true,
+          );
+        },
+      );
+
+      // 1. Stream came from anonymous VISIONOS (authenticated == false).
+      tracker.startSession(
+        track: track,
+        streamInfo: _streamWithTracking(
+          cpn: 'AnonVisionOsCpn1',
+          authenticated: false,
+          playbackUrl:
+              'https://s.youtube.com/api/stats/playback?ei=anon_visionos',
+          watchtimeUrl:
+              'https://s.youtube.com/api/stats/watchtime?ei=anon_visionos',
+        ),
+      );
+
+      // Even after passing 3s, anonymous VISIONOS tracking must NEVER be pinged.
+      await tracker.onPositionTick(const Duration(seconds: 4), playing: true);
+      expect(requests, isEmpty);
+      expect(fetchCount, 1);
+
+      // Once authenticated WEB_REMIX tracking resolves, catch-up ping fires immediately.
+      hydrationCompleter.complete(
+        const PlaybackTrackingInfo(
+          cpn: 'AuthWebRemixCpn1',
+          videostatsPlaybackUrl:
+              'https://s.youtube.com/api/stats/playback?ei=auth_web_remix_1',
+          videostatsWatchtimeUrl:
+              'https://s.youtube.com/api/stats/watchtime?ei=auth_web_remix_1',
+          authenticated: true,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(requests, hasLength(1));
+      expect(requests.first.url.host, 'music.youtube.com');
+      expect(requests.first.url.queryParameters['ei'], 'auth_web_remix_1');
+      expect(requests.first.url.queryParameters['cpn'], 'AuthWebRemixCpn1');
+
+      // 2. Replaying a cached StreamInfo whose authenticated CPN was already used
+      //    triggers a fresh authenticated WEB_REMIX tracking fetch.
+      final cachedAuthStream = _streamWithTracking(
+        cpn: 'AuthWebRemixCpn1',
+        authenticated: true,
+        playbackUrl:
+            'https://s.youtube.com/api/stats/playback?ei=auth_web_remix_1',
+        watchtimeUrl:
+            'https://s.youtube.com/api/stats/watchtime?ei=auth_web_remix_1',
+      );
+      tracker.startSession(track: track, streamInfo: cachedAuthStream);
+      await Future<void>.delayed(Duration.zero);
+      await tracker.onPositionTick(const Duration(seconds: 4), playing: true);
+
+      expect(fetchCount, 2);
+      expect(requests, hasLength(2));
+      expect(requests.last.url.queryParameters['ei'], 'auth_replay_02');
+      expect(requests.last.url.queryParameters['cpn'], 'ReplayFreshCpn02');
+    });
+
+    test('PlayerAdapter.resolveStream preserves authenticated WEB_REMIX playbackTracking across VISIONOS fallback', () async {
+      final store = InMemoryCredentialStore();
+      final auth = SapisidHashAuth(store: store);
+      await auth.importCookieHeader('SAPISID=secret_val; SID=sid_val');
+
+      final mockHttp = MockClient((req) async {
+        if (req.url.path.endsWith('/player')) {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          final clientName =
+              ((body['context'] as Map<String, dynamic>)['client']
+                  as Map<String, dynamic>)['clientName'];
+          if (clientName == 'WEB_REMIX') {
+            // Signed-in WEB_REMIX returns authenticated playbackTracking,
+            // but ciphered-only audioFormats (no direct URL) -> forces fallback.
+            return http.Response(
+              jsonEncode({
+                'playabilityStatus': {'status': 'OK'},
+                'streamingData': {
+                  'adaptiveFormats': [
+                    {
+                      'itag': 251,
+                      'signatureCipher': 's=abc&sp=sig&url=https://example.com',
+                      'mimeType': 'audio/webm; codecs="opus"',
+                    },
+                  ],
+                },
+                'playbackTracking': {
+                  'videostatsPlaybackUrl': {
+                    'baseUrl': 'https://s.youtube.com/api/stats/playback?ei=web_auth_ei',
+                  },
+                  'videostatsWatchtimeUrl': {
+                    'baseUrl': 'https://s.youtube.com/api/stats/watchtime?ei=web_auth_ei',
+                  },
+                },
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          // Anonymous VISIONOS fallback provides playable audio + anonymous tracking.
+          return http.Response(
+            jsonEncode({
+              'playabilityStatus': {'status': 'OK'},
+              'streamingData': {
+                'expiresInSeconds': '21540',
+                'adaptiveFormats': [
+                  {
+                    'itag': 251,
+                    'url': 'https://rr1.googlevideo.com/videoplayback?itag=251',
+                    'mimeType': 'audio/webm; codecs="opus"',
+                    'bitrate': 142000,
+                    'audioSampleRate': '48000',
+                    'audioChannels': 2,
+                  },
+                ],
+              },
+              'playbackTracking': {
+                'videostatsPlaybackUrl': {
+                  'baseUrl': 'https://s.youtube.com/api/stats/playback?ei=visionos_anon_ei',
+                },
+                'videostatsWatchtimeUrl': {
+                  'baseUrl': 'https://s.youtube.com/api/stats/watchtime?ei=visionos_anon_ei',
+                },
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('', 206);
+      });
+
+      final client = InnerTubeClient(
+        httpClient: mockHttp,
+        config: AppConfig(
+          playerIdentities: const [
+            ClientIdentities.webRemix,
+            ClientIdentities.visionOs,
+          ],
+          verifyStreamReachability: false,
+          bootstrapVisitorData: false,
+        ),
+        auth: auth,
+        credentialStore: store,
+      );
+      final adapter = PlayerAdapter(client);
+
+      final info = await adapter.resolveStream('vid_hist_01');
+      expect(info.resolvedByClient, 'VISIONOS');
+      expect(info.playbackTracking, isNotNull);
+      expect(info.playbackTracking!.authenticated, isTrue);
+      expect(
+        info.playbackTracking!.videostatsPlaybackUrl,
+        contains('ei=web_auth_ei'),
+      );
+      expect(
+        info.playbackTracking!.videostatsWatchtimeUrl,
+        contains('ei=web_auth_ei'),
+      );
     });
   });
 }
