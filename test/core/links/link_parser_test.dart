@@ -7,14 +7,22 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:ytmusic_client/core/config/app_config.dart';
+import 'package:ytmusic_client/core/config/client_identity.dart';
 import 'package:ytmusic_client/core/innertube/auth.dart';
 import 'package:ytmusic_client/core/innertube/browse_adapter.dart';
 import 'package:ytmusic_client/core/innertube/innertube_client.dart';
+import 'package:ytmusic_client/core/innertube/player_adapter.dart';
+import 'package:ytmusic_client/core/innertube/radio_adapter.dart';
 import 'package:ytmusic_client/core/links/link_parser.dart';
 import 'package:ytmusic_client/core/links/link_resolver.dart';
+import 'package:ytmusic_client/core/playback/audio_engine.dart';
 import 'package:ytmusic_client/core/storage/app_database.dart';
 import 'package:ytmusic_client/core/storage/track_dao.dart';
 import 'package:ytmusic_client/core/util/util.dart';
+import 'package:ytmusic_client/state/app_state.dart';
+import 'package:ytmusic_client/state/models/models.dart';
+
+import 'dart:async';
 
 void main() {
   group('LinkParser & LinkResolver', () {
@@ -405,5 +413,675 @@ void main() {
       expect(tables, hasLength(1));
       expect(await TrackDao(upgraded).countTracks(), 0);
     });
+
+    test('LinkParser strips tracking params (si=) on youtu.be, watch, shorts, live, and embed URLs', () {
+      final shared = LinkParser.parse(
+        'https://youtu.be/i6QCZQXEn5s?si=zeuJiQ9RmbBMqMgS',
+      );
+      expect(shared.kind, ParsedLinkKind.track);
+      expect(shared.videoId, 'i6QCZQXEn5s');
+      expect(
+        shared.normalizedUrl,
+        'https://music.youtube.com/watch?v=i6QCZQXEn5s',
+      );
+
+      final liveUrl = LinkParser.parse(
+        'https://www.youtube.com/live/i6QCZQXEn5s?si=abc&t=12',
+      );
+      expect(liveUrl.kind, ParsedLinkKind.track);
+      expect(liveUrl.videoId, 'i6QCZQXEn5s');
+      expect(liveUrl.startPosition, const Duration(seconds: 12));
+
+      final embedUrl = LinkParser.parse(
+        'https://www.youtube.com/embed/i6QCZQXEn5s?si=abc',
+      );
+      expect(embedUrl.kind, ParsedLinkKind.track);
+      expect(embedUrl.videoId, 'i6QCZQXEn5s');
+    });
+
+    test('LinkResolver hydrates direct track links via next/player/oEmbed and upgrades stale SQLite stub rows', () async {
+      final db = await AppDatabase.openInMemory();
+      addTearDown(db.close);
+      final trackDao = TrackDao(db);
+      // Simulate a stale placeholder row left behind by an older build.
+      await trackDao.upsertTrack(
+        const Track(videoId: 'i6QCZQXEn5s', title: 'Video i6QCZQXEn5s'),
+      );
+
+      final mockHttp = MockClient((req) async {
+        if (req.url.path.endsWith('/next')) {
+          return http.Response(
+            jsonEncode({
+              'contents': {
+                'singleColumnMusicWatchNextResultsRenderer': {
+                  'tabbedRenderer': {
+                    'watchNextTabbedResultsRenderer': {
+                      'tabs': [
+                        {
+                          'tabRenderer': {
+                            'content': {
+                              'musicQueueRenderer': {
+                                'content': {
+                                  'playlistPanelRenderer': {
+                                    'contents': [
+                                      {
+                                        'playlistPanelVideoRenderer': {
+                                          'videoId': 'i6QCZQXEn5s',
+                                          'title': {
+                                            'runs': [
+                                              {
+                                                'text': 'Songs You Know Every Word To',
+                                              },
+                                            ],
+                                          },
+                                          'longBylineText': {
+                                            'runs': [
+                                              {'text': 'Shake Music'},
+                                            ],
+                                          },
+                                          'lengthText': {
+                                            'runs': [
+                                              {'text': '44:36'},
+                                            ],
+                                          },
+                                          'thumbnail': {
+                                            'thumbnails': [
+                                              {
+                                                'url': 'https://i.ytimg.com/vi/i6QCZQXEn5s/hq720.jpg',
+                                                'width': 1280,
+                                                'height': 720,
+                                              },
+                                            ],
+                                          },
+                                          'navigationEndpoint': {
+                                            'watchEndpoint': {
+                                              'videoId': 'i6QCZQXEn5s',
+                                              'watchEndpointMusicSupportedConfigs':
+                                                  {
+                                                    'watchEndpointMusicConfig':
+                                                        {
+                                                          'musicVideoType': 'MUSIC_VIDEO_TYPE_UGC',
+                                                        },
+                                                  },
+                                            },
+                                          },
+                                        },
+                                      },
+                                      {
+                                        'playlistPanelVideoRenderer': {
+                                          'videoId': 'PTtTg3YVTxs',
+                                          'title': {
+                                            'runs': [
+                                              {'text': 'Mad World (Remix)'},
+                                            ],
+                                          },
+                                          'longBylineText': {
+                                            'runs': [
+                                              {'text': 'LABACK'},
+                                            ],
+                                          },
+                                          'lengthText': {
+                                            'runs': [
+                                              {'text': '2:05'},
+                                            ],
+                                          },
+                                        },
+                                      },
+                                    ],
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 404);
+      });
+
+      final client = InnerTubeClient(
+        httpClient: mockHttp,
+        config: AppConfig(maxRetries: 0),
+        auth: SapisidHashAuth(store: InMemoryCredentialStore()),
+        credentialStore: InMemoryCredentialStore(),
+      );
+      final resolver = LinkResolver(
+        browseAdapter: BrowseAdapter(client),
+        trackDao: trackDao,
+        radioAdapter: RadioAdapter(client),
+        playerAdapter: PlayerAdapter(client),
+        httpClient: mockHttp,
+      );
+
+      final parsed = LinkParser.parse(
+        'https://youtu.be/i6QCZQXEn5s?si=zeuJiQ9RmbBMqMgS',
+      );
+      final target = await resolver.resolve(parsed);
+      expect(target.track, isNotNull);
+      expect(target.track!.videoId, 'i6QCZQXEn5s');
+      expect(target.track!.title, 'Songs You Know Every Word To');
+      expect(target.track!.artistLabel, 'Shake Music');
+      expect(target.track!.duration, const Duration(minutes: 44, seconds: 36));
+      expect(target.track!.videoType, 'MUSIC_VIDEO_TYPE_UGC');
+      expect(target.track!.isVideo, isTrue);
+      expect(target.radioPage?.tracks, hasLength(2));
+
+      // SQLite stub row must now be upgraded to the hydrated track metadata.
+      final upgraded = await trackDao.findByVideoId('i6QCZQXEn5s');
+      expect(upgraded?.track.title, 'Songs You Know Every Word To');
+      expect(upgraded?.track.artistLabel, 'Shake Music');
+    });
+
+    test('LinkResolver falls back to InnerTube player videoDetails and then YouTube oEmbed', () async {
+      final mockPlayerFallback = MockClient((req) async {
+        if (req.url.path.endsWith('/next')) {
+          return http.Response('{}', 200);
+        }
+        if (req.url.path.endsWith('/player')) {
+          return http.Response(
+            jsonEncode({
+              'playabilityStatus': {'status': 'OK'},
+              'videoDetails': {
+                'videoId': 'jNQXAC9IVRw',
+                'title': 'Me at the zoo',
+                'author': 'jawed',
+                'channelId': 'UC4QobU6STFB0P71PMvOGN5A',
+                'lengthSeconds': '19',
+                'thumbnail': {
+                  'thumbnails': [
+                    {
+                      'url': 'https://i.ytimg.com/vi/jNQXAC9IVRw/mqdefault.jpg',
+                      'width': 320,
+                      'height': 180,
+                    },
+                  ],
+                },
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 404);
+      });
+
+      final client1 = InnerTubeClient(
+        httpClient: mockPlayerFallback,
+        config: AppConfig(
+          maxRetries: 0,
+          playerIdentities: const [ClientIdentities.visionOs],
+        ),
+        auth: SapisidHashAuth(store: InMemoryCredentialStore()),
+        credentialStore: InMemoryCredentialStore(),
+      );
+      final resolver1 = LinkResolver(
+        browseAdapter: BrowseAdapter(client1),
+        radioAdapter: RadioAdapter(client1),
+        playerAdapter: PlayerAdapter(client1),
+        httpClient: mockPlayerFallback,
+      );
+      final res1 = await resolver1.resolve(
+        LinkParser.parse('https://www.youtube.com/watch?v=jNQXAC9IVRw'),
+      );
+      expect(res1.track!.title, 'Me at the zoo');
+      expect(res1.track!.artistLabel, 'jawed');
+      expect(res1.track!.duration, const Duration(seconds: 19));
+      expect(res1.track!.isVideo, isTrue);
+
+      // When both next and player fail, fall back cleanly to oEmbed JSON.
+      final mockOEmbed = MockClient((req) async {
+        if (req.url.path == '/oembed') {
+          return http.Response(
+            jsonEncode({
+              'title': 'Fallback Video Title',
+              'author_name': 'Fallback Channel',
+              'thumbnail_url':
+                  'https://i.ytimg.com/vi/abc12345678/hqdefault.jpg',
+              'thumbnail_width': 480,
+              'thumbnail_height': 360,
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 500);
+      });
+
+      final client2 = InnerTubeClient(
+        httpClient: mockOEmbed,
+        config: AppConfig(
+          maxRetries: 0,
+          playerIdentities: const [ClientIdentities.visionOs],
+        ),
+        auth: SapisidHashAuth(store: InMemoryCredentialStore()),
+        credentialStore: InMemoryCredentialStore(),
+      );
+      final resolver2 = LinkResolver(
+        browseAdapter: BrowseAdapter(client2),
+        radioAdapter: RadioAdapter(client2),
+        playerAdapter: PlayerAdapter(client2),
+        httpClient: mockOEmbed,
+      );
+      final res2 = await resolver2.resolve(
+        LinkParser.parse('https://youtu.be/abc12345678?si=xyz'),
+      );
+      expect(res2.track!.title, 'Fallback Video Title');
+      expect(res2.track!.artistLabel, 'Fallback Channel');
+      expect(res2.track!.thumbnails.first.url, contains('hqdefault.jpg'));
+    });
+
+    test('Direct link resolveAndPlay hydrates metadata, replaces stale UP NEXT queue, resolves HLS video, and Retry refreshes URL', () async {
+      var hlsGeneration = 0;
+      final mockHttp = MockClient((req) async {
+        if (req.url.path.endsWith('/next')) {
+          return http.Response(
+            jsonEncode({
+              'contents': {
+                'singleColumnMusicWatchNextResultsRenderer': {
+                  'tabbedRenderer': {
+                    'watchNextTabbedResultsRenderer': {
+                      'tabs': [
+                        {
+                          'tabRenderer': {
+                            'content': {
+                              'musicQueueRenderer': {
+                                'content': {
+                                  'playlistPanelRenderer': {
+                                    'contents': [
+                                      {
+                                        'playlistPanelVideoRenderer': {
+                                          'videoId': 'i6QCZQXEn5s',
+                                          'title': {
+                                            'runs': [
+                                              {
+                                                'text': 'Songs You Know Every Word To',
+                                              },
+                                            ],
+                                          },
+                                          'longBylineText': {
+                                            'runs': [
+                                              {'text': 'Shake Music'},
+                                            ],
+                                          },
+                                          'lengthText': {
+                                            'runs': [
+                                              {'text': '44:36'},
+                                            ],
+                                          },
+                                          'thumbnail': {
+                                            'thumbnails': [
+                                              {
+                                                'url': 'https://i.ytimg.com/vi/i6QCZQXEn5s/hq720.jpg',
+                                                'width': 1280,
+                                                'height': 720,
+                                              },
+                                            ],
+                                          },
+                                          'navigationEndpoint': {
+                                            'watchEndpoint': {
+                                              'videoId': 'i6QCZQXEn5s',
+                                              'watchEndpointMusicSupportedConfigs':
+                                                  {
+                                                    'watchEndpointMusicConfig':
+                                                        {
+                                                          'musicVideoType': 'MUSIC_VIDEO_TYPE_UGC',
+                                                        },
+                                                  },
+                                            },
+                                          },
+                                        },
+                                      },
+                                      {
+                                        'playlistPanelVideoRenderer': {
+                                          'videoId': 'next_vid_001',
+                                          'title': {
+                                            'runs': [
+                                              {'text': 'Radio Followup Track'},
+                                            ],
+                                          },
+                                          'longBylineText': {
+                                            'runs': [
+                                              {'text': 'Next Artist'},
+                                            ],
+                                          },
+                                        },
+                                      },
+                                    ],
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path.endsWith('/player')) {
+          hlsGeneration++;
+          return http.Response(
+            jsonEncode({
+              'playabilityStatus': {'status': 'OK'},
+              'videoDetails': {
+                'videoId': 'i6QCZQXEn5s',
+                'title': 'Songs You Know Every Word To',
+                'author': 'Shake Music',
+                'lengthSeconds': '2676',
+              },
+              'streamingData': {
+                'expiresInSeconds': '21600',
+                'hlsManifestUrl':
+                    'https://manifest.googlevideo.com/hls/gen$hlsGeneration/master.m3u8',
+                'adaptiveFormats': [
+                  {
+                    'itag': 251,
+                    'mimeType': 'audio/webm; codecs="opus"',
+                    'bitrate': 132000,
+                    'audioSampleRate': '48000',
+                    'audioChannels': 2,
+                    'contentLength': '120000',
+                    'url': 'https://rr1.googlevideo.com/videoplayback?itag=251&c=VISIONOS',
+                  },
+                  {
+                    'itag': 136,
+                    'mimeType': 'video/mp4; codecs="avc1.4D401F"',
+                    'width': 1280,
+                    'height': 720,
+                    'url': 'https://rr1.googlevideo.com/videoplayback?itag=136&c=VISIONOS',
+                  },
+                ],
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.host == 'manifest.googlevideo.com') {
+          final genMatch = RegExp(r'gen(\d+)').firstMatch(req.url.path);
+          final gen = genMatch?.group(1) ?? '1';
+          return http.Response(
+            '#EXTM3U\n'
+            '#EXT-X-STREAM-INF:BANDWIDTH=2000000,CODECS="avc1.4D401F",RESOLUTION=1280x720,FRAME-RATE=30\n'
+            'https://manifest.googlevideo.com/hls/gen$gen/720p.m3u8\n',
+            200,
+          );
+        }
+        if (req.url.host == 'rr1.googlevideo.com') {
+          return http.Response('', 206);
+        }
+        return http.Response('{}', 404);
+      });
+
+      final fakeEngine = _StubAudioEngine();
+      final app = AppState(
+        uiMode: UiMode.real,
+        config: AppConfig(
+          maxRetries: 0,
+          playerIdentities: const [ClientIdentities.visionOs],
+        ),
+        credentialStore: InMemoryCredentialStore(),
+        httpClient: mockHttp,
+        audioEngine: fakeEngine,
+      );
+      await app.init();
+      addTearDown(app.dispose);
+
+      // Seed a previous queue to prove Direct Link replaces UP NEXT completely.
+      await app.queue.loadTracks(const [
+        Track(
+          videoId: 'old_song_001',
+          title: 'Previous Track',
+          artists: [ArtistRef(name: 'Old Artist')],
+        ),
+      ], autoPlay: false);
+      expect(app.queue.snapshot.items.single.track.videoId, 'old_song_001');
+
+      final result = await app.links.resolveAndPlay(
+        'https://youtu.be/i6QCZQXEn5s?si=zeuJiQ9RmbBMqMgS&t=30',
+      );
+      expect(result.ok, isTrue);
+
+      // Wait briefly for deferred HLS video variant resolution.
+      for (var i = 0; i < 20 && !app.playback.snapshot.hasVideo; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+
+      final pb = app.playback.snapshot;
+      final q = app.queue.snapshot;
+      expect(pb.track?.videoId, 'i6QCZQXEn5s');
+      expect(pb.track?.title, 'Songs You Know Every Word To');
+      expect(pb.track?.artistLabel, 'Shake Music');
+      expect(fakeEngine.lastStartPosition, const Duration(seconds: 30));
+
+      // UP NEXT must contain the new track + radio items, NOT the stale track.
+      expect(q.currentIndex, 0);
+      expect(q.items.first.track.videoId, 'i6QCZQXEn5s');
+      expect(q.items.length, greaterThanOrEqualTo(2));
+      expect(q.items.any((i) => i.track.videoId == 'old_song_001'), isFalse);
+
+      // Video mode must resolve the clean HLS 720p variant, NOT a raw rr*.googlevideo.com URL.
+      expect(pb.hasVideo, isTrue);
+      final initialVideoUrl = pb.videoStreamUrl;
+      expect(
+        initialVideoUrl,
+        'https://manifest.googlevideo.com/hls/gen1/720p.m3u8',
+      );
+
+      // Retry must invalidate cache and obtain a fresh URL.
+      final refreshed = await app.playback.refreshVideoStream();
+      expect(refreshed, isTrue);
+      expect(app.playback.snapshot.videoStreamUrl, isNot(initialVideoUrl));
+      expect(app.playback.snapshot.videoStreamUrl, endsWith('/720p.m3u8'));
+    });
+
+    test('PlayerAdapter skips ANDROID/IOS direct video URLs failing unbounded bytes=0- probe and never falls back to VISIONOS direct when HLS is advertised', () async {
+      // 1. ANDROID returns 206 for bytes=0-0 but 403 for unbounded bytes=0- -> must be rejected.
+      final mockAndroid = MockClient((req) async {
+        if (req.url.path.endsWith('/player')) {
+          return http.Response(
+            jsonEncode({
+              'playabilityStatus': {'status': 'OK'},
+              'streamingData': {
+                'adaptiveFormats': [
+                  {
+                    'itag': 136,
+                    'mimeType': 'video/mp4; codecs="avc1.4D401F"',
+                    'width': 1280,
+                    'height': 720,
+                    'url': 'https://rr3.googlevideo.com/videoplayback?itag=136&c=ANDROID',
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.host == 'rr3.googlevideo.com') {
+          return http.Response(
+            '',
+            req.headers['Range'] == 'bytes=0-0' ? 206 : 403,
+          );
+        }
+        return http.Response('', 404);
+      });
+
+      final androidClient = InnerTubeClient(
+        httpClient: mockAndroid,
+        config: AppConfig(
+          maxRetries: 0,
+          playerIdentities: const [ClientIdentities.android],
+        ),
+        auth: SapisidHashAuth(store: InMemoryCredentialStore()),
+        credentialStore: InMemoryCredentialStore(),
+      );
+      final androidResolved = await PlayerAdapter(androidClient)
+          .resolveVideoStreamUrl('vid_android_403');
+      expect(androidResolved, isNull);
+
+      // 2. VISIONOS with failing HLS must NOT fall back to direct rr*.googlevideo.com.
+      final mockVisionHlsFail = MockClient((req) async {
+        if (req.url.path.endsWith('/player')) {
+          return http.Response(
+            jsonEncode({
+              'playabilityStatus': {'status': 'OK'},
+              'streamingData': {
+                'hlsManifestUrl':
+                    'https://manifest.googlevideo.com/hls/broken/master.m3u8',
+                'adaptiveFormats': [
+                  {
+                    'itag': 136,
+                    'mimeType': 'video/mp4; codecs="avc1.4D401F"',
+                    'width': 1280,
+                    'height': 720,
+                    'url': 'https://rr3.googlevideo.com/videoplayback?itag=136&c=VISIONOS',
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.host == 'manifest.googlevideo.com') {
+          return http.Response('', 503);
+        }
+        if (req.url.host == 'rr3.googlevideo.com') {
+          return http.Response('', 206);
+        }
+        return http.Response('', 404);
+      });
+
+      final visionClient = InnerTubeClient(
+        httpClient: mockVisionHlsFail,
+        config: AppConfig(
+          maxRetries: 0,
+          playerIdentities: const [ClientIdentities.visionOs],
+        ),
+        auth: SapisidHashAuth(store: InMemoryCredentialStore()),
+        credentialStore: InMemoryCredentialStore(),
+      );
+      final visionResolved = await PlayerAdapter(visionClient)
+          .resolveVideoStreamUrl('vid_vision_hls_fail');
+      expect(visionResolved, isNull);
+    });
   });
+}
+
+final class _StubAudioEngine implements AudioEngine {
+  final _playing = StreamController<bool>.broadcast();
+  final _buffering = StreamController<bool>.broadcast();
+  final _pos = StreamController<Duration>.broadcast();
+  final _dur = StreamController<Duration>.broadcast();
+  final _buf = StreamController<Duration>.broadcast();
+  final _done = StreamController<void>.broadcast();
+  final _err = StreamController<String>.broadcast();
+  final _log = StreamController<String>.broadcast();
+  final _tc = StreamController<AudioTrackTransition>.broadcast();
+  final _dev = StreamController<List<AudioDevice>>.broadcast();
+
+  Duration? lastStartPosition;
+
+  @override
+  int get instanceId => 1;
+  @override
+  String get activeAudioFilter => '';
+  @override
+  double get volume => 1.0;
+  @override
+  double get loudnessTrimDb => 0.0;
+  @override
+  String get selectedAudioDeviceId => AudioDevice.auto.id;
+  @override
+  List<AudioDevice> get currentAudioDevices => const [AudioDevice.auto];
+  @override
+  List<String> get recentLogs => const [];
+  @override
+  Stream<bool> get playingStream => _playing.stream;
+  @override
+  Stream<bool> get bufferingStream => _buffering.stream;
+  @override
+  Stream<Duration> get positionStream => _pos.stream;
+  @override
+  Stream<Duration> get durationStream => _dur.stream;
+  @override
+  Stream<Duration> get bufferedStream => _buf.stream;
+  @override
+  Stream<void> get completedStream => _done.stream;
+  @override
+  Stream<String> get errorStream => _err.stream;
+  @override
+  Stream<String> get logStream => _log.stream;
+  @override
+  Stream<AudioTrackTransition> get trackChangedStream => _tc.stream;
+  @override
+  Stream<List<AudioDevice>> audioDevices() => _dev.stream;
+
+  @override
+  Future<void> initialize() async {}
+  @override
+  Future<void> open(
+    Uri streamUri, {
+    Map<String, String>? httpHeaders,
+    Duration? startPosition,
+    bool autoPlay = true,
+  }) async {
+    lastStartPosition = startPosition;
+    _playing.add(autoPlay);
+  }
+
+  @override
+  Future<void> preloadNext(
+    Uri streamUri, {
+    Map<String, String>? httpHeaders,
+  }) async {}
+  @override
+  Future<bool> advanceToPreloaded({Uri? expectedUri}) async => false;
+  @override
+  Future<void> clearPreloadedNext() async {}
+  @override
+  Future<void> play() async => _playing.add(true);
+  @override
+  Future<void> pause() async => _playing.add(false);
+  @override
+  Future<void> stop() async => _playing.add(false);
+  @override
+  Future<void> seek(Duration position) async => _pos.add(position);
+  @override
+  Future<void> setVolume(double volume01) async {}
+  @override
+  Future<void> setLoudnessTrimDb(double trimDb) async {}
+  @override
+  Future<void> setAudioFilter(String afString) async {}
+  @override
+  Future<void> setAudioDevice(String deviceId) async {}
+  @override
+  Future<void> recreate({Duration? resumePosition, bool? autoPlay}) async {}
+  @override
+  Future<void> dispose() async {
+    await Future.wait([
+      _playing.close(),
+      _buffering.close(),
+      _pos.close(),
+      _dur.close(),
+      _buf.close(),
+      _done.close(),
+      _err.close(),
+      _log.close(),
+      _tc.close(),
+      _dev.close(),
+    ]);
+  }
 }

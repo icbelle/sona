@@ -249,32 +249,124 @@ final class QueueState extends ChangeNotifier {
     return result;
   }
 
-  Future<CommandResult> startRadio(Track seed, {bool autoPlay = true}) async {
+  static Track _mergeSeedWithRadioTrack(Track seed, Track fromRadio) {
+    final seedTitle = seed.title.trim();
+    final seedIsStub =
+        seedTitle.isEmpty ||
+        seedTitle == seed.videoId ||
+        seedTitle == 'Video ${seed.videoId}';
+    final radioTitle = fromRadio.title.trim();
+    final radioIsStub =
+        radioTitle.isEmpty ||
+        radioTitle == fromRadio.videoId ||
+        radioTitle == 'Video ${fromRadio.videoId}';
+
+    final title = !radioIsStub
+        ? fromRadio.title
+        : (!seedIsStub ? seed.title : fromRadio.title);
+    final artists = fromRadio.artists.isNotEmpty
+        ? fromRadio.artists
+        : seed.artists;
+    final album = fromRadio.album ?? seed.album;
+    final duration = fromRadio.duration > Duration.zero
+        ? fromRadio.duration
+        : seed.duration;
+
+    int maxWidth(List<Thumbnail> list) {
+      var best = 0;
+      for (final t in list) {
+        if (t.width > best) best = t.width;
+      }
+      return best;
+    }
+
+    final thumbnails = fromRadio.thumbnails.isEmpty
+        ? seed.thumbnails
+        : (seed.thumbnails.isEmpty ||
+                  maxWidth(fromRadio.thumbnails) >= maxWidth(seed.thumbnails)
+              ? fromRadio.thumbnails
+              : seed.thumbnails);
+    final videoType = fromRadio.videoType ?? seed.videoType;
+    final pairedVideoId = fromRadio.pairedVideoId ?? seed.pairedVideoId;
+    final isVideo =
+        fromRadio.isVideo ||
+        seed.isVideo ||
+        videoType == 'MUSIC_VIDEO_TYPE_OMV' ||
+        videoType == 'MUSIC_VIDEO_TYPE_UGC';
+
+    return Track(
+      videoId: seed.videoId,
+      setVideoId: fromRadio.setVideoId ?? seed.setVideoId,
+      title: title,
+      artists: artists,
+      album: album,
+      duration: duration,
+      thumbnails: thumbnails,
+      explicit: fromRadio.explicit || seed.explicit,
+      videoType: videoType,
+      itagHint: fromRadio.itagHint ?? seed.itagHint,
+      likeStatus: fromRadio.likeStatus ?? seed.likeStatus,
+      pairedVideoId: pairedVideoId,
+      isVideo: isVideo,
+      subtitle: fromRadio.subtitle ?? seed.subtitle,
+    );
+  }
+
+  Future<CommandResult> startRadio(
+    Track seed, {
+    bool autoPlay = true,
+    Duration? startPosition,
+    QueueOrigin origin = QueueOrigin.radio,
+    RadioPage? prefetchedPage,
+  }) async {
     _snapshot = _snapshot.copyWith(autoExtending: true, seedTrack: seed);
     notifyListeners();
 
     try {
-      final page = await _radioAdapter.startRadio(seed.videoId);
+      final page =
+          prefetchedPage ?? await _radioAdapter.startRadio(seed.videoId);
       final allTracks = page.tracks;
 
       if (allTracks.isEmpty) {
         _primaryItems = [
-          QueueItem(track: seed, origin: QueueOrigin.radio, isAutoplay: false),
+          QueueItem(track: seed, origin: origin, isAutoplay: false),
         ];
         _autoplayItems = const [];
-      } else {
-        // Index 0 (the clicked seed track) is primary; subsequent radio items are autoplay.
+      } else if (allTracks.first.videoId == seed.videoId) {
+        // Index 0 (the requested seed track) is primary; subsequent radio items are autoplay.
+        final mergedPrimary = _mergeSeedWithRadioTrack(seed, allTracks.first);
         _primaryItems = [
-          QueueItem(
-            track: allTracks.first,
-            origin: QueueOrigin.radio,
-            isAutoplay: false,
-          ),
+          QueueItem(track: mergedPrimary, origin: origin, isAutoplay: false),
         ];
         _autoplayItems = _tracksToQueueItems(
           allTracks
               .skip(1)
               .where((t) => !_isDisliked(t.videoId))
+              .toList(growable: false),
+          QueueOrigin.radio,
+          isAutoplay: true,
+        );
+      } else {
+        // Radio substituted a different track at index 0; keep the exact requested
+        // seed track at index 0 and queue the radio items cleanly behind it.
+        Track? matchingInPage;
+        for (final t in allTracks) {
+          if (t.videoId == seed.videoId) {
+            matchingInPage = t;
+            break;
+          }
+        }
+        final primaryTrack = matchingInPage != null
+            ? _mergeSeedWithRadioTrack(seed, matchingInPage)
+            : seed;
+        _primaryItems = [
+          QueueItem(track: primaryTrack, origin: origin, isAutoplay: false),
+        ];
+        _autoplayItems = _tracksToQueueItems(
+          allTracks
+              .where(
+                (t) => t.videoId != seed.videoId && !_isDisliked(t.videoId),
+              )
               .toList(growable: false),
           QueueOrigin.radio,
           isAutoplay: true,
@@ -287,13 +379,14 @@ final class QueueState extends ChangeNotifier {
 
       final selectedChip = _findSelectedChip(page.chips);
       final effective = _effectiveItems();
+      final activeSeed = effective.isNotEmpty ? effective.first.track : seed;
       _snapshot = QueueSnapshot(
         items: effective,
         currentIndex: effective.isEmpty ? -1 : 0,
         primaryCount: _primaryItems.length,
         autoplayEnabled: _snapshot.autoplayEnabled,
         autoExtending: false,
-        seedTrack: seed,
+        seedTrack: activeSeed,
         hasMore: _continuation != null,
         lyricsBrowseId: page.lyricsBrowseId,
         relatedBrowseId: page.relatedBrowseId,
@@ -302,7 +395,7 @@ final class QueueState extends ChangeNotifier {
         moodChips: page.chips,
         activeChipPlaylistId: selectedChip?.playlistId,
         loadingChip: false,
-        sourceLabel: seed.title,
+        sourceLabel: activeSeed.title,
         repeatMode: _snapshot.repeatMode,
         shuffleEnabled: false,
       );
@@ -313,6 +406,7 @@ final class QueueState extends ChangeNotifier {
         final playRes = await _onPlayQueueItem!(
           effective.first,
           explicitSkip: false,
+          startPosition: startPosition,
         );
         if (!playRes.ok) {
           result = playRes;

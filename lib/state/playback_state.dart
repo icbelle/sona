@@ -67,6 +67,7 @@ final class PlaybackState extends ChangeNotifier {
   final Future<({String url, Map<String, String> headers})?> Function(
     String videoId, {
     bool isCounterpart,
+    bool forceRefresh,
   })?
   _resolveVideoStream;
 
@@ -1544,12 +1545,51 @@ final class PlaybackState extends ChangeNotifier {
     if (stream != null && stream.videoProbePending) {
       return (videoId: track.videoId, isCounterpart: false);
     }
-    // 5. Explicit OMV / UGC track lacking a video URL on primary audio client -> secondary lookup.
-    if (track.videoType == 'MUSIC_VIDEO_TYPE_OMV' ||
-        track.videoType == 'MUSIC_VIDEO_TYPE_UGC') {
+    // 5. Explicit OMV / UGC / widescreen video track lacking a video URL on primary audio client -> secondary lookup.
+    if (track.isWidescreenVideo) {
       return (videoId: track.videoId, isCounterpart: false);
     }
     return null;
+  }
+
+  /// Forces a fresh secondary video stream resolution (bypassing cached/stale
+  /// video URLs) for the currently playing track when the user taps Retry.
+  /// Returns `true` when a fresh URL was obtained and applied to [snapshot].
+  Future<bool> refreshVideoStream() async {
+    final resolver = _resolveVideoStream;
+    final track = _snapshot.track;
+    if (resolver == null || track == null || _disposed) return false;
+    final currentUrl = _snapshot.videoStreamUrl ?? '';
+    final parsedCurrent = Uri.tryParse(currentUrl);
+    if (parsedCurrent != null && parsedCurrent.isScheme('file')) {
+      return false;
+    }
+
+    final gen = _openGeneration;
+    final paired = _pairedCounterpartVideoId(track);
+    final targetVideoId = paired ?? track.videoId;
+    final isCounterpart = paired != null;
+    try {
+      final resolved = await resolver(
+        targetVideoId,
+        isCounterpart: isCounterpart,
+        forceRefresh: true,
+      );
+      if (_disposed ||
+          gen != _openGeneration ||
+          resolved == null ||
+          resolved.url.trim().isEmpty) {
+        return false;
+      }
+      _snapshot = _snapshot.copyWith(
+        videoStreamUrl: resolved.url,
+        videoHttpHeaders: resolved.headers,
+      );
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _resolveVideoInBackground({
@@ -1560,7 +1600,11 @@ final class PlaybackState extends ChangeNotifier {
     final resolver = _resolveVideoStream;
     if (resolver == null || _disposed) return;
     try {
-      final resolved = await resolver(videoId, isCounterpart: isCounterpart);
+      final resolved = await resolver(
+        videoId,
+        isCounterpart: isCounterpart,
+        forceRefresh: false,
+      );
       if (_disposed || generation != _openGeneration || resolved == null) {
         return;
       }

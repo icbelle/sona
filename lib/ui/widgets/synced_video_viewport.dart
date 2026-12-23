@@ -283,6 +283,7 @@ final class SyncedVideoViewport extends StatefulWidget {
     this.borderRadius = 12,
     this.errorLabel = 'Video failed to load',
     this.retryLabel = 'Retry',
+    this.onRetry,
     this.onDebugBuild,
   });
 
@@ -292,6 +293,11 @@ final class SyncedVideoViewport extends StatefulWidget {
   final double borderRadius;
   final String errorLabel;
   final String retryLabel;
+
+  /// Optional callback invoked when the user presses Retry so callers can
+  /// invalidate stale caches and resolve a fresh video stream URL before
+  /// reopening `libmpv`.
+  final Future<bool> Function()? onRetry;
 
   /// Optional test hook invoked on every `build()` to verify position ticks do NOT rebuild video.
   final VoidCallback? onDebugBuild;
@@ -342,6 +348,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
   DateTime _lastSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
   String? _errorMessage;
   String? _lastMpvDiagnostic;
+  bool _retryingStream = false;
   bool _disposed = false;
 
   bool get _isRealFlutterBinding =>
@@ -916,17 +923,64 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
       await platform.setProperty('start', startProp);
     }
 
+    // Strip User-Agent from per-media httpHeaders since _configureNativePlayer
+    // already assigns it to mpv's dedicated `user-agent` property (avoids
+    // duplicate User-Agent headers in FFmpeg/libmpv requests).
+    Map<String, String>? extraHeaders;
+    if (!isLocalFile && cleanHeaders.isNotEmpty) {
+      final filtered = <String, String>{
+        for (final entry in cleanHeaders.entries)
+          if (entry.key.toLowerCase() != 'user-agent') entry.key: entry.value,
+      };
+      if (filtered.isNotEmpty) {
+        extraHeaders = filtered;
+      }
+    }
+
     // Pass `start` on Media as well so media_kit's on_load hook applies it even
     // after an on_unload reset when reusing the same Player instance.
     await player.open(
       mk.Media(
         mediaResource,
-        httpHeaders: isLocalFile || cleanHeaders.isEmpty ? null : cleanHeaders,
+        httpHeaders: extraHeaders,
         start: startOffset > Duration.zero ? startOffset : null,
       ),
       play: false,
     );
     await player.setVolume(0.0);
+  }
+
+  Future<void> _handleUserRetry() async {
+    if (_disposed || _retryingStream) return;
+    _retryingStream = true;
+    final previousUrl = widget.videoUrl;
+    if (mounted) {
+      setState(() {
+        _errorMessage = null;
+        _lastMpvDiagnostic = null;
+        _videoBuffering = true;
+      });
+    }
+    try {
+      final retryCb = widget.onRetry;
+      if (retryCb != null) {
+        final refreshed = await retryCb();
+        if (_disposed || !mounted) return;
+        final liveUrl = widget.playbackState.snapshot.videoStreamUrl;
+        // If PlaybackState supplied a new videoStreamUrl, the parent rebuild
+        // mounts/reopens the fresh URL cleanly on the next frame.
+        if (refreshed &&
+            liveUrl != null &&
+            liveUrl.isNotEmpty &&
+            liveUrl != previousUrl) {
+          return;
+        }
+      }
+      if (_disposed || !mounted) return;
+      await _reopenUrl(widget.videoUrl, widget.httpHeaders);
+    } finally {
+      _retryingStream = false;
+    }
   }
 
   /// Silently recovers the secondary video player on a transient mid-track error
@@ -1175,9 +1229,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
                       onPressed: () {
-                        unawaited(
-                          _reopenUrl(widget.videoUrl, widget.httpHeaders),
-                        );
+                        unawaited(_handleUserRetry());
                       },
                       icon: const Icon(Icons.refresh_rounded, size: 16),
                       label: Text(widget.retryLabel),

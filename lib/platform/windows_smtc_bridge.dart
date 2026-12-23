@@ -26,7 +26,7 @@ final class WindowsSmtcBridge implements MediaControlsBridge {
 
   SMTCWindows? _smtc;
   StreamSubscription<PressedButton>? _buttonSub;
-  String? _lastTrackId;
+  String? _lastMetadataSignature;
   PlaybackPhase? _lastPhase;
   DateTime _lastTimelinePush = DateTime.fromMillisecondsSinceEpoch(0);
   bool _initialized = false;
@@ -140,13 +140,15 @@ final class WindowsSmtcBridge implements MediaControlsBridge {
     final snapshot = _appState.playback.snapshot;
     final track = snapshot.track;
     final phaseChanged = snapshot.phase != _lastPhase;
-    final identity = track?.videoId;
-    final trackChanged = identity != _lastTrackId;
+    final thumbUrl = track != null ? _validThumbnailUrl(track) : null;
+    final metadataSignature = track == null
+        ? null
+        : '${track.videoId}|${track.title}|${track.artistLabel}|${track.album?.name ?? ''}|${thumbUrl ?? ''}';
+    final trackChanged = metadataSignature != _lastMetadataSignature;
 
     if (trackChanged) {
-      _lastTrackId = identity;
+      _lastMetadataSignature = metadataSignature;
       if (track != null) {
-        final thumbUrl = _validThumbnailUrl(track);
         unawaited(
           smtc
               .updateMetadata(

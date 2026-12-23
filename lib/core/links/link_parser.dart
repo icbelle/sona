@@ -188,22 +188,30 @@ final class LinkParser {
       );
     }
 
-    // 3. /shorts/<id>
-    if (segments.length >= 2 && segments.first == 'shorts') {
+    // 3. /shorts/<id>, /live/<id>, /embed/<id>
+    if (segments.length >= 2 &&
+        (segments.first == 'shorts' ||
+            segments.first == 'live' ||
+            segments.first == 'embed')) {
       final id = segments[1].trim();
       if (_videoIdRegex.hasMatch(id)) {
         return ParsedLink(
           kind: ParsedLinkKind.track,
           rawInput: rawInput,
           videoId: id,
+          playlistId: validList,
           startPosition: startPos,
-          normalizedUrl: _canonicalWatchUrl(id, start: startPos),
+          normalizedUrl: _canonicalWatchUrl(
+            id,
+            listId: validList,
+            start: startPos,
+          ),
         );
       }
       return ParsedLink(
         kind: ParsedLinkKind.unsupported,
         rawInput: rawInput,
-        errorReason: 'Invalid shorts videoId.',
+        errorReason: 'Invalid ${segments.first} videoId.',
       );
     }
 

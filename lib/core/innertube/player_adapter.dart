@@ -33,6 +33,7 @@ final class PlayerAdapter {
   static const String hlsMimeType = 'application/x-mpegURL';
   static const double minWidescreenAspectRatio = 1.22;
   static const Duration videoProbeTimeout = Duration(seconds: 4);
+  static const Duration hlsManifestProbeTimeout = Duration(seconds: 8);
   static const Duration _videoCacheTtl = Duration(minutes: 25);
 
   final InnerTubeClient _client;
@@ -70,6 +71,8 @@ final class PlayerAdapter {
     String videoId,
     List<({String url, bool isHls})> candidates, {
     required Map<String, String> headers,
+    bool skipDirectWhenHlsPresent = false,
+    bool verifyUnboundedRange = false,
   }) {
     final cleanId = videoId.trim();
     if (cleanId.isEmpty || candidates.isEmpty) return;
@@ -80,6 +83,8 @@ final class PlayerAdapter {
           candidates,
           headers: headers,
           allowSquare: false,
+          skipDirectWhenHlsPresent: skipDirectWhenHlsPresent,
+          verifyUnboundedRange: verifyUnboundedRange,
         );
         final nowUtc = _now().toUtc();
         _videoStreamCache[cleanId] = (
@@ -99,6 +104,96 @@ final class PlayerAdapter {
     }();
     _videoProbeInFlight[cleanId] = future;
     unawaited(future);
+  }
+
+  /// Parses [Track] metadata (`title`, `author`, `channelId`, `duration`,
+  /// `thumbnails`, `videoType`, `isVideo`) from an InnerTube `/player` JSON payload.
+  static Track? parseTrackFromPlayerJson(
+    Map<String, dynamic> json, {
+    required String fallbackVideoId,
+  }) {
+    final details = asJsonMap(json['videoDetails']);
+    if (details == null) return null;
+    final videoId = asNonEmptyString(details['videoId']) ?? fallbackVideoId;
+    final title = asNonEmptyString(details['title']);
+    if (title == null) return null;
+
+    final author = asNonEmptyString(details['author']);
+    final channelId = asNonEmptyString(details['channelId']);
+    final artists = author != null
+        ? List<ArtistRef>.unmodifiable([ArtistRef(id: channelId, name: author)])
+        : const <ArtistRef>[];
+
+    final lengthSeconds = asIntValue(details['lengthSeconds']) ?? 0;
+    final duration = lengthSeconds > 0
+        ? Duration(seconds: lengthSeconds)
+        : Duration.zero;
+    final thumbnails = extractThumbnails(details['thumbnail']);
+    final musicVideoType = asNonEmptyString(details['musicVideoType']);
+
+    final streamingData = asJsonMap(json['streamingData']);
+    final directInspection = streamingData != null
+        ? _inspectDirectVideoFormats(streamingData, allowSquare: false)
+        : null;
+    final hasWidescreenStream = directInspection?.sawWidescreenVideo ?? false;
+    final onlySquareStream =
+        directInspection != null &&
+        directInspection.sawAnyDimensionedVideo &&
+        !directInspection.sawWidescreenVideo;
+    final hasWidescreenThumb = thumbnails.any(
+      (t) => t.height > 0 && (t.width / t.height) >= 1.25,
+    );
+
+    final isVideo = switch (musicVideoType) {
+      'MUSIC_VIDEO_TYPE_OMV' || 'MUSIC_VIDEO_TYPE_UGC' => true,
+      'MUSIC_VIDEO_TYPE_ATV' => false,
+      _ => !onlySquareStream && (hasWidescreenStream || hasWidescreenThumb),
+    };
+    final effectiveVideoType =
+        musicVideoType ?? (isVideo ? 'MUSIC_VIDEO_TYPE_UGC' : null);
+
+    return Track(
+      videoId: videoId,
+      title: title,
+      artists: artists,
+      duration: duration,
+      thumbnails: thumbnails,
+      videoType: effectiveVideoType,
+      isVideo: isVideo,
+    );
+  }
+
+  /// Fetches canonical YouTube video metadata (`title`, channel/artist, duration,
+  /// thumbnails, and video-type flags) via InnerTube `/player` without throwing.
+  Future<Track?> fetchTrackMetadata(String videoId) async {
+    final cleanId = videoId.trim();
+    if (cleanId.isEmpty) return null;
+    final identities = _client.config.playerIdentities;
+    final ordered = <ClientIdentity>[
+      ...identities.where((c) => !c.sendAuthCookies),
+      ...identities.where((c) => c.sendAuthCookies),
+    ];
+    for (final candidate in ordered.take(3)) {
+      try {
+        final json = await _client.post('player', {
+          'videoId': cleanId,
+          'cpn': _cpnGenerator(),
+          'contentCheckOk': true,
+          'racyCheckOk': true,
+          if (candidate.includePlaybackContext)
+            'playbackContext': {
+              'contentPlaybackContext': <String, dynamic>{
+                'html5Preference': 'HTML5_PREF_WANTS',
+              },
+            },
+        }, identity: candidate);
+        final parsed = parseTrackFromPlayerJson(json, fallbackVideoId: cleanId);
+        if (parsed != null) return parsed;
+      } catch (_) {
+        continue;
+      }
+    }
+    return null;
   }
 
   /// Returns `true` when video dimensions indicate a square or near-square static
@@ -279,6 +374,15 @@ final class PlayerAdapter {
         if (uri == null) continue;
 
         try {
+          final preferHls =
+              candidate.clientName == 'VISIONOS' ||
+              candidate.clientName == 'IOS';
+          // Cookie-authenticated web clients (WEB_REMIX/TVHTML5) emit direct
+          // video URLs without HLS that often 403 in libmpv when Cookie headers
+          // are stripped; defer their video lookup to VISIONOS HLS via
+          // resolveVideoStreamUrl instead of handing raw web video URLs to mpv.
+          final deferVideoToHlsClient = candidate.sendAuthCookies;
+
           if (isHlsFormat(fmt)) {
             final hlsStatus = await _client.probeStreamUrl(
               uri,
@@ -296,11 +400,39 @@ final class PlayerAdapter {
                 for (final other in parsed.audioFormats)
                   if (other != fmt) other,
               ];
+              final nowUtc = _now().toUtc();
+              final cachedVideo = _videoStreamCache[videoId];
+              final hasValidCachedVideo =
+                  cachedVideo != null && nowUtc.isBefore(cachedVideo.expiresAt);
+              String? verifiedVideoUrl;
+              Map<String, String> verifiedVideoHeaders = const {};
+              var videoProbePending = false;
+              if (hasValidCachedVideo) {
+                verifiedVideoUrl = cachedVideo.url;
+                verifiedVideoHeaders = cachedVideo.url != null
+                    ? cachedVideo.headers
+                    : const {};
+              } else if (candidateVideoStreams.isNotEmpty) {
+                videoProbePending = true;
+                if (!deferVideoToHlsClient) {
+                  _scheduleBackgroundVideoProbe(
+                    videoId,
+                    candidateVideoStreams,
+                    headers: streamHeaders,
+                    skipDirectWhenHlsPresent: preferHls,
+                    verifyUnboundedRange: candidate.clientName != 'VISIONOS',
+                  );
+                }
+              }
               return parsed.copyWith(
                 audioFormats: List.unmodifiable(reordered),
                 resolvedByClient: candidate.clientName,
                 httpHeaders: streamHeaders,
                 resolutionLogs: List.unmodifiable(logs),
+                videoStreamUrl: verifiedVideoUrl,
+                videoHttpHeaders: verifiedVideoHeaders,
+                clearVideoStream: verifiedVideoUrl == null,
+                videoProbePending: videoProbePending,
               );
             }
             logs.add(
@@ -315,14 +447,15 @@ final class PlayerAdapter {
 
           // Check cached video first; if uncached direct (non-HLS) video candidates exist
           // and this is the primary audio format, probe direct video in parallel with the
-          // audio probes (0 extra RTT). Slow HLS manifest downloads are deferred to the
-          // background so audio starts immediately.
+          // audio probes (0 extra RTT). Slow HLS manifest downloads and cookie-web video
+          // lookups are deferred to the background so audio starts immediately.
           final nowUtc = _now().toUtc();
           final cachedVideo = _videoStreamCache[videoId];
           final hasValidCachedVideo =
               cachedVideo != null && nowUtc.isBefore(cachedVideo.expiresAt);
           final shouldParallelProbeDirectVideo =
               !hasValidCachedVideo &&
+              !deferVideoToHlsClient &&
               fmt == formatsToProbe.first &&
               candidateVideoStreams.isNotEmpty &&
               !candidateVideoStreams.first.isHls;
@@ -333,18 +466,22 @@ final class PlayerAdapter {
             rangeHeader: 'bytes=0-',
           );
           final midProbeFuture = needsMidProbe
-              ? _client.probeStreamUrl(
-                  uri,
-                  headers: streamHeaders,
-                  rangeHeader: midFileProbeRange,
-                )
+              ? _client
+                    .probeStreamUrl(
+                      uri,
+                      headers: streamHeaders,
+                      rangeHeader: midFileProbeRange,
+                    )
+                    .catchError((_) => 0)
               : null;
           final directVideoProbeFuture = shouldParallelProbeDirectVideo
               ? _probeVideoCandidates(
                   candidateVideoStreams,
                   headers: streamHeaders,
                   allowSquare: false,
-                )
+                  skipDirectWhenHlsPresent: preferHls,
+                  verifyUnboundedRange: candidate.clientName != 'VISIONOS',
+                ).catchError((_) => null)
               : null;
 
           final status = await startProbeFuture;
@@ -397,16 +534,23 @@ final class PlayerAdapter {
                   headers: streamHeaders,
                   expiresAt: _now().toUtc().add(_videoCacheTtl),
                 );
+              } else if (candidateVideoStreams.isNotEmpty) {
+                videoProbePending = true;
               }
             } else if (candidateVideoStreams.isNotEmpty) {
               // Defer HLS manifest fetch/variant selection (typically 500–1500ms)
-              // to the background so audio starts immediately without stalling.
+              // or cross-client VISIONOS HLS lookup to the background so audio
+              // starts immediately without stalling.
               videoProbePending = true;
-              _scheduleBackgroundVideoProbe(
-                videoId,
-                candidateVideoStreams,
-                headers: streamHeaders,
-              );
+              if (!deferVideoToHlsClient) {
+                _scheduleBackgroundVideoProbe(
+                  videoId,
+                  candidateVideoStreams,
+                  headers: streamHeaders,
+                  skipDirectWhenHlsPresent: preferHls,
+                  verifyUnboundedRange: candidate.clientName != 'VISIONOS',
+                );
+              }
             }
 
             return parsed.copyWith(
@@ -482,7 +626,9 @@ final class PlayerAdapter {
     if (cleanId.isEmpty) return null;
 
     final nowUtc = _now().toUtc();
-    if (!forceRefresh) {
+    if (forceRefresh) {
+      invalidateVideoCache(cleanId);
+    } else {
       final cached = _videoStreamCache[cleanId];
       if (cached != null && nowUtc.isBefore(cached.expiresAt)) {
         if (cached.url == null || cached.url!.isEmpty) return null;
@@ -535,6 +681,8 @@ final class PlayerAdapter {
           videoCandidates,
           headers: headers,
           allowSquare: isCounterpart,
+          skipDirectWhenHlsPresent: preferHls,
+          verifyUnboundedRange: candidate.clientName != 'VISIONOS',
         );
         if (winningUrl != null) {
           _videoStreamCache[cleanId] = (
@@ -717,16 +865,30 @@ final class PlayerAdapter {
     List<({String url, bool isHls})> candidates, {
     required Map<String, String> headers,
     required bool allowSquare,
+    bool skipDirectWhenHlsPresent = false,
+    bool verifyUnboundedRange = false,
   }) async {
+    final hasHlsCandidate = candidates.any((c) => c.isHls);
     for (final vc in candidates.take(4)) {
+      if (!vc.isHls && skipDirectWhenHlsPresent && hasHlsCandidate) {
+        // VISIONOS/IOS direct adaptive video URLs frequently fail with HTTP 403
+        // inside libmpv's TLS stack; never fall back to them when HLS was
+        // advertised on the same player response.
+        continue;
+      }
       final uri = Uri.tryParse(vc.url);
       if (uri == null) continue;
       try {
         if (vc.isHls) {
-          final manifest = await _client.fetchText(
+          var manifest = await _client.fetchText(
             uri,
             headers: headers,
-            timeout: videoProbeTimeout,
+            timeout: hlsManifestProbeTimeout,
+          );
+          manifest ??= await _client.fetchText(
+            uri,
+            headers: headers,
+            timeout: hlsManifestProbeTimeout,
           );
           if (manifest == null || !manifest.contains('#EXTM3U')) {
             continue;
@@ -737,7 +899,7 @@ final class PlayerAdapter {
           );
           if (selection.onlySquareArt) {
             // Master manifest contains only square album-cover variants (e.g. 480x480).
-            continue;
+            return null;
           }
           if (selection.variantUrl != null) {
             return selection.variantUrl;
@@ -753,6 +915,17 @@ final class PlayerAdapter {
           timeout: videoProbeTimeout,
         );
         if (status == 200 || status == 206) {
+          if (verifyUnboundedRange) {
+            final openStatus = await _client.probeStreamUrl(
+              uri,
+              headers: headers,
+              rangeHeader: 'bytes=0-',
+              timeout: videoProbeTimeout,
+            );
+            if (openStatus != 200 && openStatus != 206) {
+              continue;
+            }
+          }
           return vc.url;
         }
       } catch (_) {

@@ -1081,11 +1081,14 @@ final class _AppShellState extends State<AppShell>
       if (!mounted) return;
       if (res.ok) {
         _searchController.clear();
+        final resolvedTitle = widget.appState.links.lastResolved?.track?.title
+            .trim();
+        final displayLabel = (resolvedTitle != null && resolvedTitle.isNotEmpty)
+            ? resolvedTitle
+            : (parsed.videoId ?? parsed.playlistId ?? trimmed);
         setState(() {
           _filterQuery = '';
-          _linkBannerMessage = strings.linkPlaying(
-            parsed.videoId ?? parsed.playlistId ?? trimmed,
-          );
+          _linkBannerMessage = strings.linkPlaying(displayLabel);
           _linkBannerError = false;
         });
       } else if (res case CommandFailure(:final failure)) {

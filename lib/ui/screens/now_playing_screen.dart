@@ -1370,6 +1370,7 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
                   borderRadius: 12,
                   errorLabel: strings.videoLoadFailed,
                   retryLabel: strings.retry,
+                  onRetry: widget.appState.playback.refreshVideoStream,
                   onDebugBuild: widget.onDebugVideoViewportBuild,
                 ),
               )

@@ -129,11 +129,31 @@ final class LinksState extends ChangeNotifier {
               startPosition: parsed.startPosition,
             );
           } else {
-            actionResult = await playback.play(
+            // Route hydrated direct links through the exact same queue/radio
+            // initialization pipeline used by Search results so UP NEXT,
+            // mood chips, lyrics/related IDs, and playback state stay in sync.
+            final radioResult = await queue.startRadio(
               target.track!,
-              origin: QueueOrigin.link,
+              autoPlay: true,
               startPosition: parsed.startPosition,
+              origin: QueueOrigin.link,
+              prefetchedPage: target.radioPage,
             );
+            if (radioResult.ok ||
+                playback.snapshot.track?.videoId == target.track!.videoId) {
+              actionResult = radioResult;
+            } else {
+              // If radio context could not be fetched (e.g. non-radioable upload
+              // or offline track), still replace UP NEXT with the hydrated track
+              // and start playback cleanly instead of leaving a stale queue.
+              actionResult = await queue.loadTracks(
+                [target.track!],
+                origin: QueueOrigin.link,
+                autoPlay: true,
+                startPosition: parsed.startPosition,
+                sourceLabel: target.track!.title,
+              );
+            }
           }
         case _LinkAction.playRadio:
           if (target.isPlaylist) {
@@ -148,6 +168,9 @@ final class LinksState extends ChangeNotifier {
             actionResult = await queue.startRadio(
               target.track!,
               autoPlay: true,
+              startPosition: parsed.startPosition,
+              origin: QueueOrigin.link,
+              prefetchedPage: target.radioPage,
             );
           }
         case _LinkAction.queue:

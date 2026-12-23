@@ -175,11 +175,13 @@ final class AppState {
       reporter: reporter,
       config: effectiveConfig,
       playbackTracker: playbackTracker,
-      resolveVideoStream: (videoId, {bool isCounterpart = false}) =>
-          playerAdapter.resolveVideoStreamUrl(
-            videoId,
-            isCounterpart: isCounterpart,
-          ),
+      resolveVideoStream:
+          (videoId, {bool isCounterpart = false, bool forceRefresh = false}) =>
+              playerAdapter.resolveVideoStreamUrl(
+                videoId,
+                isCounterpart: isCounterpart,
+                forceRefresh: forceRefresh,
+              ),
     );
 
     settings = SettingsState(
@@ -434,6 +436,7 @@ final class AppState {
       openDatabase: openDatabase,
       downloadsDirectory: downloadsDirectory,
       browseAdapter: browseAdapter,
+      radioAdapter: radioAdapter,
       lyricsAdapter: lyricsAdapter,
       playerAdapter: playerAdapter,
       queueSource: queueSource,
@@ -485,6 +488,7 @@ final class AppState {
     required this._openDatabase,
     required this._downloadsDirectory,
     required this._browseAdapter,
+    required this._radioAdapter,
     required this._lyricsAdapter,
     required this._playerAdapter,
     required this._queueSource,
@@ -523,6 +527,7 @@ final class AppState {
   final Future<AppDatabase> Function()? _openDatabase;
   final String? _downloadsDirectory;
   final BrowseAdapter _browseAdapter;
+  final RadioAdapter _radioAdapter;
   final LyricsAdapter _lyricsAdapter;
   final PlayerAdapter _playerAdapter;
   final QueueSource _queueSource;
@@ -851,6 +856,9 @@ final class AppState {
     final linkResolver = LinkResolver(
       browseAdapter: _browseAdapter,
       trackDao: trackDao,
+      radioAdapter: _radioAdapter,
+      playerAdapter: _playerAdapter,
+      httpClient: _httpClient,
     );
     links.attach(
       resolver: linkResolver,

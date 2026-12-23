@@ -25,6 +25,17 @@ final class RadioAdapter {
     return parseRadioResponse(json);
   }
 
+  /// Fetches the watch-next panel for a single [videoId] without a radio mix
+  /// prefix, useful for hydrating track metadata on videos where `RDAMVM` does
+  /// not return the requested item at index 0.
+  Future<RadioPage> fetchWatchNext(String videoId) async {
+    final json = await _client.post('next', {
+      'videoId': videoId,
+      'isAudioOnly': true,
+    });
+    return parseRadioResponse(json);
+  }
+
   Future<RadioPage> fetchMoodChip(
     RadioMoodChip chip, {
     String? currentVideoId,
@@ -231,6 +242,14 @@ final class RadioAdapter {
 
     final duration = parseDurationText(extractRunsText(renderer['lengthText']));
     final thumbnails = extractThumbnails(renderer['thumbnail']);
+    final videoType = extractMusicVideoType(watch);
+    final hasWidescreenThumb = thumbnails.any(
+      (t) => t.height > 0 && (t.width / t.height) >= 1.25,
+    );
+    final isVideo =
+        videoType == 'MUSIC_VIDEO_TYPE_OMV' ||
+        videoType == 'MUSIC_VIDEO_TYPE_UGC' ||
+        (videoType != 'MUSIC_VIDEO_TYPE_ATV' && hasWidescreenThumb);
 
     return Track(
       videoId: videoId,
@@ -243,11 +262,12 @@ final class RadioAdapter {
       duration: duration,
       thumbnails: thumbnails,
       explicit: hasExplicitBadge(renderer['badges']),
-      videoType: extractMusicVideoType(watch),
+      videoType: videoType,
       likeStatus: extractLikeStatus(renderer),
       pairedVideoId: pairedVideoId != null && pairedVideoId != videoId
           ? pairedVideoId
           : null,
+      isVideo: isVideo,
     );
   }
 }
