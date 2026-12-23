@@ -4,6 +4,17 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-23
+
+### Added
+- **Privacy-safe diagnostic logs**: added a one-click **Copy diagnostic logs** button in Settings (next to Restart Engine) that copies app version, OS, audio device, playback state, failed download summaries, and the last 80 sanitized playback/stream events while stripping cookies, tokens, signed stream parameters, emails, and local user paths.
+- **Buffering stall watchdog**: automatically detects streams stuck in buffering for 15 seconds—reloading the audio engine when audio is already buffered (WASAPI/device stalls) or force-refreshing the stream URL when no bytes arrive—and cleanly reports an actionable error instead of spinning indefinitely at `0:00`.
+
+### Improved
+- **Faster & more resilient stream probing**: capped per-client `/player` fallback attempts (`2 attempts`, `8s` timeout), tightened stream reachability probe timeouts (`5s` + `2s` cancel guard), and added an automatic bounded `Range: bytes=0-65535` timeout fallback (while keeping the 512 KB mid-file check active) for networks behind antivirus HTTPS scanners or transparent proxies.
+- **`libmpv` automatic stream reconnect**: enabled FFmpeg reconnect options (`reconnect=1,reconnect_streamed=1,reconnect_delay_max=3`) with a `12s` network timeout to recover cleanly from transient connection drops.
+- **Clearer download failure feedback**: failed download rows in `Downloads` now display concise privacy-safe failure reasons (such as `Network timeout`, `Stream unavailable or blocked`, or `Sign in required`) and record details to diagnostics.
+
 ## [1.1.0] - 2026-12-23
 
 ### Added
