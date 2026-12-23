@@ -58,7 +58,7 @@ final class SearchAdapter {
     return parseSearchResponse(json, query: trimmed, filter: filter);
   }
 
-  /// Fetches the next page of results for a category search continuation token.
+  /// Fetches the next page of results for a search continuation token.
   Future<SearchResults> fetchContinuation(
     String continuation, {
     required String query,
@@ -68,11 +68,9 @@ final class SearchAdapter {
     if (token.isEmpty) {
       return SearchResults(query: query, filter: filter);
     }
-    final json = await _client.post(
-      'search',
-      {'continuation': token},
-      queryParams: {'ctoken': token, 'continuation': token, 'type': 'next'},
-    );
+    // Send continuation in the JSON body (modern WEB_REMIX format) rather than
+    // duplicating it in queryParams, which can double-encode tokens ending in %3D.
+    final json = await _client.post('search', {'continuation': token});
     return parseSearchResponse(json, query: query, filter: filter);
   }
 
@@ -145,18 +143,24 @@ final class SearchAdapter {
     required String query,
     SearchFilter filter = SearchFilter.all,
   }) {
-    // 1. Continuation payload (`musicShelfContinuation` or `sectionListContinuation`)
+    // 1. Continuation payload (`musicShelfContinuation`, `musicPlaylistShelfContinuation`,
+    // `gridContinuation`, or `onResponseReceivedCommands`).
     final contContents = asJsonMap(json['continuationContents']);
-    final shelfCont = asJsonMap(contContents?['musicShelfContinuation']);
+    final shelfCont =
+        asJsonMap(contContents?['musicShelfContinuation']) ??
+        asJsonMap(contContents?['musicPlaylistShelfContinuation']) ??
+        asJsonMap(contContents?['gridContinuation']);
     if (shelfCont != null) {
       final isVideoShelf = filter == SearchFilter.videos;
+      final rawItems = asJsonList(shelfCont['contents']).isNotEmpty
+          ? asJsonList(shelfCont['contents'])
+          : asJsonList(shelfCont['items']);
       final items = _deduplicateItems(
-        HomeAdapter.parseShelfItems(
-          asJsonList(shelfCont['contents']),
-          forceVideo: isVideoShelf,
-        ),
+        HomeAdapter.parseShelfItems(rawItems, forceVideo: isVideoShelf),
       );
-      final nextToken = extractContinuationToken(shelfCont['continuations']);
+      final nextToken =
+          extractContinuationToken(shelfCont['continuations']) ??
+          extractContinuationItemToken(rawItems);
       return SearchResults(
         query: query,
         filter: filter,
@@ -174,20 +178,66 @@ final class SearchAdapter {
       );
     }
 
+    final commandItems = _extractResponseCommandContinuationItems(json);
+    if (commandItems.isNotEmpty) {
+      return _parseSectionContents(
+        commandItems,
+        query: query,
+        filter: filter,
+        initialContinuation: extractContinuationItemToken(commandItems),
+      );
+    }
+
     final sectionListCont = asJsonMap(contContents?['sectionListContinuation']);
     final sectionList = sectionListCont ?? _findSectionList(json);
     if (sectionList == null) {
       return SearchResults(query: query, filter: filter);
     }
 
+    final sectionContents = asJsonList(sectionList['contents']);
+    final initialContinuation =
+        extractContinuationToken(sectionList['continuations']) ??
+        extractContinuationItemToken(sectionContents);
+    return _parseSectionContents(
+      sectionContents,
+      query: query,
+      filter: filter,
+      initialContinuation: initialContinuation,
+    );
+  }
+
+  static List<dynamic> _extractResponseCommandContinuationItems(
+    Map<String, dynamic> json,
+  ) {
+    final out = <dynamic>[];
+    for (final rawCmd in asJsonList(json['onResponseReceivedCommands'])) {
+      final cmd = asJsonMap(rawCmd);
+      if (cmd == null) continue;
+      final append = asJsonMap(cmd['appendContinuationItemsAction']);
+      if (append != null) {
+        out.addAll(asJsonList(append['continuationItems']));
+      }
+      final reload = asJsonMap(cmd['reloadContinuationItemsCommand']);
+      if (reload != null) {
+        out.addAll(asJsonList(reload['continuationItems']));
+      }
+    }
+    return out;
+  }
+
+  static SearchResults _parseSectionContents(
+    List<dynamic> rawSections, {
+    required String query,
+    required SearchFilter filter,
+    String? initialContinuation,
+  }) {
     FeedItem? topResult;
     SearchSpellCorrection? spellCorrection;
     final topResultSubItems = <FeedItem>[];
     final seenInlineKeys = <String>{};
     final shelves = <SearchShelf>[];
-    String? topLevelContinuation = extractContinuationToken(
-      sectionList['continuations'],
-    );
+    String? topLevelContinuation = initialContinuation;
+    String? firstShelfContinuation;
 
     void addInlineItems(List<FeedItem> parsed) {
       for (final item in parsed) {
@@ -205,9 +255,10 @@ final class SearchAdapter {
       final isVideoShelf =
           filter == SearchFilter.videos ||
           HomeAdapter.isVideoShelfTitle(resolvedTitle);
+      final rawShelfItems = asJsonList(musicShelf['contents']);
       final items = _deduplicateItems(
         HomeAdapter.parseShelfItems(
-          asJsonList(musicShelf['contents']),
+          rawShelfItems,
           shelfTitle: resolvedTitle,
           forceVideo: isVideoShelf,
         ),
@@ -217,10 +268,10 @@ final class SearchAdapter {
       );
       final showAllParams = asNonEmptyString(bottomSearch?['params']);
       final showAllFilter = inferFilterFromTitle(resolvedTitle);
-      final shelfContToken = extractContinuationToken(
-        musicShelf['continuations'],
-      );
-      topLevelContinuation ??= shelfContToken;
+      final shelfContToken =
+          extractContinuationToken(musicShelf['continuations']) ??
+          extractContinuationItemToken(rawShelfItems);
+      firstShelfContinuation ??= shelfContToken;
 
       if (items.isNotEmpty) {
         shelves.add(
@@ -236,9 +287,24 @@ final class SearchAdapter {
       }
     }
 
-    for (final rawSection in asJsonList(sectionList['contents'])) {
+    for (final rawSection in rawSections) {
       final section = asJsonMap(rawSection);
       if (section == null) continue;
+
+      if (section.containsKey('continuationItemRenderer')) {
+        topLevelContinuation ??= extractContinuationItemToken([section]);
+        continue;
+      }
+
+      if (section.containsKey('musicResponsiveListItemRenderer') ||
+          section.containsKey('musicTwoRowItemRenderer')) {
+        addInlineItems(
+          HomeAdapter.parseShelfItems([
+            section,
+          ], forceVideo: filter == SearchFilter.videos),
+        );
+        continue;
+      }
 
       // A. Hero Top Result + inline mixed contents (`musicCardShelfRenderer`)
       final cardShelf = asJsonMap(section['musicCardShelfRenderer']);
@@ -269,10 +335,14 @@ final class SearchAdapter {
 
       // C. `itemSectionRenderer` — can contain spell-correction banners, inline
       // mixed `musicResponsiveListItemRenderer` items (YouTube Music 2026 All-tab
-      // layout), or nested `musicShelfRenderer` blocks. Never abort loop on unknown entries.
+      // layout), nested `musicShelfRenderer` blocks, or `continuationItemRenderer`.
       final itemSection = asJsonMap(section['itemSectionRenderer']);
       if (itemSection != null) {
-        for (final rawChild in asJsonList(itemSection['contents'])) {
+        final children = asJsonList(itemSection['contents']);
+        topLevelContinuation ??=
+            extractContinuationToken(itemSection['continuations']) ??
+            extractContinuationItemToken(children);
+        for (final rawChild in children) {
           final child = asJsonMap(rawChild);
           if (child == null) continue;
 
@@ -320,6 +390,14 @@ final class SearchAdapter {
           }
         }
       }
+    }
+
+    // Only promote a shelf-level continuation to page-level continuation on filtered
+    // tabs or single-shelf responses so multi-shelf "All" results never splice one
+    // category's continuation into an unrelated shelf.
+    if (topLevelContinuation == null &&
+        (filter != SearchFilter.all || shelves.length == 1)) {
+      topLevelContinuation = firstShelfContinuation;
     }
 
     // For filtered category tabs (or sectionListContinuation) where YouTube returns

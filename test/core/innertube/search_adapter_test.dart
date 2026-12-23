@@ -1,6 +1,14 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:ytmusic_client/core/config/app_config.dart';
+import 'package:ytmusic_client/core/innertube/auth.dart';
+import 'package:ytmusic_client/core/innertube/innertube_client.dart';
 import 'package:ytmusic_client/core/innertube/models/models.dart';
 import 'package:ytmusic_client/core/innertube/search_adapter.dart';
+import 'package:ytmusic_client/state/search_state.dart';
 
 void main() {
   test('SearchAdapter parses English aurra All response: spell correction, hero topResult, musicCardShelfRenderer.contents, flat itemSectionRenderer rows, and all localized shelves', () {
@@ -106,6 +114,325 @@ void main() {
       (filtered.shelves.single.items.single as FeedTrack).track.videoId,
       'song_only_1',
     );
+  });
+
+  test('SearchAdapter ignores reloadContinuationData and parses continuationItemRenderer + onResponseReceivedCommands', () {
+    final reloadOnly = SearchAdapter.parseSearchResponse(
+      {
+        'contents': {
+          'tabbedSearchResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'content': {
+                    'sectionListRenderer': {
+                      'continuations': [
+                        {
+                          'reloadContinuationData': {
+                            'continuation': 'reload_not_pagination',
+                          },
+                        },
+                      ],
+                      'contents': [
+                        {
+                          'musicShelfRenderer': {
+                            'title': {
+                              'runs': [
+                                {'text': 'Songs'},
+                              ],
+                            },
+                            'contents': [
+                              _responsiveSong(
+                                videoId: 's1',
+                                title: 'Song One',
+                                subtitle: 'Song • Artist • 3:00',
+                              ),
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+      query: 'song',
+      filter: SearchFilter.all,
+    );
+    expect(reloadOnly.continuation, isNull);
+
+    final fromCommands = SearchAdapter.parseSearchResponse(
+      {
+        'onResponseReceivedCommands': [
+          {
+            'appendContinuationItemsAction': {
+              'continuationItems': [
+                _responsiveSong(
+                  videoId: 'cmd_s1',
+                  title: 'Command Song',
+                  subtitle: 'Song • Artist • 2:45',
+                ),
+                {
+                  'continuationItemRenderer': {
+                    'continuationEndpoint': {
+                      'continuationCommand': {'token': 'next_cmd_tok'},
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      query: 'song',
+      filter: SearchFilter.songs,
+    );
+    expect(fromCommands.shelves, hasLength(1));
+    expect(
+      (fromCommands.shelves.single.items.single as FeedTrack).track.videoId,
+      'cmd_s1',
+    );
+    expect(fromCommands.continuation, 'next_cmd_tok');
+  });
+
+  test('SearchState.loadMore sends body-only continuation, deduplicates, appends All shelves, hops empty pages, and surfaces errors', () async {
+    final requests = <({Uri url, Map<String, dynamic> body})>[];
+    var shouldFail = false;
+
+    final mockHttp = MockClient((req) async {
+      final body = jsonDecode(req.body) as Map<String, dynamic>;
+      requests.add((url: req.url, body: body));
+      if (shouldFail) {
+        return http.Response('Internal Error', 500);
+      }
+      final cont = body['continuation'] as String?;
+      if (cont == null) {
+        final params = body['params'] as String?;
+        if (params == null) {
+          return http.Response(
+            jsonEncode({
+              'contents': {
+                'sectionListRenderer': {
+                  'continuations': [
+                    {
+                      'nextContinuationData': {'continuation': 'all_p2'},
+                    },
+                  ],
+                  'contents': [
+                    {
+                      'musicShelfRenderer': {
+                        'title': {
+                          'runs': [
+                            {'text': 'Songs'},
+                          ],
+                        },
+                        'contents': [
+                          _responsiveSong(
+                            videoId: 'a1',
+                            title: 'Alpha',
+                            subtitle: 'Song • A • 3:00',
+                          ),
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'contents': {
+              'sectionListRenderer': {
+                'contents': [
+                  {
+                    'musicShelfRenderer': {
+                      'title': {
+                        'runs': [
+                          {'text': 'Songs'},
+                        ],
+                      },
+                      'continuations': [
+                        {
+                          'nextContinuationData': {
+                            'continuation': 'tok_with_pct%3D',
+                          },
+                        },
+                      ],
+                      'contents': [
+                        _responsiveSong(
+                          videoId: 's1',
+                          title: 'One',
+                          subtitle: 'Song • A • 3:00',
+                        ),
+                        _responsiveSong(
+                          videoId: 's2',
+                          title: 'Two',
+                          subtitle: 'Song • A • 3:10',
+                        ),
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (cont == 'all_p2') {
+        return http.Response(
+          jsonEncode({
+            'continuationContents': {
+              'sectionListContinuation': {
+                'contents': [
+                  {
+                    'musicShelfRenderer': {
+                      'title': {
+                        'runs': [
+                          {'text': 'Videos'},
+                        ],
+                      },
+                      'contents': [
+                        _responsiveVideo(
+                          videoId: 'v1',
+                          title: 'Video One',
+                          subtitle: 'Video • A • 4:00',
+                        ),
+                      ],
+                    },
+                  },
+                  {
+                    'musicShelfRenderer': {
+                      'title': {
+                        'runs': [
+                          {'text': 'Other'},
+                        ],
+                      },
+                      'contents': [
+                        _responsiveSong(
+                          videoId: 'o1',
+                          title: 'Other Song',
+                          subtitle: 'Song • B • 2:30',
+                        ),
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (cont == 'tok_with_pct%3D') {
+        // Return only duplicate items + a next token so SearchState auto-hops!
+        return http.Response(
+          jsonEncode({
+            'continuationContents': {
+              'musicShelfContinuation': {
+                'continuations': [
+                  {
+                    'nextContinuationData': {'continuation': 'tok_p3'},
+                  },
+                ],
+                'contents': [
+                  _responsiveSong(
+                    videoId: 's2',
+                    title: 'Two',
+                    subtitle: 'Song • A • 3:10',
+                  ),
+                ],
+              },
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (cont == 'tok_p3') {
+        return http.Response(
+          jsonEncode({
+            'continuationContents': {
+              'musicShelfContinuation': {
+                'continuations': [
+                  {
+                    'nextContinuationData': {'continuation': 'tok_p4'},
+                  },
+                ],
+                'contents': [
+                  _responsiveSong(
+                    videoId: 's2',
+                    title: 'Two',
+                    subtitle: 'Song • A • 3:10',
+                  ),
+                  _responsiveSong(
+                    videoId: 's3',
+                    title: 'Three',
+                    subtitle: 'Song • A • 3:20',
+                  ),
+                ],
+              },
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response('{}', 200);
+    });
+
+    final store = InMemoryCredentialStore();
+    final client = InnerTubeClient(
+      httpClient: mockHttp,
+      config: AppConfig(maxRetries: 0),
+      auth: SapisidHashAuth(store: store),
+      credentialStore: store,
+    );
+    final search = SearchState(searchAdapter: SearchAdapter(client));
+    addTearDown(search.dispose);
+
+    // 1. All tab preserves multiple new shelves returned by sectionListContinuation.
+    await search.search('test', filter: SearchFilter.all);
+    expect(search.hasMore, isTrue);
+    await search.loadMore();
+    expect(
+      search.shelves.map((s) => s.title).toList(),
+      equals(['Songs', 'Videos', 'Other']),
+    );
+    expect(search.hasMore, isFalse);
+
+    // 2. Songs tab sends body-only continuation (no double-encoded queryParams),
+    //    auto-hops past duplicate-only page, and deduplicates overlapping items.
+    await search.search('test', filter: SearchFilter.songs);
+    expect(search.shelves.single.items, hasLength(2));
+    await search.loadMore();
+    final contReq = requests.firstWhere(
+      (r) => r.body['continuation'] == 'tok_with_pct%3D',
+    );
+    expect(contReq.url.queryParameters.containsKey('ctoken'), isFalse);
+    expect(contReq.url.queryParameters.containsKey('continuation'), isFalse);
+    expect(
+      search.shelves.single.items
+          .map((i) => (i as FeedTrack).track.videoId)
+          .toList(),
+      equals(['s1', 's2', 's3']),
+    );
+    expect(search.hasMore, isTrue);
+
+    // 3. Network failure surfaces loadMoreError cleanly instead of silent no-op.
+    shouldFail = true;
+    await search.loadMore();
+    expect(search.loadMoreError, isNotNull);
+    expect(search.hasMore, isTrue);
   });
 }
 

@@ -62,6 +62,8 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
   String? _lastRelatedTrackId;
   _MediaDisplayMode _mediaMode = _MediaDisplayMode.song;
   String? _lastMediaTrackId;
+  bool _videoViewportReady = false;
+  bool _videoViewportError = false;
 
   // Cached structural playback fields so position/bufferedPosition ticks NEVER
   // rebuild NowPlayingScreen, ResonanceBackdrop, or SyncedVideoViewport.
@@ -248,8 +250,15 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
         if (currentVideoId != _lastMediaTrackId) {
           _lastMediaTrackId = currentVideoId;
           _mediaMode = _MediaDisplayMode.song;
+          _videoViewportReady = false;
+          _videoViewportError = false;
         } else if (!hasPlayableVideo && _mediaMode == _MediaDisplayMode.video) {
           _mediaMode = _MediaDisplayMode.song;
+          _videoViewportReady = false;
+          _videoViewportError = false;
+        } else if (!hasPlayableVideo) {
+          _videoViewportReady = false;
+          _videoViewportError = false;
         }
 
         final foreground = SafeArea(
@@ -1330,10 +1339,21 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
     required double videoHeight,
     required double artBorderRadius,
   }) {
-    final showVideo =
-        _mediaMode == _MediaDisplayMode.video &&
-        pb.hasVideo &&
-        pb.videoStreamUrl != null;
+    final hasPlayableVideo =
+        pb.hasVideo && (pb.videoStreamUrl?.isNotEmpty ?? false);
+    final showVideo = _mediaMode == _MediaDisplayMode.video && hasPlayableVideo;
+    // Keep the muted video player mounted and playing in lockstep behind Song
+    // artwork while Now Playing is open (unless Performance Mode is enabled) so
+    // Song <-> Video switches reveal the already-synced frame instantaneously.
+    final mountVideoViewport =
+        hasPlayableVideo &&
+        (!widget.appState.settings.performanceMode || showVideo);
+    // Keep the album cover visible until the locked video frame is ready (or
+    // an error card needs user retry), eliminating black loading screens.
+    final showCoverOverlay =
+        !showVideo || (!_videoViewportReady && !_videoViewportError);
+    final showWarmingScrim =
+        showVideo && !_videoViewportReady && !_videoViewportError;
 
     final targetWidth = showVideo ? videoWidth : squareSize;
     final targetHeight = showVideo ? videoHeight : squareSize;
@@ -1355,32 +1375,85 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
           ),
         ],
       ),
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 220),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        child: showVideo
-            ? AspectRatio(
-                key: ValueKey('video_${track?.videoId}_${pb.videoStreamUrl}'),
-                aspectRatio: 16 / 9,
-                child: SyncedVideoViewport(
-                  videoUrl: pb.videoStreamUrl!,
-                  httpHeaders: pb.videoHttpHeaders,
-                  playbackState: widget.appState.playback,
-                  borderRadius: 12,
-                  errorLabel: strings.videoLoadFailed,
-                  retryLabel: strings.retry,
-                  onRetry: widget.appState.playback.refreshVideoStream,
-                  onDebugBuild: widget.onDebugVideoViewportBuild,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(targetRadius),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (mountVideoViewport)
+              Positioned.fill(
+                child: IgnorePointer(
+                  ignoring: !showVideo,
+                  child: SyncedVideoViewport(
+                    key: const ValueKey('now_playing_synced_video'),
+                    videoUrl: pb.videoStreamUrl!,
+                    httpHeaders: pb.videoHttpHeaders,
+                    playbackState: widget.appState.playback,
+                    isPresented: showVideo,
+                    borderRadius: targetRadius,
+                    errorLabel: strings.videoLoadFailed,
+                    retryLabel: strings.retry,
+                    onRetry: widget.appState.playback.refreshVideoStream,
+                    onReadyChanged: (ready) {
+                      if (!mounted || _videoViewportReady == ready) return;
+                      setState(() => _videoViewportReady = ready);
+                    },
+                    onErrorChanged: (hasError) {
+                      if (!mounted || _videoViewportError == hasError) return;
+                      setState(() => _videoViewportError = hasError);
+                    },
+                    onDebugBuild: widget.onDebugVideoViewportBuild,
+                  ),
                 ),
-              )
-            : TrackArtwork(
-                key: const ValueKey('now_playing_song_art'),
-                url: coverUrl,
-                size: squareSize,
-                borderRadius: artBorderRadius,
-                keepPreviousOnChange: true,
               ),
+            Positioned.fill(
+              child: IgnorePointer(
+                ignoring: !showCoverOverlay || showVideo,
+                child: AnimatedOpacity(
+                  key: const ValueKey('now_playing_cover_overlay'),
+                  opacity: showCoverOverlay ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  child: LayoutBuilder(
+                    builder: (context, stageConstraints) {
+                      final w = stageConstraints.maxWidth.isFinite
+                          ? stageConstraints.maxWidth
+                          : targetWidth;
+                      final h = stageConstraints.maxHeight.isFinite
+                          ? stageConstraints.maxHeight
+                          : targetHeight;
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          TrackArtwork(
+                            key: const ValueKey('now_playing_song_art'),
+                            url: coverUrl,
+                            size: squareSize,
+                            width: w,
+                            height: h,
+                            borderRadius: targetRadius,
+                            keepPreviousOnChange: true,
+                          ),
+                          if (showWarmingScrim)
+                            ColoredBox(
+                              color: Colors.black.withValues(alpha: 0.42),
+                              child: Center(
+                                child:
+                                    WidgetsBinding.instance
+                                        is WidgetsFlutterBinding
+                                    ? const BeatIndicator(color: Colors.white)
+                                    : const SizedBox.shrink(),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

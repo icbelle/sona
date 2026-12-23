@@ -34,6 +34,7 @@ final class SearchState extends ChangeNotifier {
   bool _isLoading = false;
   bool _isLoadingMore = false;
   AppFailure? _error;
+  AppFailure? _loadMoreError;
   FeedItem? _topResult;
   List<FeedItem> _topResultSubItems = const [];
   List<SearchShelf> _shelves = const [];
@@ -53,6 +54,7 @@ final class SearchState extends ChangeNotifier {
   bool get isLoading => _isLoading;
   bool get isLoadingMore => _isLoadingMore;
   AppFailure? get error => _error;
+  AppFailure? get loadMoreError => _loadMoreError;
   FeedItem? get topResult => _topResult;
   List<FeedItem> get topResultSubItems => _topResultSubItems;
   List<SearchShelf> get shelves => _shelves;
@@ -115,6 +117,7 @@ final class SearchState extends ChangeNotifier {
     _isLoading = true;
     _isLoadingMore = false;
     _error = null;
+    _loadMoreError = null;
     _continuation = null;
     _recordRecentQuery(trimmed);
     _prependHistorySuggestion(trimmed);
@@ -175,66 +178,229 @@ final class SearchState extends ChangeNotifier {
     return search(_query, filter: filter);
   }
 
-  /// Loads the next continuation page for category search results.
+  /// Loads the next continuation page for category and unfiltered search results.
+  ///
+  /// Deduplicates overlapping items returned across InnerTube pages, merges or
+  /// appends shelves cleanly per active filter, and chains through empty
+  /// intermediate pages (up to 3 hops) so clicks always produce visible results
+  /// or clear exhausted continuation tokens.
   Future<CommandResult> loadMore() async {
-    final token = _continuation;
+    final initialToken = _continuation;
     if (_isLoading ||
         _isLoadingMore ||
-        token == null ||
-        token.isEmpty ||
+        initialToken == null ||
+        initialToken.isEmpty ||
         _query.isEmpty) {
       return const CommandSuccess<void>();
     }
 
     final gen = _generation;
     _isLoadingMore = true;
+    _loadMoreError = null;
     _notify();
 
     try {
-      final page = await _searchAdapter.fetchContinuation(
-        token,
-        query: _query,
-        filter: _activeFilter,
-      );
-      if (gen != _generation || _disposed) {
-        return const CommandSuccess<void>();
-      }
-      if (page.topResultSubItems.isNotEmpty) {
-        _topResultSubItems = List<FeedItem>.unmodifiable([
-          ..._topResultSubItems,
-          ...page.topResultSubItems,
-        ]);
-      }
-      if (page.shelves.isNotEmpty) {
-        final incoming = page.shelves.first.items;
-        if (_shelves.isEmpty) {
-          _shelves = page.shelves;
-        } else {
-          final updated = List<SearchShelf>.of(_shelves);
-          final last = updated.last;
-          updated[updated.length - 1] = SearchShelf(
-            title: last.title,
-            items: List<FeedItem>.unmodifiable([...last.items, ...incoming]),
-            isVideoShelf: last.isVideoShelf,
-            showAllParams: last.showAllParams,
-            showAllFilter: last.showAllFilter,
-            continuation: page.continuation,
-          );
-          _shelves = List<SearchShelf>.unmodifiable(updated);
+      const maxHops = 3;
+      final seenTokens = <String>{};
+      String? token = initialToken;
+      var addedAny = false;
+      SearchResults? lastPage;
+
+      for (
+        var hop = 0;
+        hop < maxHops && token != null && token.isNotEmpty;
+        hop++
+      ) {
+        if (!seenTokens.add(token)) {
+          token = null;
+          break;
+        }
+        final page = await _searchAdapter.fetchContinuation(
+          token,
+          query: _query,
+          filter: _activeFilter,
+        );
+        if (gen != _generation || _disposed) {
+          return const CommandSuccess<void>();
+        }
+        lastPage = page;
+        final addedThisHop = _mergeContinuationPage(page);
+        addedAny = addedAny || addedThisHop;
+
+        final next = page.continuation?.trim();
+        token = (next != null && next.isNotEmpty && !seenTokens.contains(next))
+            ? next
+            : null;
+        if (addedThisHop) {
+          break;
         }
       }
-      _continuation = page.continuation;
+
+      // If no new unique items were found even after chaining, clear the token
+      // so the button does not remain stuck on an exhausted continuation.
+      _continuation = addedAny ? token : null;
       _isLoadingMore = false;
+      _loadMoreError = null;
       _notify();
-      return CommandSuccess<SearchResults>(page);
+      return CommandSuccess<SearchResults>(
+        lastPage ?? SearchResults(query: _query, filter: _activeFilter),
+      );
     } catch (e) {
       if (gen != _generation || _disposed) {
         return const CommandSuccess<void>();
       }
+      final failure = mapInnerTubeException(e);
       _isLoadingMore = false;
+      _loadMoreError = failure;
       _notify();
-      return CommandFailure(mapInnerTubeException(e));
+      return CommandFailure(failure);
     }
+  }
+
+  static String _itemKey(FeedItem item) => switch (item) {
+    FeedTrack(:final track) => 'track:${track.videoId}',
+    FeedAlbum(:final browseId) => 'album:$browseId',
+    FeedArtist(:final browseId) => 'artist:$browseId',
+    FeedPlaylist(:final browseId) => 'playlist:$browseId',
+  };
+
+  bool _mergeContinuationPage(SearchResults page) {
+    var addedCount = 0;
+
+    if (page.topResultSubItems.isNotEmpty) {
+      final existingKeys = <String>{
+        if (_topResult != null) _itemKey(_topResult!),
+        for (final item in _topResultSubItems) _itemKey(item),
+      };
+      final uniqueIncoming = <FeedItem>[];
+      for (final item in page.topResultSubItems) {
+        if (existingKeys.add(_itemKey(item))) {
+          uniqueIncoming.add(item);
+        }
+      }
+      if (uniqueIncoming.isNotEmpty) {
+        _topResultSubItems = List<FeedItem>.unmodifiable([
+          ..._topResultSubItems,
+          ...uniqueIncoming,
+        ]);
+        addedCount += uniqueIncoming.length;
+      }
+    }
+
+    if (page.shelves.isNotEmpty) {
+      if (_activeFilter != SearchFilter.all) {
+        final incoming = [for (final s in page.shelves) ...s.items];
+        if (_shelves.isEmpty) {
+          final seen = <String>{};
+          final deduped = [
+            for (final item in incoming)
+              if (seen.add(_itemKey(item))) item,
+          ];
+          if (deduped.isNotEmpty) {
+            final first = page.shelves.first;
+            _shelves = List<SearchShelf>.unmodifiable([
+              SearchShelf(
+                title: first.title,
+                items: List<FeedItem>.unmodifiable(deduped),
+                isVideoShelf: first.isVideoShelf,
+                showAllParams: first.showAllParams,
+                showAllFilter: first.showAllFilter,
+                continuation: page.continuation,
+              ),
+            ]);
+            addedCount += deduped.length;
+          }
+        } else {
+          final updated = List<SearchShelf>.of(_shelves);
+          final last = updated.last;
+          final existingKeys = <String>{
+            for (final item in last.items) _itemKey(item),
+          };
+          final uniqueIncoming = <FeedItem>[];
+          for (final item in incoming) {
+            if (existingKeys.add(_itemKey(item))) {
+              uniqueIncoming.add(item);
+            }
+          }
+          if (uniqueIncoming.isNotEmpty) {
+            updated[updated.length - 1] = SearchShelf(
+              title: last.title,
+              items: List<FeedItem>.unmodifiable([
+                ...last.items,
+                ...uniqueIncoming,
+              ]),
+              isVideoShelf: last.isVideoShelf,
+              showAllParams: last.showAllParams,
+              showAllFilter: last.showAllFilter,
+              continuation: page.continuation,
+            );
+            _shelves = List<SearchShelf>.unmodifiable(updated);
+            addedCount += uniqueIncoming.length;
+          }
+        }
+      } else {
+        // In All mode, preserve distinct new shelves from sectionListContinuation
+        // and only merge when a returned shelf matches an existing shelf title.
+        final updated = List<SearchShelf>.of(_shelves);
+        for (final incomingShelf in page.shelves) {
+          final matchIndex = updated.indexWhere(
+            (existing) =>
+                existing.title.trim().toLowerCase() ==
+                incomingShelf.title.trim().toLowerCase(),
+          );
+          if (matchIndex >= 0) {
+            final target = updated[matchIndex];
+            final existingKeys = <String>{
+              for (final item in target.items) _itemKey(item),
+            };
+            final uniqueIncoming = [
+              for (final item in incomingShelf.items)
+                if (existingKeys.add(_itemKey(item))) item,
+            ];
+            if (uniqueIncoming.isNotEmpty) {
+              updated[matchIndex] = SearchShelf(
+                title: target.title,
+                items: List<FeedItem>.unmodifiable([
+                  ...target.items,
+                  ...uniqueIncoming,
+                ]),
+                isVideoShelf: target.isVideoShelf,
+                showAllParams:
+                    target.showAllParams ?? incomingShelf.showAllParams,
+                showAllFilter:
+                    target.showAllFilter ?? incomingShelf.showAllFilter,
+                continuation: incomingShelf.continuation ?? page.continuation,
+              );
+              addedCount += uniqueIncoming.length;
+            }
+          } else {
+            final seen = <String>{};
+            final uniqueIncoming = [
+              for (final item in incomingShelf.items)
+                if (seen.add(_itemKey(item))) item,
+            ];
+            if (uniqueIncoming.isNotEmpty) {
+              updated.add(
+                SearchShelf(
+                  title: incomingShelf.title,
+                  items: List<FeedItem>.unmodifiable(uniqueIncoming),
+                  isVideoShelf: incomingShelf.isVideoShelf,
+                  showAllParams: incomingShelf.showAllParams,
+                  showAllFilter: incomingShelf.showAllFilter,
+                  continuation: incomingShelf.continuation,
+                ),
+              );
+              addedCount += uniqueIncoming.length;
+            }
+          }
+        }
+        if (addedCount > 0) {
+          _shelves = List<SearchShelf>.unmodifiable(updated);
+        }
+      }
+    }
+
+    return addedCount > 0;
   }
 
   /// Loads live YouTube Music suggestions + YouTube-synced search history,
@@ -313,6 +479,7 @@ final class SearchState extends ChangeNotifier {
     _isLoading = false;
     _isLoadingMore = false;
     _error = null;
+    _loadMoreError = null;
     _topResult = null;
     _topResultSubItems = const [];
     _shelves = const [];

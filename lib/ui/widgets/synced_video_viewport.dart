@@ -280,16 +280,23 @@ final class SyncedVideoViewport extends StatefulWidget {
     required this.videoUrl,
     required this.httpHeaders,
     required this.playbackState,
+    this.isPresented = true,
     this.borderRadius = 12,
     this.errorLabel = 'Video failed to load',
     this.retryLabel = 'Retry',
     this.onRetry,
+    this.onReadyChanged,
+    this.onErrorChanged,
     this.onDebugBuild,
   });
 
   final String videoUrl;
   final Map<String, String> httpHeaders;
   final PlaybackState playbackState;
+
+  /// Whether this viewport is currently visible in Video mode (`true`) or
+  /// prewarming silently in lockstep behind Song artwork (`false`).
+  final bool isPresented;
   final double borderRadius;
   final String errorLabel;
   final String retryLabel;
@@ -298,6 +305,12 @@ final class SyncedVideoViewport extends StatefulWidget {
   /// invalidate stale caches and resolve a fresh video stream URL before
   /// reopening `libmpv`.
   final Future<bool> Function()? onRetry;
+
+  /// Invoked when the viewport transitions between loading and locked live video.
+  final ValueChanged<bool>? onReadyChanged;
+
+  /// Invoked when the viewport enters or clears a fatal pre-first-frame error state.
+  final ValueChanged<bool>? onErrorChanged;
 
   /// Optional test hook invoked on every `build()` to verify position ticks do NOT rebuild video.
   final VoidCallback? onDebugBuild;
@@ -350,11 +363,31 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
   String? _lastMpvDiagnostic;
   bool _retryingStream = false;
   bool _disposed = false;
+  bool _lastNotifiedReady = false;
+  bool _lastNotifiedError = false;
 
   bool get _isRealFlutterBinding =>
       WidgetsBinding.instance is WidgetsFlutterBinding;
 
   bool get _isVideoVisible => _firstFrameRendered && _isSyncedLocked;
+
+  bool get _hasBlockingError => _errorMessage != null && !_firstFrameRendered;
+
+  void _notifyStatusCallbacks() {
+    if (_disposed) return;
+    final ready = _isVideoVisible;
+    final hasError = _hasBlockingError;
+    final readyChanged = ready != _lastNotifiedReady;
+    final errorChanged = hasError != _lastNotifiedError;
+    if (!readyChanged && !errorChanged) return;
+    _lastNotifiedReady = ready;
+    _lastNotifiedError = hasError;
+    Future.microtask(() {
+      if (_disposed || !mounted) return;
+      if (readyChanged) widget.onReadyChanged?.call(ready);
+      if (errorChanged) widget.onErrorChanged?.call(hasError);
+    });
+  }
 
   @override
   void initState() {
@@ -385,6 +418,15 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
     if (oldWidget.videoUrl != widget.videoUrl) {
       if (_isRealFlutterBinding) {
         unawaited(_reopenUrl(widget.videoUrl, widget.httpHeaders));
+      }
+    } else if (!oldWidget.isPresented && widget.isPresented) {
+      if (_isRealFlutterBinding) {
+        if (_hasBlockingError && !_retryingStream) {
+          // Self-heal once if background prewarming hit a transient error.
+          unawaited(_handleUserRetry());
+        } else if (_isVideoVisible) {
+          _runPeriodicSync();
+        }
       }
     }
   }
@@ -436,6 +478,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
             _lastMpvDiagnostic ??
             'Timeout waiting for video frames (${_firstFrameTimeout.inSeconds}s)';
       });
+      _notifyStatusCallbacks();
     });
   }
 
@@ -444,6 +487,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
     _timeoutTimer?.cancel();
     _firstFrameRendered = true;
     _errorMessage = null;
+    _notifyStatusCallbacks();
     // Let position/buffering settle briefly (60ms) if still zero on a mid-song start,
     // otherwise evaluate lock immediately.
     if (_videoBuffering) {
@@ -484,6 +528,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
     _lastRawAudioPosForScrub = widget.playbackState.snapshot.position;
     if (!_isSyncedLocked) {
       _isSyncedLocked = true;
+      _notifyStatusCallbacks();
       if (mounted) {
         setState(() {});
       }
@@ -804,6 +849,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
         } else {
           _timeoutTimer?.cancel();
           setState(() => _errorMessage = trimmed);
+          _notifyStatusCallbacks();
         }
       });
 
@@ -820,6 +866,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
           _lastMpvDiagnostic = null;
         });
       }
+      _notifyStatusCallbacks();
 
       // Let Flutter mount the Video widget in the tree before opening media.
       await Future<void>.delayed(Duration.zero);
@@ -841,6 +888,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
       if (!_disposed && mounted) {
         _timeoutTimer?.cancel();
         setState(() => _errorMessage = e.toString());
+        _notifyStatusCallbacks();
       }
     }
   }
@@ -874,6 +922,11 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
         _lastMpvDiagnostic = null;
       });
     }
+    _notifyStatusCallbacks();
+    // Clear any retained last frame from keep-open=yes while keeping the warm
+    // libmpv player and ANGLE VideoController alive across track changes.
+    await _player!.stop().catchError((_) {});
+    if (_disposed) return;
     await _configureNativePlayer(_player!, cleanHeaders);
     _armFirstFrameTimeout();
     await _openCurrentMedia(url, cleanHeaders);
@@ -961,6 +1014,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
         _videoBuffering = true;
       });
     }
+    _notifyStatusCallbacks();
     try {
       final retryCb = widget.onRetry;
       if (retryCb != null) {

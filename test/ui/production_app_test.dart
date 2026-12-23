@@ -1968,9 +1968,19 @@ void main() {
         find.byKey(const Key('now_playing_media_mode_pill')),
         findsOneWidget,
       );
-      expect(find.byType(SyncedVideoViewport), findsNothing);
+      // Prewarmed behind Song artwork while NowPlaying is open (not presented yet).
+      expect(find.byType(SyncedVideoViewport), findsOneWidget);
+      expect(
+        tester
+            .widget<SyncedVideoViewport>(find.byType(SyncedVideoViewport))
+            .isPresented,
+        isFalse,
+      );
+      final prewarmedVideoState = tester.state(
+        find.byType(SyncedVideoViewport),
+      );
 
-      // Move mouse over Resonance backdrop and tap Video -> non-blocking pointer + smooth switch
+      // Move mouse over Resonance backdrop and tap Video -> non-blocking pointer + smooth instant handoff
       final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await gesture.addPointer(location: const Offset(300, 300));
       await gesture.moveTo(const Offset(420, 360));
@@ -1985,6 +1995,17 @@ void main() {
       await tester.tap(find.byKey(const Key('media_mode_video')));
       await tester.pumpAndSettle();
       expect(find.byType(SyncedVideoViewport), findsOneWidget);
+      expect(
+        tester
+            .widget<SyncedVideoViewport>(find.byType(SyncedVideoViewport))
+            .isPresented,
+        isTrue,
+      );
+      // Same persistent SyncedVideoViewport State instance is revealed without teardown/reload.
+      expect(
+        tester.state(find.byType(SyncedVideoViewport)),
+        same(prewarmedVideoState),
+      );
 
       // Desktop Video stage expands wider in 16:9 than square cover mode
       final videoStageSize = tester.getSize(
@@ -2001,12 +2022,30 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(SyncedVideoViewport), findsOneWidget);
 
-      // Restore 1440x900 and switch back to Song -> SyncedVideoViewport unmounts cleanly
+      // Restore 1440x900 and switch back to Song -> same viewport stays prewarmed behind cover art
       tester.view.physicalSize = const Size(1440, 900);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('media_mode_song')));
       await tester.pumpAndSettle();
+      expect(find.byType(SyncedVideoViewport), findsOneWidget);
+      expect(
+        tester
+            .widget<SyncedVideoViewport>(find.byType(SyncedVideoViewport))
+            .isPresented,
+        isFalse,
+      );
+      expect(
+        tester.state(find.byType(SyncedVideoViewport)),
+        same(prewarmedVideoState),
+      );
+
+      // Performance Mode disables background video prewarming in Song mode
+      await tester.runAsync(() => appState.settings.setPerformanceMode(true));
+      await tester.pumpAndSettle();
       expect(find.byType(SyncedVideoViewport), findsNothing);
+      await tester.runAsync(() => appState.settings.setPerformanceMode(false));
+      await tester.pumpAndSettle();
+      expect(find.byType(SyncedVideoViewport), findsOneWidget);
 
       // Pointer events still reach right-column tabs cleanly; clutter pills stay hidden
       await tester.tap(find.text('LYRICS'));
@@ -5592,6 +5631,274 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'SearchScreen Videos tab renders vertical grid and Load more results appends page 2 cleanly at 1440x900 and 390x844',
+    (tester) async {
+      final jsonHeaders = const {
+        'content-type': 'application/json; charset=utf-8',
+      };
+      Map<String, dynamic> videoRow(String id, String title) => {
+        'musicResponsiveListItemRenderer': {
+          'playlistItemData': {'videoId': id},
+          'thumbnail': {
+            'musicThumbnailRenderer': {
+              'thumbnail': {
+                'thumbnails': [
+                  {
+                    'url': 'https://img.example/$id.jpg',
+                    'width': 320,
+                    'height': 180,
+                  },
+                ],
+              },
+            },
+          },
+          'flexColumns': [
+            {
+              'musicResponsiveListItemFlexColumnRenderer': {
+                'text': {
+                  'runs': [
+                    {
+                      'text': title,
+                      'navigationEndpoint': {
+                        'watchEndpoint': {
+                          'videoId': id,
+                          'watchEndpointMusicSupportedConfigs': {
+                            'watchEndpointMusicConfig': {
+                              'musicVideoType': 'MUSIC_VIDEO_TYPE_OMV',
+                            },
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+            {
+              'musicResponsiveListItemFlexColumnRenderer': {
+                'text': {
+                  'runs': [
+                    {'text': 'Video • Test Artist • 3:30'},
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      };
+
+      final mockHttp = MockClient((req) async {
+        if (req.url.path.endsWith('/search')) {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          final cont = body['continuation'] as String?;
+          if (cont == 'videos_page_2') {
+            return http.Response(
+              jsonEncode({
+                'continuationContents': {
+                  'musicShelfContinuation': {
+                    'contents': [
+                      videoRow('vid_p2_1', 'Loaded Page Two Video A'),
+                      videoRow('vid_p2_2', 'Loaded Page Two Video B'),
+                    ],
+                  },
+                },
+              }),
+              200,
+              headers: jsonHeaders,
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'contents': {
+                'sectionListRenderer': {
+                  'contents': [
+                    {
+                      'musicShelfRenderer': {
+                        'title': {
+                          'runs': [
+                            {'text': 'Videos'},
+                          ],
+                        },
+                        'continuations': [
+                          {
+                            'nextContinuationData': {
+                              'continuation': 'videos_page_2',
+                            },
+                          },
+                        ],
+                        'contents': [
+                          videoRow('vid_p1_1', 'Initial Video One'),
+                          videoRow('vid_p1_2', 'Initial Video Two'),
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            }),
+            200,
+            headers: jsonHeaders,
+          );
+        }
+        return http.Response(jsonEncode({}), 200, headers: jsonHeaders);
+      });
+
+      final app = AppState(
+        uiMode: UiMode.real,
+        config: AppConfig(bootstrapVisitorData: false),
+        settingsStore: InMemorySettingsStore(),
+        httpClient: mockHttp,
+        audioEngine: FakeAudioEngine(),
+      );
+      await tester.runAsync(() async {
+        await app.init();
+        await app.search.search('test video', filter: SearchFilter.videos);
+      });
+      addTearDown(() => tester.runAsync(app.dispose));
+
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.buildDarkTheme(TrackPalette.fallback),
+          home: Scaffold(
+            body: SearchScreen(
+              appState: app,
+              strings: AppStrings.en,
+              onSelectRecentQuery: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('search-videos-vertical-grid')),
+        findsOneWidget,
+      );
+      expect(find.text('Initial Video One'), findsOneWidget);
+      expect(find.text('Loaded Page Two Video A'), findsNothing);
+
+      final loadMoreBtn = find.byKey(const ValueKey('search-load-more-button'));
+      expect(loadMoreBtn, findsOneWidget);
+
+      await tester.tap(loadMoreBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Loaded Page Two Video A'), findsOneWidget);
+      expect(find.text('Loaded Page Two Video B'), findsOneWidget);
+      expect(loadMoreBtn, findsNothing);
+      expect(tester.takeException(), isNull);
+
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      expect(find.text('Loaded Page Two Video A'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Direct link Playing banner auto-dismisses after 5 seconds', (
+    tester,
+  ) async {
+    final jsonHeaders = const {
+      'content-type': 'application/json; charset=utf-8',
+    };
+    final mockHttp = MockClient((req) async {
+      if (req.url.path.endsWith('/player')) {
+        return http.Response(
+          jsonEncode({
+            'playabilityStatus': {'status': 'OK'},
+            'videoDetails': {
+              'videoId': 'dQw4w9WgXcQ',
+              'title': 'Direct Link Track',
+              'author': 'Link Artist',
+              'lengthSeconds': '180',
+            },
+            'streamingData': {
+              'expiresInSeconds': '21600',
+              'adaptiveFormats': [
+                {
+                  'itag': 251,
+                  'mimeType': 'audio/webm; codecs="opus"',
+                  'bitrate': 128000,
+                  'url': 'https://example.invalid/direct.webm',
+                },
+              ],
+            },
+          }),
+          200,
+          headers: jsonHeaders,
+        );
+      }
+      if (req.url.host == 'example.invalid') {
+        return http.Response('', 206);
+      }
+      return http.Response(jsonEncode({}), 200, headers: jsonHeaders);
+    });
+
+    final app = AppState(
+      uiMode: UiMode.real,
+      config: AppConfig(bootstrapVisitorData: false),
+      settingsStore: InMemorySettingsStore(),
+      credentialStore: signedInCredentialStore(),
+      httpClient: mockHttp,
+      audioEngine: FakeAudioEngine(),
+    );
+    await tester.runAsync(() async {
+      await app.init();
+      await app.settings.setPerformanceMode(true);
+    });
+
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      ProductionApp(appState: app, enableStartupSplash: false),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final searchField = find.byType(TextField).first;
+    await tester.enterText(searchField, 'https://youtu.be/dQw4w9WgXcQ');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+    }
+    await tester.pump();
+
+    expect(find.text('Playing: Direct Link Track'), findsOneWidget);
+
+    // Still visible just before 5s, dismissed cleanly once 5s elapses.
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text('Playing: Direct Link Track'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(find.text('Playing: Direct Link Track'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    final disposeFut = app.dispose();
+    var disposed = false;
+    unawaited(disposeFut.whenComplete(() => disposed = true));
+    for (var i = 0; i < 40 && !disposed; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+    }
+    expect(disposed, isTrue);
+  });
 }
 
 final class _CountingSettingsStore implements SettingsStore {

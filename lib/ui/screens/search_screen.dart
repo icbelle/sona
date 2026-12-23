@@ -313,7 +313,8 @@ final class SearchScreen extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 12),
-                if (shelf.isVideoShelf || shelf.items.every((i) => i.isVideo))
+                if (search.activeFilter == SearchFilter.all &&
+                    (shelf.isVideoShelf || shelf.items.every((i) => i.isVideo)))
                   SizedBox(
                     height: 280,
                     child: ListView.separated(
@@ -342,6 +343,56 @@ final class SearchScreen extends StatelessWidget {
                         );
                       },
                     ),
+                  )
+                else if (search.activeFilter == SearchFilter.videos)
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      const gap = 12.0;
+                      final maxW = constraints.maxWidth;
+                      final cols = maxW >= 980
+                          ? 3
+                          : maxW >= 620
+                          ? 2
+                          : 1;
+                      final cardW = ((maxW - gap * (cols - 1)) / cols).clamp(
+                        0.0,
+                        maxW,
+                      );
+                      return Wrap(
+                        key: const ValueKey('search-videos-vertical-grid'),
+                        spacing: gap,
+                        runSpacing: 16,
+                        children: [
+                          for (final item in shelf.items)
+                            Builder(
+                              builder: (context) {
+                                final track = item is FeedTrack
+                                    ? item.track
+                                    : null;
+                                final isActive =
+                                    track != null &&
+                                    track.videoId == activeVideoId;
+                                return _SearchVideoCard(
+                                  appState: appState,
+                                  item: item,
+                                  strings: strings,
+                                  accentColor: palette.accent,
+                                  isActive: isActive,
+                                  isPlaying: isActive && isPlaying,
+                                  cardWidth: cardW,
+                                  onTap: () {
+                                    if (isActive) {
+                                      appState.playback.togglePlayPause();
+                                    } else {
+                                      _activateFeedItem(item);
+                                    }
+                                  },
+                                );
+                              },
+                            ),
+                        ],
+                      );
+                    },
                   )
                 else
                   Column(
@@ -376,16 +427,38 @@ final class SearchScreen extends StatelessWidget {
               // Continuation load-more for deep category & unfiltered browsing
               if (search.hasMore)
                 Center(
-                  child: OutlinedButton.icon(
-                    onPressed: search.isLoadingMore ? null : search.loadMore,
-                    icon: search.isLoadingMore
-                        ? const BeatIndicator.compact(size: 14)
-                        : const Icon(SonaIcons.collapseDown, size: 18),
-                    label: Text(
-                      search.isLoadingMore
-                          ? strings.loadingMore
-                          : strings.loadMoreResults,
-                    ),
+                  key: const ValueKey('search-load-more-section'),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (search.loadMoreError case final err?) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Text(
+                            err.userMessage,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                        ),
+                      ],
+                      OutlinedButton.icon(
+                        key: const ValueKey('search-load-more-button'),
+                        onPressed: search.isLoadingMore
+                            ? null
+                            : search.loadMore,
+                        icon: search.isLoadingMore
+                            ? const BeatIndicator.compact(size: 14)
+                            : const Icon(SonaIcons.collapseDown, size: 18),
+                        label: Text(
+                          search.isLoadingMore
+                              ? strings.loadingMore
+                              : strings.loadMoreResults,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
             ],
@@ -718,6 +791,7 @@ final class _SearchVideoCard extends StatefulWidget {
     required this.isActive,
     required this.isPlaying,
     required this.onTap,
+    this.cardWidth,
   });
 
   final AppState appState;
@@ -727,6 +801,7 @@ final class _SearchVideoCard extends StatefulWidget {
   final bool isActive;
   final bool isPlaying;
   final VoidCallback onTap;
+  final double? cardWidth;
 
   @override
   State<_SearchVideoCard> createState() => _SearchVideoCardState();
@@ -754,8 +829,9 @@ final class _SearchVideoCardState extends State<_SearchVideoCard> {
         ? pickBestThumbnailUrl(track.thumbnails, videoId: track.videoId)
         : null;
 
-    const double artH = 176;
-    const double artW = 312;
+    final double totalW = widget.cardWidth ?? 332;
+    final double artW = (totalW - 20).clamp(40.0, 480.0);
+    final double artH = artW * 9 / 16;
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -774,7 +850,7 @@ final class _SearchVideoCardState extends State<_SearchVideoCard> {
         child: AnimatedContainer(
           key: const Key('widescreen_video_card'),
           duration: const Duration(milliseconds: 150),
-          width: artW + 20,
+          width: totalW,
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
             color: (_hovered || widget.isActive)

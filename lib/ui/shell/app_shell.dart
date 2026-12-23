@@ -239,6 +239,7 @@ final class _AppShellState extends State<AppShell>
   String _filterQuery = '';
   String? _linkBannerMessage;
   bool _linkBannerError = false;
+  Timer? _linkBannerTimer;
   int _lastSeenDislikeEvent = 0;
   int _lastSeenArtistOpenRequest = 0;
   int _lastSeenPinEvent = 0;
@@ -393,6 +394,7 @@ final class _AppShellState extends State<AppShell>
   @override
   void dispose() {
     _suggestionDebounce?.cancel();
+    _linkBannerTimer?.cancel();
     _suggestionsVisible = false;
     widget.appState.playback.transport.removeListener(_onLocalPlayback);
     widget.appState.settings.removeListener(_onActiveAccountChanged);
@@ -1059,11 +1061,21 @@ final class _AppShellState extends State<AppShell>
     return KeyEventResult.ignored;
   }
 
+  void _scheduleLinkBannerDismiss() {
+    _linkBannerTimer?.cancel();
+    _linkBannerTimer = Timer(const Duration(seconds: 5), () {
+      _linkBannerTimer = null;
+      if (!mounted || _linkBannerMessage == null) return;
+      setState(() => _linkBannerMessage = null);
+    });
+  }
+
   Future<void> _onSearchSubmitted(String rawValue, AppStrings strings) async {
     _hideSuggestionsOverlay();
     _searchFocusNode.unfocus();
     final trimmed = rawValue.trim();
     if (trimmed.isEmpty) {
+      _linkBannerTimer?.cancel();
       setState(() {
         _filterQuery = '';
         _linkBannerMessage = null;
@@ -1073,6 +1085,7 @@ final class _AppShellState extends State<AppShell>
 
     final parsed = widget.appState.links.parse(trimmed);
     if (parsed.isSupported) {
+      _linkBannerTimer?.cancel();
       setState(() {
         _linkBannerMessage = strings.linkResolving(parsed.kind.name);
         _linkBannerError = false;
@@ -1091,16 +1104,19 @@ final class _AppShellState extends State<AppShell>
           _linkBannerMessage = strings.linkPlaying(displayLabel);
           _linkBannerError = false;
         });
+        _scheduleLinkBannerDismiss();
       } else if (res case CommandFailure(:final failure)) {
         setState(() {
           _linkBannerMessage = failure.userMessage;
           _linkBannerError = true;
         });
+        _scheduleLinkBannerDismiss();
       }
       return;
     }
 
     // Live YouTube Music global search via InnerTube /search
+    _linkBannerTimer?.cancel();
     setState(() {
       _filterQuery = '';
       _linkBannerMessage = null;
@@ -1721,6 +1737,7 @@ final class _AppShellState extends State<AppShell>
                                       tooltip: strings.clear,
                                       onPressed: () {
                                         _searchController.clear();
+                                        _linkBannerTimer?.cancel();
                                         setState(() {
                                           _filterQuery = '';
                                           _linkBannerMessage = null;
@@ -1882,7 +1899,10 @@ final class _AppShellState extends State<AppShell>
                   ),
                   const SizedBox(width: 6),
                   InkWell(
-                    onTap: () => setState(() => _linkBannerMessage = null),
+                    onTap: () {
+                      _linkBannerTimer?.cancel();
+                      setState(() => _linkBannerMessage = null);
+                    },
                     child: const Icon(
                       SonaIcons.close,
                       size: 14,

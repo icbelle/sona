@@ -135,6 +135,10 @@ final class SettingsState extends ChangeNotifier {
       } catch (_) {
         // Non-fatal persistence flush.
       }
+      if (identical(_backgroundPersistChain, pending)) {
+        _backgroundPersistChain = null;
+        break;
+      }
     }
   }
 

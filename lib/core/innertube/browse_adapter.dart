@@ -1353,7 +1353,10 @@ Duration parseDurationText(String? text) {
   return Duration(hours: nums[0], minutes: nums[1], seconds: nums[2]);
 }
 
-/// Extracts the first continuation token from a `continuations` array.
+/// Extracts the first next-page continuation token from a `continuations` array.
+///
+/// Deliberately ignores `reloadContinuationData`, which YouTube Music uses for
+/// live chip/view refreshes rather than next-page pagination.
 String? extractContinuationToken(Object? continuations) {
   for (final entry in asJsonList(continuations)) {
     final map = asJsonMap(entry);
@@ -1361,7 +1364,6 @@ String? extractContinuationToken(Object? continuations) {
     for (final key in const [
       'nextContinuationData',
       'nextRadioContinuationData',
-      'reloadContinuationData',
     ]) {
       final data = asJsonMap(map[key]);
       final token = asNonEmptyString(data?['continuation']);
@@ -1369,6 +1371,29 @@ String? extractContinuationToken(Object? continuations) {
         return token;
       }
     }
+  }
+  return null;
+}
+
+/// Extracts the first pagination token from a `continuationItemRenderer` entry
+/// inside a `contents` / `items` / `continuationItems` array.
+String? extractContinuationItemToken(Object? contents) {
+  for (final entry in asJsonList(contents)) {
+    final item = asJsonMap(asJsonMap(entry)?['continuationItemRenderer']);
+    if (item == null) continue;
+    final endpoint = asJsonMap(item['continuationEndpoint']);
+    final token = asNonEmptyString(
+      asJsonMap(endpoint?['continuationCommand'])?['token'],
+    );
+    if (token != null) return token;
+
+    final btn = asJsonMap(asJsonMap(item['button'])?['buttonRenderer']);
+    final btnCmd =
+        asJsonMap(btn?['command']) ?? asJsonMap(btn?['navigationEndpoint']);
+    final btnToken = asNonEmptyString(
+      asJsonMap(btnCmd?['continuationCommand'])?['token'],
+    );
+    if (btnToken != null) return btnToken;
   }
   return null;
 }
