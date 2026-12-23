@@ -53,7 +53,11 @@ build/
 .flutter-plugins*
 
 # Local secrets and runtime data
+.env
+.env.local
 *.env
+.env.*
+!.env.example
 [Cc]ookies
 [Cc]ookies-journal
 *.[Cc]ookies
