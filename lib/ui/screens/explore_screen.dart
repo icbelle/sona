@@ -497,7 +497,9 @@ final class _ExploreCardState extends State<_ExploreCard> {
         widget.strings.localizeItemTitle(track.title),
         widget.strings.localizeArtist(
           track.artistLabel,
-          fallback: track.subtitle ?? widget.strings.itemTrack,
+          fallback: track.subtitle != null
+              ? widget.strings.localizeSubtitle(track.subtitle!)
+              : widget.strings.itemTrack,
         ),
         pickBestThumbnailUrl(track.thumbnails, videoId: track.videoId),
       ),
@@ -510,7 +512,7 @@ final class _ExploreCardState extends State<_ExploreCard> {
         (
           widget.strings.localizeItemTitle(album.name),
           (subtitle != null && subtitle.isNotEmpty)
-              ? subtitle
+              ? widget.strings.localizeSubtitle(subtitle)
               : (artistName != null && artistName.isNotEmpty)
               ? artistName
               : widget.strings.itemAlbum,
@@ -519,14 +521,14 @@ final class _ExploreCardState extends State<_ExploreCard> {
       FeedArtist(:final name, :final subtitle, :final thumbnails) => (
         name,
         (subtitle != null && subtitle.isNotEmpty)
-            ? subtitle
+            ? widget.strings.localizeSubtitle(subtitle)
             : widget.strings.itemArtist,
         pickBestThumbnailUrl(thumbnails),
       ),
       FeedPlaylist(:final title, :final subtitle, :final thumbnails) => (
         widget.strings.localizeItemTitle(title),
         (subtitle != null && subtitle.isNotEmpty)
-            ? subtitle
+            ? widget.strings.localizeSubtitle(subtitle)
             : widget.strings.itemPlaylist,
         pickBestThumbnailUrl(thumbnails),
       ),

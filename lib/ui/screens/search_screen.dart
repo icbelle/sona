@@ -483,12 +483,18 @@ final class _SpellCorrectionBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final useLocalized = strings.code != 'en';
     final primaryLabel = correction.isDidYouMean
-        ? (correction.showingResultsForLabel ?? strings.searchDidYouMean)
-        : (correction.showingResultsForLabel ??
-              strings.searchShowingResultsFor);
-    final secondaryLabel =
-        correction.searchInsteadForLabel ?? strings.searchInsteadFor;
+        ? (useLocalized
+              ? strings.searchDidYouMean
+              : (correction.showingResultsForLabel ?? strings.searchDidYouMean))
+        : (useLocalized
+              ? strings.searchShowingResultsFor
+              : (correction.showingResultsForLabel ??
+                    strings.searchShowingResultsFor));
+    final secondaryLabel = useLocalized
+        ? strings.searchInsteadFor
+        : (correction.searchInsteadForLabel ?? strings.searchInsteadFor);
     final original = correction.originalQuery;
     final showInstead =
         !correction.isDidYouMean &&
@@ -597,23 +603,30 @@ final class _TopResultCardState extends State<_TopResultCard> {
     final (title, subtitle, thumbUrl) = switch (item) {
       FeedTrack(:final track) => (
         widget.strings.localizeItemTitle(track.title),
-        track.subtitle ??
-            '${isVideo ? 'Video' : widget.strings.itemTrack} · ${widget.strings.localizeArtist(track.artistLabel, fallback: widget.strings.itemTrack)}',
+        track.subtitle != null
+            ? widget.strings.localizeSubtitle(track.subtitle!)
+            : '${isVideo ? widget.strings.itemVideo : widget.strings.itemTrack} · ${widget.strings.localizeArtist(track.artistLabel, fallback: widget.strings.itemTrack)}',
         pickBestThumbnailUrl(track.thumbnails, videoId: track.videoId),
       ),
       FeedAlbum(:final album, :final thumbnails, :final subtitle) => (
         widget.strings.localizeItemTitle(album.name),
-        subtitle ?? widget.strings.itemAlbum,
+        subtitle != null
+            ? widget.strings.localizeSubtitle(subtitle)
+            : widget.strings.itemAlbum,
         pickBestThumbnailUrl(thumbnails),
       ),
       FeedArtist(:final name, :final thumbnails, :final subtitle) => (
         name,
-        subtitle ?? widget.strings.itemArtist,
+        subtitle != null
+            ? widget.strings.localizeSubtitle(subtitle)
+            : widget.strings.itemArtist,
         pickBestThumbnailUrl(thumbnails),
       ),
       FeedPlaylist(:final title, :final thumbnails, :final subtitle) => (
         widget.strings.localizeItemTitle(title),
-        subtitle ?? widget.strings.itemPlaylist,
+        subtitle != null
+            ? widget.strings.localizeSubtitle(subtitle)
+            : widget.strings.itemPlaylist,
         pickBestThumbnailUrl(thumbnails),
       ),
     };
@@ -819,11 +832,12 @@ final class _SearchVideoCardState extends State<_SearchVideoCard> {
         ? widget.strings.localizeItemTitle(track.title)
         : '';
     final subtitle = track != null
-        ? (track.subtitle ??
-              widget.strings.localizeArtist(
-                track.artistLabel,
-                fallback: widget.strings.itemTrack,
-              ))
+        ? (track.subtitle != null
+              ? widget.strings.localizeSubtitle(track.subtitle!)
+              : widget.strings.localizeArtist(
+                  track.artistLabel,
+                  fallback: widget.strings.itemTrack,
+                ))
         : '';
     final thumbUrl = track != null
         ? pickBestThumbnailUrl(track.thumbnails, videoId: track.videoId)
@@ -964,11 +978,12 @@ final class _SearchResultRowState extends State<_SearchResultRow> {
     final (title, subtitle, thumbUrl, durationText) = switch (item) {
       FeedTrack(:final track) => (
         widget.strings.localizeItemTitle(track.title),
-        track.subtitle ??
-            widget.strings.localizeArtist(
-              track.artistLabel,
-              fallback: widget.strings.itemTrack,
-            ),
+        track.subtitle != null
+            ? widget.strings.localizeSubtitle(track.subtitle!)
+            : widget.strings.localizeArtist(
+                track.artistLabel,
+                fallback: widget.strings.itemTrack,
+              ),
         pickBestThumbnailUrl(track.thumbnails, videoId: track.videoId),
         track.duration > Duration.zero
             ? formatClockDuration(track.duration)
@@ -976,22 +991,27 @@ final class _SearchResultRowState extends State<_SearchResultRow> {
       ),
       FeedAlbum(:final album, :final thumbnails, :final subtitle) => (
         widget.strings.localizeItemTitle(album.name),
-        subtitle ??
-            (album.year != null
-                ? '${widget.strings.itemAlbum} · ${album.year}'
-                : widget.strings.itemAlbum),
+        subtitle != null
+            ? widget.strings.localizeSubtitle(subtitle)
+            : (album.year != null
+                  ? '${widget.strings.itemAlbum} · ${album.year}'
+                  : widget.strings.itemAlbum),
         pickBestThumbnailUrl(thumbnails),
         null,
       ),
       FeedArtist(:final name, :final thumbnails, :final subtitle) => (
         name,
-        subtitle ?? widget.strings.itemArtist,
+        subtitle != null
+            ? widget.strings.localizeSubtitle(subtitle)
+            : widget.strings.itemArtist,
         pickBestThumbnailUrl(thumbnails),
         null,
       ),
       FeedPlaylist(:final title, :final thumbnails, :final subtitle) => (
         widget.strings.localizeItemTitle(title),
-        subtitle ?? widget.strings.itemPlaylist,
+        subtitle != null
+            ? widget.strings.localizeSubtitle(subtitle)
+            : widget.strings.itemPlaylist,
         pickBestThumbnailUrl(thumbnails),
         null,
       ),

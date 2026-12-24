@@ -34,12 +34,17 @@ final class LibraryState extends ChangeNotifier {
 
   static const String _pinnedSidebarKey = 'pinnedSidebarPlaylists';
   static const String _legacyPinOwnerKey = 'pinnedSidebarPlaylistsLegacyOwner';
+  static const String _playlistTrackIdsKey = 'playlistTrackIdsCache';
 
   String? _sidebarAccountId;
 
   String get _accountPinsKey => _sidebarAccountId == null
       ? _pinnedSidebarKey
       : '$_pinnedSidebarKey.$_sidebarAccountId';
+
+  String get _accountPlaylistTrackIdsKey => _sidebarAccountId == null
+      ? _playlistTrackIdsKey
+      : '$_playlistTrackIdsKey.$_sidebarAccountId';
 
   final BrowseAdapter _browseAdapter;
   Future<void> Function(Track track)? _onTrackDisliked;
@@ -91,6 +96,8 @@ final class LibraryState extends ChangeNotifier {
   String? playlistPrivacy(String id) => _playlistPrivacies[id];
   final _writingPlaylists = <String>{};
   bool writingPlaylist(String id) => _writingPlaylists.contains(id);
+  final Map<String, List<String>> _playlistTrackIds = <String, List<String>>{};
+  Future<void>? _trackIdsWriteChain;
   bool _playlistsLoading = false;
   AppFailure? _playlistsError;
   final List<PinnedSidebarPlaylist> _pinnedSidebarPlaylists = [];
@@ -181,6 +188,98 @@ final class LibraryState extends ChangeNotifier {
   bool isUserPinnedToSidebar(String browseIdOrPlaylistId) =>
       isPinnedToSidebar(browseIdOrPlaylistId);
 
+  /// Returns `true` when [playlistIdOrBrowseId] has at least one known track
+  /// and every known track satisfies [isTrackDownloaded].
+  bool isPlaylistFullyDownloaded(
+    String playlistIdOrBrowseId,
+    bool Function(String videoId) isTrackDownloaded,
+  ) {
+    final key = _canonicalPlaylistKey(playlistIdOrBrowseId);
+    if (key.isEmpty) return false;
+    List<String>? ids = _playlistTrackIds[key];
+    if ((ids == null || ids.isEmpty) &&
+        _activePlaylist != null &&
+        _canonicalPlaylistKey(_activePlaylist!.browseId) == key &&
+        _activePlaylistTracks.isNotEmpty) {
+      ids = _activePlaylistTracks
+          .map((t) => t.videoId.trim())
+          .where((id) => id.isNotEmpty)
+          .toList(growable: false);
+    } else if ((ids == null || ids.isEmpty) &&
+        key == 'LM' &&
+        _likedTracksCache.isNotEmpty) {
+      ids = _likedTracksCache
+          .map((t) => t.videoId.trim())
+          .where((id) => id.isNotEmpty)
+          .toList(growable: false);
+    }
+    if (ids == null || ids.isEmpty) return false;
+    return ids.every(isTrackDownloaded);
+  }
+
+  Future<void> _recordPlaylistTrackIds(
+    String playlistIdOrBrowseId,
+    Iterable<Track> tracks,
+  ) async {
+    final key = _canonicalPlaylistKey(playlistIdOrBrowseId);
+    if (key.isEmpty) return;
+    final next = <String>[];
+    final seen = <String>{};
+    for (final track in tracks) {
+      final vid = track.videoId.trim();
+      if (vid.isNotEmpty && seen.add(vid)) {
+        next.add(vid);
+      }
+    }
+    final prev = _playlistTrackIds[key];
+    if (prev == null && next.isEmpty) {
+      return;
+    }
+    if (prev != null &&
+        prev.length == next.length &&
+        List.generate(prev.length, (i) => prev[i] == next[i]).every((e) => e)) {
+      return;
+    }
+    if (next.isEmpty) {
+      _playlistTrackIds.remove(key);
+    } else {
+      _playlistTrackIds[key] = List<String>.unmodifiable(next);
+    }
+    await _persistPlaylistTrackIds();
+  }
+
+  Future<void> _persistPlaylistTrackIds() {
+    final store = _settingsStore;
+    if (store == null || _disposed) return Future<void>.value();
+    final storageKey = _accountPlaylistTrackIdsKey;
+    final snapshot = <String, List<String>>{
+      for (final entry in _playlistTrackIds.entries)
+        entry.key: List<String>.of(entry.value),
+    };
+    Future<void> write() async {
+      if (_disposed) return;
+      try {
+        await store.writeAll({storageKey: snapshot});
+      } catch (_) {
+        // Best-effort offline cache persistence.
+      }
+    }
+
+    final previous = _trackIdsWriteChain;
+    late final Future<void> next;
+    next =
+        (previous == null
+                ? write()
+                : previous.catchError((_) {}).then((_) => write()))
+            .whenComplete(() {
+              if (identical(_trackIdsWriteChain, next)) {
+                _trackIdsWriteChain = null;
+              }
+            });
+    _trackIdsWriteChain = next;
+    return next;
+  }
+
   /// Sidebar ordering:
   /// 1. Explicitly user-pinned playlists at the top (marked `isPinned: true`).
   /// 2. Remaining unpinned playlists underneath (marked `isPinned: false`),
@@ -248,6 +347,25 @@ final class LibraryState extends ChangeNotifier {
           final key = _canonicalPlaylistKey(parsed.browseId);
           if (key.isNotEmpty && seen.add(key)) {
             _pinnedSidebarPlaylists.add(parsed);
+          }
+        }
+      }
+      _playlistTrackIds.clear();
+      final rawTrackMap = stored[_accountPlaylistTrackIdsKey];
+      if (rawTrackMap is Map) {
+        for (final entry in rawTrackMap.entries) {
+          final plKey = _canonicalPlaylistKey(entry.key.toString());
+          if (plKey.isEmpty || entry.value is! List) continue;
+          final ids = <String>[];
+          final seenIds = <String>{};
+          for (final item in entry.value as List) {
+            final vid = item?.toString().trim() ?? '';
+            if (vid.isNotEmpty && seenIds.add(vid)) {
+              ids.add(vid);
+            }
+          }
+          if (ids.isNotEmpty) {
+            _playlistTrackIds[plKey] = List<String>.unmodifiable(ids);
           }
         }
       }
@@ -356,6 +474,7 @@ final class LibraryState extends ChangeNotifier {
         if (tracks.isNotEmpty) {
           mergeTrackRatings(tracks);
         }
+        await _recordPlaylistTrackIds(playlist.playlistId, tracks);
       }
 
       if (_disposed) return const CommandSuccess<void>();
@@ -441,6 +560,7 @@ final class LibraryState extends ChangeNotifier {
       final res = CommandSuccess<int>(_likedVideoIds.length);
       _lastResult = res;
       _notify();
+      await _recordPlaylistTrackIds('LM', tracks);
       return res;
     } catch (e) {
       if (_disposed || generation != _accountGeneration) {
@@ -631,6 +751,7 @@ final class LibraryState extends ChangeNotifier {
     _subscriptions.clear();
     _subscriptionPending.clear();
     _writingPlaylists.clear();
+    _playlistTrackIds.clear();
     _playlistDescriptions.clear();
     _playlistPrivacies.clear();
     _artistGeneration++;
@@ -719,6 +840,7 @@ final class LibraryState extends ChangeNotifier {
       final res = CommandSuccess<int>(page.tracks.length);
       _lastResult = res;
       _notify();
+      await _recordPlaylistTrackIds(playlist.playlistId, page.tracks);
       return res;
     } catch (e) {
       if (_disposed ||
@@ -770,6 +892,9 @@ final class LibraryState extends ChangeNotifier {
       }
       _playlistDescriptions.remove(id);
       _playlistPrivacies.remove(id);
+      if (_playlistTrackIds.remove(_canonicalPlaylistKey(id)) != null) {
+        await _persistPlaylistTrackIds();
+      }
       _pinnedSidebarPlaylists.removeWhere((p) => p.playlistId == id);
       await _persistPinnedSidebarPlaylists();
       return true;
@@ -1035,6 +1160,9 @@ final class LibraryState extends ChangeNotifier {
     final res = CommandSuccess<TrackRating>(rating);
     _lastResult = res;
     _notify();
+    if (_likedTracksCache.isNotEmpty || _playlistTrackIds.containsKey('LM')) {
+      await _recordPlaylistTrackIds('LM', _likedTracksCache);
+    }
     return res;
   }
 
@@ -1112,6 +1240,20 @@ final class LibraryState extends ChangeNotifier {
             .where((e) => e.setVideoId != track.setVideoId)
             .toList();
         _notify();
+        await _recordPlaylistTrackIds(pl.playlistId, _activePlaylistTracks);
+      } else {
+        final key = _canonicalPlaylistKey(pl.playlistId);
+        final cached = _playlistTrackIds[key];
+        if (cached != null && cached.contains(track.videoId)) {
+          final updated = cached.where((id) => id != track.videoId).toList();
+          if (updated.isEmpty) {
+            _playlistTrackIds.remove(key);
+          } else {
+            _playlistTrackIds[key] = List<String>.unmodifiable(updated);
+          }
+          _notify();
+          await _persistPlaylistTrackIds();
+        }
       }
       return true;
     } catch (_) {
@@ -1209,9 +1351,23 @@ final class LibraryState extends ChangeNotifier {
           }
           if (_activePlaylist?.playlistId == playlist.playlistId) {
             _activePlaylistTracks = page.tracks;
+            await _recordPlaylistTrackIds(playlist.playlistId, page.tracks);
           }
         } catch (_) {
           /* The accepted write is independent of refreshing the view. */
+        }
+      } else {
+        final key = _canonicalPlaylistKey(playlist.playlistId);
+        final cached = _playlistTrackIds[key];
+        final cleanVid = videoId.trim();
+        if (cached != null &&
+            cleanVid.isNotEmpty &&
+            !cached.contains(cleanVid)) {
+          _playlistTrackIds[key] = List<String>.unmodifiable([
+            ...cached,
+            cleanVid,
+          ]);
+          await _persistPlaylistTrackIds();
         }
       }
       final res = CommandSuccess<String>(playlist.title);

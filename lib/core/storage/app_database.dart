@@ -21,7 +21,7 @@ final class AppDatabase {
     required this._now,
   });
 
-  static const int schemaVersion = 4;
+  static const int schemaVersion = 5;
   static const String metaKeyDeviceId = 'device_id';
 
   static bool _ffiInitialized = false;
@@ -105,6 +105,8 @@ final class AppDatabase {
           await db.rawQuery('PRAGMA busy_timeout = 5000;');
           if (!isInMemory) {
             await db.rawQuery('PRAGMA journal_mode = WAL;');
+            await db.rawQuery('PRAGMA synchronous = NORMAL;');
+            await db.rawQuery('PRAGMA temp_store = MEMORY;');
           }
         },
         onCreate: (db, version) async {
@@ -122,6 +124,9 @@ final class AppDatabase {
             }
             if (oldVersion < 4) {
               await _upgradePhase6V3ToV4(db);
+            }
+            if (oldVersion < 5) {
+              await _upgradeLyricsTranslationsV4ToV5(db);
             }
           }
         },
@@ -386,6 +391,8 @@ final class AppDatabase {
       );
     ''');
 
+    await _upgradeLyricsTranslationsV4ToV5(db);
+
     await db.execute('''
       CREATE TABLE IF NOT EXISTS palette_cache (
         cache_key            TEXT PRIMARY KEY,
@@ -515,6 +522,8 @@ final class AppDatabase {
         fetched_at_ms INTEGER NOT NULL
       );
     ''');
+
+    await _upgradeLyricsTranslationsV4ToV5(db);
     final columns = await db.rawQuery('PRAGMA table_info(lyrics_cache);');
     final hasInstrumental = columns.any((col) => col['name'] == 'instrumental');
     if (!hasInstrumental) {
@@ -537,5 +546,23 @@ final class AppDatabase {
         extracted_at_ms      INTEGER NOT NULL
       );
     ''');
+  }
+
+  static Future<void> _upgradeLyricsTranslationsV4ToV5(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS lyrics_translations (
+        track_id              TEXT NOT NULL,
+        target_locale         TEXT NOT NULL,
+        source_hash           TEXT NOT NULL,
+        detected_source_lang  TEXT,
+        translated_lines_json TEXT NOT NULL,
+        translated_at_ms      INTEGER NOT NULL,
+        PRIMARY KEY (track_id, target_locale, source_hash)
+      );
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_lyrics_translations_track '
+      'ON lyrics_translations(track_id, target_locale);',
+    );
   }
 }

@@ -65,7 +65,12 @@ final class _LibraryScreenState extends State<LibraryScreen> {
     final strings = widget.strings;
 
     return AnimatedBuilder(
-      animation: Listenable.merge([app.library, app.settings, app.palette]),
+      animation: Listenable.merge([
+        app.library,
+        app.settings,
+        app.downloads,
+        app.palette,
+      ]),
       builder: (context, _) {
         final auth = app.settings.authStatus;
         final lib = app.library;
@@ -145,7 +150,11 @@ final class _LibraryScreenState extends State<LibraryScreen> {
                   .where(
                     (p) =>
                         p.title.toLowerCase().contains(query) ||
-                        p.subtitle.toLowerCase().contains(query),
+                        p.subtitle.toLowerCase().contains(query) ||
+                        strings
+                            .localizeSubtitle(p.subtitle)
+                            .toLowerCase()
+                            .contains(query),
                   )
                   .toList();
 
@@ -248,8 +257,8 @@ final class _LibraryScreenState extends State<LibraryScreen> {
                   child: Center(
                     child: Text(
                       query.isNotEmpty
-                          ? ('No matching playlists.')
-                          : ('Your library has no playlists yet.'),
+                          ? strings.libraryNoMatchingPlaylists
+                          : strings.libraryNoPlaylistsYet,
                       style: const TextStyle(color: AppColors.textMuted),
                     ),
                   ),
@@ -327,7 +336,7 @@ final class _LibraryPlaylistCardState extends State<_LibraryPlaylistCard> {
         : widget.strings.localizeItemTitle(pl.title);
     final subtitle = pl.isPinned && pl.subtitle.isEmpty
         ? widget.strings.autoPlaylistSubtitle
-        : pl.subtitle;
+        : widget.strings.localizeSubtitle(pl.subtitle);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -400,7 +409,7 @@ final class _LibraryPlaylistCardState extends State<_LibraryPlaylistCard> {
                         ),
                         const SizedBox(width: 4),
                       ],
-                      Expanded(
+                      Flexible(
                         child: Text(
                           title,
                           maxLines: 1,
@@ -412,6 +421,23 @@ final class _LibraryPlaylistCardState extends State<_LibraryPlaylistCard> {
                           ),
                         ),
                       ),
+                      if (widget.appState.library.isPlaylistFullyDownloaded(
+                        pl.playlistId,
+                        widget.appState.downloads.isDownloaded,
+                      )) ...[
+                        const SizedBox(width: 5),
+                        Tooltip(
+                          message: widget.strings.tooltipDownloaded,
+                          child: Icon(
+                            SonaIcons.downloaded,
+                            key: Key(
+                              'library_playlist_downloaded_${pl.playlistId}',
+                            ),
+                            size: 15,
+                            color: AppColors.statusGreen,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                   if (subtitle.isNotEmpty) ...[

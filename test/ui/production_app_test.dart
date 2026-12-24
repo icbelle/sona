@@ -138,9 +138,10 @@ void main() {
         await tester.pumpAndSettle();
       }
       final row = find.byKey(
-        ValueKey(
-          expanded ? 'np_primary_1_bar_track_2' : 'drawer_q_1_bar_track_2',
-        ),
+        ValueKey<Object>((
+          expanded ? 'np_primary' : 'drawer_q',
+          ObjectKey(target),
+        )),
       );
       expect(row, findsOneWidget);
       if (expanded) {
@@ -1191,9 +1192,7 @@ void main() {
       if (desktop) {
         await tester.tap(toggle);
         await tester.pumpAndSettle();
-        expect(marks, findsOneWidget);
-        expect(tester.getSize(marks), const Size.square(28));
-        expect(tester.getCenter(marks).dx, tester.getCenter(toggle).dx);
+        expect(marks, findsNothing);
         expect(wordmark, findsNothing);
         expect(oldLogo, findsNothing);
         expect(tester.takeException(), isNull);
@@ -2613,7 +2612,7 @@ void main() {
       expect(find.text('Stream'), findsNothing);
       expect(find.textContaining('kbps'), findsNothing);
 
-      // Active vs inactive synced lyric lines must keep identical fontSize & fontWeight (zero reflow jump)
+      // Active vs inactive synced lyric lines follow elevated expanded typography scale.
       final line0Finder = find.byKey(const Key('synced_lyric_line_0'));
       final line1Finder = find.byKey(const Key('synced_lyric_line_1'));
       expect(line0Finder, findsOneWidget);
@@ -2621,12 +2620,12 @@ void main() {
 
       final style0 = DefaultTextStyle.of(tester.element(line0Finder)).style;
       final style1 = DefaultTextStyle.of(tester.element(line1Finder)).style;
-      expect(style0.fontSize, 20.0);
-      expect(style1.fontSize, 20.0);
+      expect(style0.fontSize, 22.0);
+      expect(style1.fontSize, 18.0);
       expect(style0.fontWeight, FontWeight.w700);
-      expect(style1.fontWeight, FontWeight.w700);
+      expect(style1.fontWeight, FontWeight.w600);
       expect(style0.color, Colors.white);
-      expect(style1.color!.a, lessThan(0.5));
+      expect(style1.color!.a, lessThanOrEqualTo(0.5));
       expect(tester.takeException(), isNull);
 
       tester.view.physicalSize = const Size(390, 844);
@@ -3454,7 +3453,8 @@ void main() {
             'Expected line 35 ($line35Rect) to be centered inside lyrics viewport ($viewportRect)',
       );
 
-      // Measure inactive line 36 size, advance to line 36 -> identical layout size (zero reflow jump!)
+      // Measure inactive line 36 width, advance to line 36 -> zero horizontal
+      // shift (fixed 3px accent rail) and stays centered inside viewport.
       final line36Finder = find.byKey(const Key('synced_lyric_line_36'));
       final inactiveSize36 = tester.getSize(line36Finder);
       fakeEngine.emitPosition(const Duration(seconds: 108));
@@ -3462,7 +3462,8 @@ void main() {
       expect(appState.lyrics.snapshot.activeLineIndex, 36);
       final activeSize36 = tester.getSize(line36Finder);
       expect(activeSize36.width, closeTo(inactiveSize36.width, 0.5));
-      expect(activeSize36.height, closeTo(inactiveSize36.height, 0.5));
+      expect(activeSize36.height, greaterThanOrEqualTo(inactiveSize36.height));
+      expect(viewportRect.overlaps(tester.getRect(line36Finder)), isTrue);
 
       // 2. Switch to Video mode -> ResonanceBackdrop stays active (~30 FPS + WASAPI beat),
       //    and 15 PlaybackState position ticks do NOT rebuild SyncedVideoViewport!
@@ -6298,6 +6299,417 @@ Get-FileHash Sona-Setup-1.0.4.exe -Algorithm SHA256
       },
     );
   }
+
+  testWidgets(
+    'showTrackContextMenu shows YouTube Music thumbs Like and Dislike actions and toggles both ratings',
+    (tester) async {
+      final ratingPaths = <String>[];
+      final mockHttp = MockClient((req) async {
+        if (req.url.path.contains('/like/')) {
+          ratingPaths.add(req.url.path);
+          return http.Response(jsonEncode({'status': 'STATUS_SUCCEEDED'}), 200);
+        }
+        return http.Response('{}', 200);
+      });
+      final app = AppState(
+        uiMode: UiMode.real,
+        config: AppConfig(bootstrapVisitorData: false),
+        credentialStore: signedInCredentialStore(),
+        settingsStore: InMemorySettingsStore(),
+        httpClient: mockHttp,
+        audioEngine: FakeAudioEngine(),
+      );
+      await tester.runAsync(app.init);
+      addTearDown(() => tester.runAsync(app.dispose));
+
+      const track = Track(
+        videoId: 'menu_rating_1',
+        title: 'Test Track',
+        artists: [ArtistRef(name: 'Test Artist')],
+      );
+      final strings = AppStrings.en;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.buildDarkTheme(app.palette.palette),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: ElevatedButton(
+                  key: const ValueKey('open-track-menu'),
+                  onPressed: () => showTrackContextMenu(
+                    context: context,
+                    globalPosition: const Offset(200, 200),
+                    appState: app,
+                    strings: strings,
+                    track: track,
+                  ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open menu -> verify YouTube Music thumbs Like & Dislike (no heart).
+      await tester.tap(find.byKey(const ValueKey('open-track-menu')));
+      await tester.pumpAndSettle();
+      expect(find.text(strings.actionLike), findsOneWidget);
+      expect(find.text(strings.actionDislike), findsOneWidget);
+      expect(find.byIcon(SonaIcons.like), findsOneWidget);
+      expect(find.byIcon(SonaIcons.dislike), findsOneWidget);
+      expect(find.byIcon(SonaIcons.heart), findsNothing);
+
+      // Tap Like -> updates library state and changes label/icon to Remove like.
+      await tester.tap(find.text(strings.actionLike));
+      await tester.pumpAndSettle();
+      expect(app.library.isLiked(track.videoId), isTrue);
+      expect(ratingPaths.last, endsWith('/like/like'));
+
+      await tester.tap(find.byKey(const ValueKey('open-track-menu')));
+      await tester.pumpAndSettle();
+      expect(find.text(strings.actionUnlike), findsOneWidget);
+      expect(find.byIcon(SonaIcons.likeActive), findsOneWidget);
+      expect(find.text(strings.actionDislike), findsOneWidget);
+
+      // Tap Dislike -> updates library state and switches Dislike to Remove dislike.
+      await tester.tap(find.text(strings.actionDislike));
+      await tester.pumpAndSettle();
+      expect(app.library.isDisliked(track.videoId), isTrue);
+      expect(app.library.isLiked(track.videoId), isFalse);
+      expect(ratingPaths.last, endsWith('/like/dislike'));
+
+      await tester.tap(find.byKey(const ValueKey('open-track-menu')));
+      await tester.pumpAndSettle();
+      expect(find.text(strings.actionLike), findsOneWidget);
+      expect(find.text(strings.actionUndislike), findsOneWidget);
+      expect(find.byIcon(SonaIcons.dislikeActive), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'AppTheme.buildDarkTheme memoizes identical ThemeData and ProductionApp avoids root theme churn on EQ, reorder, and audio setting edits',
+    (WidgetTester tester) async {
+      // 1. Direct memoization check: same palette returns identical ThemeData so
+      //    MaterialApp AnimatedTheme never launches a 2-second lerp animation.
+      final t1 = AppTheme.buildDarkTheme(TrackPalette.fallback);
+      final t2 = AppTheme.buildDarkTheme(TrackPalette.fallback);
+      expect(identical(t1, t2), isTrue);
+      expect(
+        t1.extension<AppPaletteColors>(),
+        equals(t2.extension<AppPaletteColors>()),
+      );
+
+      // 2. Mounted ProductionApp: mutating EQ, playlist order, and non-theme
+      //    settings must keep the exact same MaterialApp ThemeData instance.
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final app = AppState(
+        uiMode: UiMode.real,
+        credentialStore: signedInCredentialStore(),
+        httpClient: MockClient((_) async => http.Response('{}', 200)),
+        audioEngine: FakeAudioEngine(),
+      );
+      await tester.runAsync(() => app.init());
+      addTearDown(() => tester.runAsync(app.dispose));
+
+      await tester.pumpWidget(
+        ProductionApp(appState: app, enableStartupSplash: false),
+      );
+      await tester.pumpAndSettle();
+
+      final initialTheme = tester
+          .widget<MaterialApp>(find.byType(MaterialApp))
+          .theme;
+      await tester.runAsync(() async {
+        await app.settings.commitEqualizer(
+          EqualizerPresets.bassBoost.toSettings(enabled: true),
+        );
+        await app.settings.reorderLibrary(['pl1', 'pl2'], 1, 0);
+        await app.settings.setLoudnessNormalization(false);
+        await app.settings.setSmoothPauseFadeEnabled(false);
+      });
+      await tester.pump();
+
+      final afterTheme = tester
+          .widget<MaterialApp>(find.byType(MaterialApp))
+          .theme;
+      expect(identical(initialTheme, afterTheme), isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Fully downloaded playlists show green check badge in sidebar, Library, and PlaylistDetail, persist across restarts, and clear when any track is removed',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final db = await tester.runAsync(AppDatabase.openInMemory);
+      addTearDown(() => tester.runAsync(() => db!.close()));
+      final settingsStore = SqliteSettingsStore(database: db!);
+      final creds = signedInCredentialStore();
+
+      MockClient makeHttp() => MockClient((req) async {
+        if (req.url.path.endsWith('/browse')) {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          final browseId = body['browseId'] as String?;
+          if (browseId == 'FEmusic_liked_playlists') {
+            return http.Response(
+              jsonEncode({
+                'contents': {
+                  'singleColumnBrowseResultsRenderer': {
+                    'tabs': [
+                      {
+                        'tabRenderer': {
+                          'content': {
+                            'sectionListRenderer': {
+                              'contents': [
+                                {
+                                  'gridRenderer': {
+                                    'items': [
+                                      {
+                                        'musicTwoRowItemRenderer': {
+                                          'title': {
+                                            'runs': [
+                                              {'text': 'Offline Mix'},
+                                            ],
+                                          },
+                                          'subtitle': {
+                                            'runs': [
+                                              {'text': 'Playlist · 2 songs'},
+                                            ],
+                                          },
+                                          'navigationEndpoint': {
+                                            'browseEndpoint': {
+                                              'browseId': 'VLPL_DL_CHECK_1',
+                                            },
+                                          },
+                                        },
+                                      },
+                                    ],
+                                  },
+                                },
+                              ],
+                            },
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              }),
+              200,
+              headers: const {'content-type': 'application/json'},
+            );
+          }
+          if (browseId == 'VLPL_DL_CHECK_1') {
+            return http.Response(
+              jsonEncode({
+                'contents': {
+                  'twoColumnBrowseResultsRenderer': {
+                    'secondaryContents': {
+                      'sectionListRenderer': {
+                        'contents': [
+                          {
+                            'musicPlaylistShelfRenderer': {
+                              'playlistId': 'PL_DL_CHECK_1',
+                              'contents': [
+                                for (final (vid, title) in const [
+                                  ('dl_trk_a', 'Offline Song A'),
+                                  ('dl_trk_b', 'Offline Song B'),
+                                ])
+                                  {
+                                    'musicResponsiveListItemRenderer': {
+                                      'playlistItemData': {
+                                        'videoId': vid,
+                                        'playlistSetVideoId': 'set_$vid',
+                                      },
+                                      'flexColumns': [
+                                        {
+                                          'musicResponsiveListItemFlexColumnRenderer':
+                                              {
+                                                'text': {
+                                                  'runs': [
+                                                    {
+                                                      'text': title,
+                                                      'navigationEndpoint': {
+                                                        'watchEndpoint': {
+                                                          'videoId': vid,
+                                                        },
+                                                      },
+                                                    },
+                                                  ],
+                                                },
+                                              },
+                                        },
+                                        {
+                                          'musicResponsiveListItemFlexColumnRenderer':
+                                              {
+                                                'text': {
+                                                  'runs': [
+                                                    {'text': 'Demo Artist'},
+                                                  ],
+                                                },
+                                              },
+                                        },
+                                      ],
+                                    },
+                                  },
+                              ],
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              }),
+              200,
+              headers: const {'content-type': 'application/json'},
+            );
+          }
+        }
+        return http.Response(
+          '{}',
+          200,
+          headers: const {'content-type': 'application/json'},
+        );
+      });
+
+      final app = AppState(
+        uiMode: UiMode.real,
+        database: db,
+        credentialStore: creds,
+        settingsStore: settingsStore,
+        httpClient: makeHttp(),
+        audioEngine: FakeAudioEngine(),
+      );
+      await tester.runAsync(() async {
+        await app.init();
+        await app.settings.setPreference('hasSeenAccountOnboarding', true);
+        await app.settings.setPreference('hasSeenSettingsOnboarding', true);
+        await app.library.refreshPlaylists();
+      });
+      addTearDown(() => tester.runAsync(app.dispose));
+
+      final tempDir = Directory.systemTemp.createTempSync('sona_pl_dl_test_');
+      addTearDown(() async {
+        if (tempDir.existsSync()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final dao = DownloadDao(db, profileScope: app.settings.libraryScope);
+      Future<void> markDownloaded(String vid) async {
+        await tester.runAsync(() async {
+          final file = File('${tempDir.path}${Platform.pathSeparator}$vid.m4a');
+          await file.writeAsBytes(const [1, 2, 3, 4], flush: true);
+          await dao.upsert(
+            DownloadItem(
+              videoId: vid,
+              deviceId: db.deviceId,
+              title: 'Track $vid',
+              status: DownloadStatus.completed,
+              filePath: file.path,
+              totalBytes: 4096,
+              downloadedBytes: 4096,
+              createdAtMs: 1,
+              updatedAtMs: 1,
+            ),
+          );
+          await app.downloads.refresh();
+        });
+      }
+
+      // Open the playlist so its tracks are known, with only 1 of 2 tracks downloaded.
+      await markDownloaded('dl_trk_a');
+      await tester.runAsync(
+        () => app.library.openPlaylist(
+          const LibraryPlaylist(
+            browseId: 'VLPL_DL_CHECK_1',
+            title: 'Offline Mix',
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProductionApp(appState: app, enableStartupSplash: false),
+      );
+      await tester.pumpAndSettle();
+
+      final sidebarBadge = find.byKey(
+        const Key('sidebar_playlist_downloaded_PL_DL_CHECK_1'),
+      );
+      expect(sidebarBadge, findsNothing);
+
+      // Download the 2nd track -> all tracks downloaded -> green badge appears in sidebar!
+      await markDownloaded('dl_trk_b');
+      await tester.pumpAndSettle();
+      expect(sidebarBadge, findsOneWidget);
+      final sidebarIcon = tester.widget<Icon>(sidebarBadge);
+      expect(sidebarIcon.icon, SonaIcons.downloaded);
+      expect(sidebarIcon.color, AppColors.statusGreen);
+
+      // Navigate to Library -> green badge also appears next to the playlist card!
+      await tester.tap(find.text('Library').first);
+      await tester.pumpAndSettle();
+      final libraryBadge = find.byKey(
+        const Key('library_playlist_downloaded_PL_DL_CHECK_1'),
+      );
+      expect(libraryBadge, findsOneWidget);
+      expect(tester.widget<Icon>(libraryBadge).color, AppColors.statusGreen);
+
+      // Open PlaylistDetail -> green badge also appears in playlist header!
+      await tester.tap(find.text('Offline Mix').first);
+      await tester.pumpAndSettle();
+      final detailBadge = find.byKey(
+        const Key('playlist_detail_downloaded_PL_DL_CHECK_1'),
+      );
+      expect(detailBadge, findsOneWidget);
+      expect(tester.widget<Icon>(detailBadge).color, AppColors.statusGreen);
+
+      // Delete 1 downloaded track -> badge immediately disappears!
+      await tester.runAsync(() async {
+        await dao.deleteByVideoId('dl_trk_b');
+        await app.downloads.refresh();
+      });
+      await tester.pumpAndSettle();
+      expect(sidebarBadge, findsNothing);
+      expect(detailBadge, findsNothing);
+
+      // Restore 2nd track and spin up a fresh AppState -> badge still works before opening playlist!
+      await markDownloaded('dl_trk_b');
+      final restarted = AppState(
+        uiMode: UiMode.real,
+        database: db,
+        credentialStore: creds,
+        settingsStore: settingsStore,
+        httpClient: makeHttp(),
+        audioEngine: FakeAudioEngine(),
+      );
+      addTearDown(() => tester.runAsync(restarted.dispose));
+      await tester.runAsync(() async {
+        await restarted.init();
+        await restarted.library.refreshPlaylists();
+      });
+      expect(
+        restarted.library.isPlaylistFullyDownloaded(
+          'PL_DL_CHECK_1',
+          restarted.downloads.isDownloaded,
+        ),
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 final class _CountingSettingsStore implements SettingsStore {

@@ -18,6 +18,7 @@ import 'package:ytmusic_client/ui/widgets/playlist_editor.dart';
 
 enum _TrackMenuAction {
   like,
+  dislike,
   removeFromPlaylist,
   goToAlbum,
   copyLink,
@@ -101,7 +102,7 @@ Future<bool> showAddToPlaylistPicker({
                 ),
                 subtitle: pl.subtitle.isNotEmpty
                     ? Text(
-                        pl.subtitle,
+                        strings.localizeSubtitle(pl.subtitle),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -173,6 +174,7 @@ Future<void> showTrackContextMenu({
   final downloaded = appState.downloads.isDownloaded(track.videoId);
   final generation = appState.library.accountGeneration;
   final liked = appState.library.isLiked(track.videoId);
+  final disliked = appState.library.isDisliked(track.videoId);
   final pinned = appState.settings.isTrackPinned(track.videoId);
 
   final selected = await showMenu<_TrackMenuAction>(
@@ -204,8 +206,13 @@ Future<void> showTrackContextMenu({
       ),
       _menuItem(
         _TrackMenuAction.like,
-        liked ? SonaIcons.heartActive : SonaIcons.heart,
+        liked ? SonaIcons.likeActive : SonaIcons.like,
         liked ? strings.actionUnlike : strings.actionLike,
+      ),
+      _menuItem(
+        _TrackMenuAction.dislike,
+        disliked ? SonaIcons.dislikeActive : SonaIcons.dislike,
+        disliked ? strings.actionUndislike : strings.actionDislike,
       ),
       _menuItem(
         _TrackMenuAction.download,
@@ -262,6 +269,8 @@ Future<void> showTrackContextMenu({
   switch (selected) {
     case _TrackMenuAction.like:
       await appState.library.toggleLike(track);
+    case _TrackMenuAction.dislike:
+      await appState.library.toggleDislike(track);
     case _TrackMenuAction.removeFromPlaylist:
       if (fromPlaylist == null) return;
       final ok = await appState.library.removePlaylistTrack(
@@ -509,15 +518,20 @@ PopupMenuItem<T> _menuItem<T>(T value, IconData icon, String label) {
     value: value,
     height: 38,
     child: Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         Icon(icon, size: 17, color: AppColors.textPrimary),
         const SizedBox(width: 12),
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color: AppColors.textPrimary,
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: AppColors.textPrimary,
+            ),
           ),
         ),
       ],

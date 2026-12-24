@@ -992,10 +992,10 @@ final class QueueState extends ChangeNotifier {
       QueueRepeatMode.one => QueueRepeatMode.off,
     };
     _snapshot = _snapshot.copyWith(repeatMode: nextMode);
-    await _onQueueMutated?.call();
     final res = CommandSuccess<QueueRepeatMode>(nextMode);
     _lastResult = res;
     notifyListeners();
+    await _onQueueMutated?.call();
     return res;
   }
 
@@ -1072,10 +1072,10 @@ final class QueueState extends ChangeNotifier {
       );
     }
 
-    await _onQueueMutated?.call();
     final res = CommandSuccess<bool>(enable);
     _lastResult = res;
     notifyListeners();
+    await _onQueueMutated?.call();
     return res;
   }
 
@@ -1222,10 +1222,10 @@ final class QueueState extends ChangeNotifier {
       clearRelatedFeed: removedCurrent,
       clearRelatedBrowseId: removedCurrent,
     );
-    await _onQueueMutated?.call();
     const result = CommandSuccess<void>();
     _lastResult = result;
     notifyListeners();
+    await _onQueueMutated?.call();
     return result;
   }
 
@@ -1235,7 +1235,10 @@ final class QueueState extends ChangeNotifier {
     final clamped = index.clamp(0, total);
     if (clamped <= _primaryItems.length) {
       final updatedPrimary = List<QueueItem>.of(_primaryItems)
-        ..insert(clamped, item.copyWith(isAutoplay: false));
+        ..insert(
+          clamped,
+          item.isAutoplay ? item.copyWith(isAutoplay: false) : item,
+        );
       _primaryItems = List<QueueItem>.unmodifiable(updatedPrimary);
     } else {
       final autoIdx = (clamped - _primaryItems.length).clamp(
@@ -1243,7 +1246,10 @@ final class QueueState extends ChangeNotifier {
         _autoplayItems.length,
       );
       final updatedAuto = List<QueueItem>.of(_autoplayItems)
-        ..insert(autoIdx, item.copyWith(isAutoplay: true));
+        ..insert(
+          autoIdx,
+          !item.isAutoplay ? item.copyWith(isAutoplay: true) : item,
+        );
       _autoplayItems = List<QueueItem>.unmodifiable(updatedAuto);
     }
 
@@ -1260,10 +1266,10 @@ final class QueueState extends ChangeNotifier {
       currentIndex: nextIndex,
       primaryCount: _primaryItems.length,
     );
-    await _onQueueMutated?.call();
     const result = CommandSuccess<void>();
     _lastResult = result;
     notifyListeners();
+    await _onQueueMutated?.call();
     return result;
   }
 
@@ -1313,14 +1319,18 @@ final class QueueState extends ChangeNotifier {
         primaryCount = (primaryCount + 1).clamp(0, mutable.length);
       }
       _primaryItems = List<QueueItem>.unmodifiable(
-        mutable.take(primaryCount).map((i) => i.copyWith(isAutoplay: false)),
+        mutable
+            .take(primaryCount)
+            .map((i) => i.isAutoplay ? i.copyWith(isAutoplay: false) : i),
       );
       _autoplayItems = List<QueueItem>.unmodifiable(
-        mutable.skip(primaryCount).map((i) => i.copyWith(isAutoplay: true)),
+        mutable
+            .skip(primaryCount)
+            .map((i) => !i.isAutoplay ? i.copyWith(isAutoplay: true) : i),
       );
     } else {
       _primaryItems = List<QueueItem>.unmodifiable(
-        mutable.map((i) => i.copyWith(isAutoplay: false)),
+        mutable.map((i) => i.isAutoplay ? i.copyWith(isAutoplay: false) : i),
       );
     }
 
@@ -1332,10 +1342,10 @@ final class QueueState extends ChangeNotifier {
           : nextCurrent.clamp(0, effective.length - 1),
       primaryCount: _primaryItems.length,
     );
-    await _onQueueMutated?.call();
     const result = CommandSuccess<void>();
     _lastResult = result;
     notifyListeners();
+    await _onQueueMutated?.call();
     return result;
   }
 
@@ -1382,10 +1392,10 @@ final class QueueState extends ChangeNotifier {
       currentIndex: curIdx,
       primaryCount: _primaryItems.length,
     );
-    await _onQueueMutated?.call();
     final res = CommandSuccess<QueueItem>(item);
     _lastResult = res;
     notifyListeners();
+    await _onQueueMutated?.call();
     return res;
   }
 
@@ -1422,10 +1432,10 @@ final class QueueState extends ChangeNotifier {
       primaryCount: _primaryItems.length,
       autoplayEnabled: false,
     );
-    await _onQueueMutated?.call();
     final res = CommandSuccess<QueueItem>(item);
     _lastResult = res;
     notifyListeners();
+    await _onQueueMutated?.call();
     return res;
   }
 

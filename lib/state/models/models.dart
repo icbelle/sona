@@ -101,6 +101,13 @@ export 'package:ytmusic_client/core/links/link_resolver.dart'
     show ResolvedLinkTarget;
 export 'package:ytmusic_client/core/lyrics/lyrics_models.dart'
     show LyricLine, LyricsDocument, LyricsSnapshot, LyricsSource;
+export 'package:ytmusic_client/core/lyrics/lyrics_translation_models.dart'
+    show
+        LyricsTranslation,
+        LyricsTranslationException,
+        LyricsTranslationMode,
+        LyricsTranslationSnapshot,
+        LyricsTranslationStatus;
 export 'package:ytmusic_client/core/palette/palette_extractor.dart'
     show buildPaletteFromSeedArgb, wcagContrastRatio;
 export 'package:ytmusic_client/core/palette/palette_models.dart'

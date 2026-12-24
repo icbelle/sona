@@ -81,9 +81,10 @@ final class PlaylistDetailScreen extends StatelessWidget {
         final displayTitle = playlist.isLikedMusic
             ? strings.likedMusicTitle
             : strings.localizeItemTitle(playlist.title);
-        final displaySubtitle = playlist.isPinned && playlist.subtitle.isEmpty
+        final rawSubtitle = playlist.isPinned && playlist.subtitle.isEmpty
             ? strings.autoPlaylistSubtitle
             : lib.playlistDescription(playlist.playlistId) ?? playlist.subtitle;
+        final displaySubtitle = strings.localizeSubtitle(rawSubtitle);
         final heroThumb =
             appState.settings.playlistCover(playlist.playlistId) ??
             pickBestThumbnailUrl(playlist.thumbnails) ??
@@ -136,12 +137,36 @@ final class PlaylistDetailScreen extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        Text(
-                          strings.trackCountLabel(allTracks.length),
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: AppColors.textMuted,
-                          ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              strings.trackCountLabel(allTracks.length),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                            if (allTracks.isNotEmpty &&
+                                allTracks.every(
+                                  (t) => appState.downloads.isDownloaded(
+                                    t.videoId,
+                                  ),
+                                )) ...[
+                              const SizedBox(width: 6),
+                              Tooltip(
+                                message: strings.tooltipDownloaded,
+                                child: Icon(
+                                  SonaIcons.downloaded,
+                                  key: Key(
+                                    'playlist_detail_downloaded_${playlist.playlistId}',
+                                  ),
+                                  size: 15,
+                                  color: AppColors.statusGreen,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                         const SizedBox(height: 16),
                         Wrap(
@@ -462,7 +487,7 @@ final class PlaylistDetailScreen extends StatelessWidget {
                     final track = tracks[i];
                     return RemoveGesture(
                       key: ValueKey(
-                        'yt-row-${track.setVideoId ?? track.videoId}-$i',
+                        'yt-row-${track.setVideoId ?? '${track.videoId}_$i'}',
                       ),
                       enabled: true,
                       deleteLabel: strings.actionSwipeRemove,

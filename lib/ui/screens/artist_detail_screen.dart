@@ -305,7 +305,7 @@ final class ArtistDetailScreen extends StatelessWidget {
         if (page.subtitle != null && page.subtitle!.isNotEmpty) ...[
           const SizedBox(height: 6),
           Text(
-            page.subtitle!,
+            strings.localizeSubtitle(page.subtitle!),
             textAlign: centered ? TextAlign.center : TextAlign.left,
             style: const TextStyle(fontSize: 13.5, color: AppColors.textMuted),
           ),
@@ -505,11 +505,12 @@ final class _ArtistSongRowState extends State<_ArtistSongRow> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      track.subtitle ??
-                          widget.strings.localizeArtist(
-                            track.artistLabel,
-                            fallback: widget.strings.itemTrack,
-                          ),
+                      track.subtitle != null
+                          ? widget.strings.localizeSubtitle(track.subtitle!)
+                          : widget.strings.localizeArtist(
+                              track.artistLabel,
+                              fallback: widget.strings.itemTrack,
+                            ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -609,29 +610,35 @@ final class _ArtistShelfCardState extends State<_ArtistShelfCard> {
     final (title, subtitle, thumbUrl) = switch (widget.item) {
       FeedTrack(:final track) => (
         widget.strings.localizeItemTitle(track.title),
-        track.subtitle ??
-            widget.strings.localizeArtist(
-              track.artistLabel,
-              fallback: widget.strings.itemTrack,
-            ),
+        track.subtitle != null
+            ? widget.strings.localizeSubtitle(track.subtitle!)
+            : widget.strings.localizeArtist(
+                track.artistLabel,
+                fallback: widget.strings.itemTrack,
+              ),
         pickBestThumbnailUrl(track.thumbnails, videoId: track.videoId),
       ),
       FeedAlbum(:final album, :final thumbnails, :final subtitle) => (
         widget.strings.localizeItemTitle(album.name),
-        subtitle ??
-            (album.year != null
-                ? '${widget.strings.itemAlbum} · ${album.year}'
-                : widget.strings.itemAlbum),
+        subtitle != null
+            ? widget.strings.localizeSubtitle(subtitle)
+            : (album.year != null
+                  ? '${widget.strings.itemAlbum} · ${album.year}'
+                  : widget.strings.itemAlbum),
         pickBestThumbnailUrl(thumbnails),
       ),
       FeedArtist(:final name, :final thumbnails, :final subtitle) => (
         name,
-        subtitle ?? widget.strings.itemArtist,
+        subtitle != null
+            ? widget.strings.localizeSubtitle(subtitle)
+            : widget.strings.itemArtist,
         pickBestThumbnailUrl(thumbnails),
       ),
       FeedPlaylist(:final title, :final thumbnails, :final subtitle) => (
         widget.strings.localizeItemTitle(title),
-        subtitle ?? widget.strings.itemPlaylist,
+        subtitle != null
+            ? widget.strings.localizeSubtitle(subtitle)
+            : widget.strings.itemPlaylist,
         pickBestThumbnailUrl(thumbnails),
       ),
     };

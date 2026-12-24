@@ -16,6 +16,7 @@ import 'package:ytmusic_client/ui/i18n/app_strings.dart';
 import 'package:ytmusic_client/ui/theme/app_theme.dart';
 import 'package:ytmusic_client/ui/theme/sona_icons.dart';
 import 'package:ytmusic_client/ui/theme/formatters.dart';
+import 'package:ytmusic_client/ui/widgets/lyrics_translate_button.dart';
 import 'package:ytmusic_client/ui/widgets/resonance_backdrop.dart';
 import 'package:ytmusic_client/ui/widgets/beat_indicator.dart';
 import 'package:ytmusic_client/ui/widgets/performance_backdrop.dart';
@@ -224,6 +225,7 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
       animation: Listenable.merge([
         app.queue,
         app.lyrics,
+        app.lyricsTranslation,
         app.palette,
         app.downloads,
         app.library,
@@ -233,6 +235,7 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
         final pb = app.playback.snapshot;
         final q = app.queue.snapshot;
         final lyrics = app.lyrics.snapshot;
+        final translationSnap = app.lyricsTranslation.snapshot;
         final palette = AppPaletteColors.of(context, app.palette.palette);
         final track = pb.track ?? q.currentItem?.track;
         final isPlayingBackdrop = pb.phase == PlaybackPhase.playing;
@@ -267,7 +270,7 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
             children: [
               Column(
                 children: [
-                  _buildTopBar(strings, isDesktop),
+                  _buildTopBar(strings, isDesktop, translationSnap, palette),
                   Expanded(
                     child: isDesktop
                         ? _buildDesktopSplit(
@@ -275,6 +278,7 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
                             pb,
                             q,
                             lyrics,
+                            translationSnap,
                             strings,
                             palette,
                             size,
@@ -284,6 +288,7 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
                             pb,
                             q,
                             lyrics,
+                            translationSnap,
                             strings,
                             palette,
                           ),
@@ -360,7 +365,16 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
     );
   }
 
-  Widget _buildTopBar(AppStrings strings, bool isDesktop) {
+  Widget _buildTopBar(
+    AppStrings strings,
+    bool isDesktop,
+    LyricsTranslationSnapshot translationSnap,
+    AppPaletteColors palette,
+  ) {
+    final showCompactTranslate =
+        !isDesktop &&
+        _mobileTab == NowPlayingTab.lyrics &&
+        translationSnap.canTranslate;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         isDesktop ? 40 : 16,
@@ -371,6 +385,20 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
       child: Row(
         children: [
           const Spacer(),
+          if (!isDesktop) ...[
+            LyricsTranslateButton(
+              key: const Key('now_playing_compact_translate_host'),
+              visible: showCompactTranslate,
+              mode: translationSnap.mode,
+              isLoading: translationSnap.isLoading,
+              strings: strings,
+              accentColor: palette.lightAccent,
+              errorTooltip: translationSnap.errorMessage,
+              onSelectMode: (mode) =>
+                  unawaited(widget.appState.lyricsTranslation.setMode(mode)),
+            ),
+            if (showCompactTranslate) const SizedBox(width: 6),
+          ],
           IconButton(
             tooltip: strings.close,
             onPressed: widget.onClose,
@@ -394,6 +422,7 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
     PlaybackSnapshot pb,
     QueueSnapshot q,
     LyricsSnapshot lyrics,
+    LyricsTranslationSnapshot translationSnap,
     AppStrings strings,
     AppPaletteColors palette,
     Size viewport,
@@ -422,105 +451,140 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
           final rightPanelWidth = isVideoMode
               ? (totalW * 0.34).clamp(340.0, 420.0)
               : (totalW * 0.42).clamp(360.0, 520.0);
+          final showDesktopTranslate =
+              _desktopTab == NowPlayingTab.lyrics &&
+              translationSnap.canTranslate;
 
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          return Stack(
             children: [
-              // Left: Smoothly expands to ~62–66% widescreen in Video mode,
-              // or centers a square album cover in Song mode.
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final verticalReserve = pb.hasVideo ? 88.0 : 36.0;
-                    final availH = (constraints.maxHeight - verticalReserve)
-                        .clamp(180.0, 760.0);
-                    final availW =
-                        (constraints.maxWidth - (isVideoMode ? 12.0 : 48.0))
-                            .clamp(220.0, 1200.0);
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Left: Smoothly expands to ~62–66% widescreen in Video mode,
+                  // or centers a square album cover in Song mode.
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final verticalReserve = pb.hasVideo ? 88.0 : 36.0;
+                        final availH = (constraints.maxHeight - verticalReserve)
+                            .clamp(180.0, 760.0);
+                        final availW =
+                            (constraints.maxWidth - (isVideoMode ? 12.0 : 48.0))
+                                .clamp(220.0, 1200.0);
 
-                    final squareSide = (availH < availW ? availH : availW)
-                        .clamp(220.0, 560.0);
+                        final squareSide = (availH < availW ? availH : availW)
+                            .clamp(220.0, 560.0);
 
-                    // Compute generous 16:9 widescreen dimensions clamped to viewport.
-                    var videoW = availW;
-                    var videoH = videoW / (16.0 / 9.0);
-                    if (videoH > availH) {
-                      videoH = availH;
-                      videoW = videoH * (16.0 / 9.0);
-                    }
+                        // Compute generous 16:9 widescreen dimensions clamped to viewport.
+                        var videoW = availW;
+                        var videoH = videoW / (16.0 / 9.0);
+                        if (videoH > availH) {
+                          videoH = availH;
+                          videoW = videoH * (16.0 / 9.0);
+                        }
 
-                    return Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (pb.hasVideo &&
-                              (pb.videoStreamUrl?.isNotEmpty ?? false)) ...[
-                            _buildMediaModePill(strings, palette),
-                            const SizedBox(height: 16),
-                          ],
-                          _buildArtworkOrVideoStage(
-                            pb: pb,
-                            track: track,
-                            coverUrl: coverUrl,
-                            strings: strings,
-                            squareSize: squareSide,
-                            videoWidth: videoW,
-                            videoHeight: videoH,
-                            artBorderRadius: 6,
-                          ),
-                          if (track == null) ...[
-                            const SizedBox(height: 18),
-                            Text(
-                              strings.nothingPlaying,
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textMuted,
+                        return Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (pb.hasVideo &&
+                                  (pb.videoStreamUrl?.isNotEmpty ?? false)) ...[
+                                _buildMediaModePill(strings, palette),
+                                const SizedBox(height: 16),
+                              ],
+                              _buildArtworkOrVideoStage(
+                                pb: pb,
+                                track: track,
+                                coverUrl: coverUrl,
+                                strings: strings,
+                                squareSize: squareSide,
+                                videoWidth: videoW,
+                                videoHeight: videoH,
+                                artBorderRadius: 6,
                               ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ),
-
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 260),
-                curve: Curves.easeOutCubic,
-                width: gap,
-              ),
-
-              // Right: UP NEXT | LYRICS | RELATED Tabbed Panel
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 260),
-                curve: Curves.easeOutCubic,
-                width: rightPanelWidth,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _buildDesktopTabHeader(strings),
-                    const SizedBox(height: 10),
-                    Expanded(
-                      child: switch (_desktopTab) {
-                        NowPlayingTab.upNext || NowPlayingTab.player =>
-                          _buildUpNextPanel(context, q, pb, strings, palette),
-                        NowPlayingTab.lyrics => _buildLyricsView(
-                          lyrics,
-                          strings,
-                          palette,
-                          centered: false,
-                        ),
-                        NowPlayingTab.related => _buildRelatedPanel(
-                          context,
-                          q,
-                          strings,
-                          palette,
-                        ),
+                              if (track == null) ...[
+                                const SizedBox(height: 18),
+                                Text(
+                                  strings.nothingPlaying,
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
                       },
                     ),
-                  ],
+                  ),
+
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                    width: gap,
+                  ),
+
+                  // Right: UP NEXT | LYRICS | RELATED Tabbed Panel
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                    width: rightPanelWidth,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildDesktopTabHeader(strings),
+                        const SizedBox(height: 10),
+                        Expanded(
+                          child: switch (_desktopTab) {
+                            NowPlayingTab.upNext ||
+                            NowPlayingTab.player => _buildUpNextPanel(
+                              context,
+                              q,
+                              pb,
+                              strings,
+                              palette,
+                            ),
+                            NowPlayingTab.lyrics => _buildLyricsView(
+                              lyrics,
+                              translationSnap,
+                              strings,
+                              palette,
+                              centered: false,
+                            ),
+                            NowPlayingTab.related => _buildRelatedPanel(
+                              context,
+                              q,
+                              strings,
+                              palette,
+                            ),
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              // Anchored strictly on the right edge 10px to the left of the
+              // UP NEXT / LYRICS / RELATED tab bar so leftward morphing never
+              // shifts the segmented tab pill by even 1px.
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutCubic,
+                top: 1,
+                right: rightPanelWidth + 10,
+                child: LyricsTranslateButton(
+                  key: const Key('now_playing_desktop_translate_host'),
+                  visible: showDesktopTranslate,
+                  mode: translationSnap.mode,
+                  isLoading: translationSnap.isLoading,
+                  strings: strings,
+                  accentColor: palette.lightAccent,
+                  errorTooltip: translationSnap.errorMessage,
+                  onSelectMode: (mode) => unawaited(
+                    widget.appState.lyricsTranslation.setMode(mode),
+                  ),
                 ),
               ),
             ],
@@ -626,7 +690,7 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
               itemBuilder: (context, i) {
                 final queueItem = q.items[i];
                 return RemoveGesture(
-                  key: ValueKey('np_primary_${i}_${queueItem.track.videoId}'),
+                  key: ValueKey<Object>(('np_primary', ObjectKey(queueItem))),
                   deleteLabel: strings.actionSwipeRemove,
                   onDelete: () async {
                     final items = widget.appState.queue.snapshot.items;
@@ -716,7 +780,7 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
                   final i = primaryCount + localIdx;
                   final queueItem = q.items[i];
                   return RemoveGesture(
-                    key: ValueKey('np_auto_${i}_${queueItem.track.videoId}'),
+                    key: ValueKey<Object>(('np_auto', ObjectKey(queueItem))),
                     deleteLabel: strings.actionSwipeRemove,
                     onDelete: () async {
                       final items = widget.appState.queue.snapshot.items;
@@ -1049,6 +1113,7 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
     PlaybackSnapshot pb,
     QueueSnapshot q,
     LyricsSnapshot lyrics,
+    LyricsTranslationSnapshot translationSnap,
     AppStrings strings,
     AppPaletteColors palette,
   ) {
@@ -1124,6 +1189,7 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
             ),
             NowPlayingTab.lyrics => _buildLyricsView(
               lyrics,
+              translationSnap,
               strings,
               palette,
               centered: true,
@@ -1459,11 +1525,12 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
   }
 
   // ---------------------------------------------------------------------------
-  // Tab 2: LYRICS (Masked Auto-Scrolling Synced Lyrics)
+  // Tab 2: LYRICS (Masked Auto-Scrolling Synced Lyrics + Translation Modes)
   // ---------------------------------------------------------------------------
 
   Widget _buildLyricsView(
     LyricsSnapshot lyrics,
+    LyricsTranslationSnapshot translationSnap,
     AppStrings strings,
     AppPaletteColors palette, {
     required bool centered,
@@ -1512,41 +1579,147 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
       );
     }
 
+    Widget wrapWithTranslationError(Widget content) {
+      final showError =
+          translationSnap.status == LyricsTranslationStatus.error &&
+          translationSnap.errorMessage != null;
+      if (!showError) return content;
+      return Column(
+        crossAxisAlignment: centered
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: centered
+                ? const EdgeInsets.fromLTRB(16, 4, 16, 4)
+                : const EdgeInsets.only(bottom: 4),
+            child: Container(
+              key: const Key('lyrics_translate_error_notice'),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF18181C),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFF30303C)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    SonaIcons.warning,
+                    size: 14,
+                    color: AppColors.textMuted,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      strings.lyricsTranslationUnavailable,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    onTap: widget.appState.lyricsTranslation.clearError,
+                    child: const Icon(
+                      SonaIcons.close,
+                      size: 13,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Expanded(child: content),
+        ],
+      );
+    }
+
     if (doc.synced && doc.lines.isNotEmpty) {
-      return _SyncedLyricsView(
-        key: ValueKey('synced_lyrics_${lyrics.videoId ?? 'none'}'),
-        appState: widget.appState,
-        lyrics: lyrics,
-        strings: strings,
-        accentColor: palette.accent,
-        centered: centered,
+      return wrapWithTranslationError(
+        _SyncedLyricsView(
+          key: ValueKey('synced_lyrics_${lyrics.videoId ?? 'none'}'),
+          appState: widget.appState,
+          lyrics: lyrics,
+          translationSnap: translationSnap,
+          strings: strings,
+          accentColor: palette.accent,
+          centered: centered,
+        ),
       );
     }
 
     if (doc.plainLyrics != null && doc.plainLyrics!.trim().isNotEmpty) {
-      return ShaderMask(
-        shaderCallback: (bounds) => const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Colors.transparent,
-            Colors.white,
-            Colors.white,
-            Colors.transparent,
-          ],
-          stops: [0.0, 0.08, 0.92, 1.0],
-        ).createShader(bounds),
-        blendMode: BlendMode.dstIn,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 44),
-          child: Text(
-            doc.plainLyrics!,
-            textAlign: centered ? TextAlign.center : TextAlign.left,
-            style: TextStyle(
-              fontSize: 18,
-              height: 1.7,
-              fontWeight: FontWeight.w500,
-              color: AppColors.textPrimary.withValues(alpha: 0.85),
+      final plainLines = doc.displayPlainLines;
+      final mode = translationSnap.mode;
+      final translation = translationSnap.translation;
+      final hasMatchedTranslation =
+          translation != null &&
+          translation.trackId == doc.videoId &&
+          translation.lines.length == plainLines.length;
+
+      return wrapWithTranslationError(
+        ShaderMask(
+          key: const ValueKey('expanded_plain_lyrics_mask'),
+          shaderCallback: (bounds) => const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Colors.transparent,
+              Colors.white,
+              Colors.white,
+              Colors.transparent,
+            ],
+            stops: [0.0, 0.10, 0.88, 1.0],
+          ).createShader(bounds),
+          blendMode: BlendMode.dstIn,
+          child: ScrollConfiguration(
+            behavior: ScrollConfiguration.of(context)
+                .copyWith(scrollbars: false),
+            child: SingleChildScrollView(
+              padding: centered
+                  ? const EdgeInsets.symmetric(horizontal: 16, vertical: 36)
+                  : const EdgeInsets.fromLTRB(0, 28, 4, 52),
+              child:
+                  mode == LyricsTranslationMode.original ||
+                      !hasMatchedTranslation
+                  ? Text(
+                      doc.plainLyrics!,
+                      textAlign: centered ? TextAlign.center : TextAlign.left,
+                      style: TextStyle(
+                        fontSize: 18.5,
+                        height: 1.55,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: -0.15,
+                        color: Colors.white.withValues(alpha: 0.86),
+                        shadows: [
+                          Shadow(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            blurRadius: 8,
+                            offset: const Offset(0, 1),
+                          ),
+                        ],
+                      ),
+                    )
+                  : Column(
+                      crossAxisAlignment: centered
+                          ? CrossAxisAlignment.center
+                          : CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < plainLines.length; i++)
+                          _buildPlainTranslatedLine(
+                            index: i,
+                            original: plainLines[i],
+                            translated: translation.lineAt(i),
+                            mode: mode,
+                            centered: centered,
+                          ),
+                      ],
+                    ),
             ),
           ),
         ),
@@ -1571,6 +1744,85 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
             icon: const Icon(SonaIcons.refresh, size: 16),
             label: Text(strings.retry),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPlainTranslatedLine({
+    required int index,
+    required String original,
+    required String? translated,
+    required LyricsTranslationMode mode,
+    required bool centered,
+  }) {
+    final trimmedOrig = original.trim();
+    if (trimmedOrig.isEmpty) {
+      return const SizedBox(height: 18);
+    }
+    final align = centered ? TextAlign.center : TextAlign.left;
+    final primaryShadow = [
+      Shadow(
+        color: Colors.black.withValues(alpha: 0.45),
+        blurRadius: 8,
+        offset: const Offset(0, 1),
+      ),
+    ];
+
+    if (mode == LyricsTranslationMode.translated) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(
+          translated ?? original,
+          key: Key('plain_lyric_line_$index'),
+          textAlign: align,
+          style: TextStyle(
+            fontSize: 18.5,
+            height: 1.48,
+            fontWeight: FontWeight.w500,
+            letterSpacing: -0.15,
+            color: Colors.white.withValues(alpha: 0.86),
+            shadows: primaryShadow,
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: centered
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
+        children: [
+          Text(
+            original,
+            key: Key('plain_lyric_line_$index'),
+            textAlign: align,
+            style: TextStyle(
+              fontSize: 18.5,
+              height: 1.38,
+              fontWeight: FontWeight.w500,
+              letterSpacing: -0.15,
+              color: Colors.white.withValues(alpha: 0.86),
+              shadows: primaryShadow,
+            ),
+          ),
+          if (translated != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              translated,
+              key: Key('plain_lyric_translation_$index'),
+              textAlign: align,
+              style: TextStyle(
+                fontSize: 14.5,
+                height: 1.35,
+                fontWeight: FontWeight.w400,
+                color: Colors.white.withValues(alpha: 0.56),
+                shadows: primaryShadow,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1811,6 +2063,7 @@ final class _SyncedLyricsView extends StatefulWidget {
     super.key,
     required this.appState,
     required this.lyrics,
+    required this.translationSnap,
     required this.strings,
     required this.accentColor,
     required this.centered,
@@ -1818,6 +2071,7 @@ final class _SyncedLyricsView extends StatefulWidget {
 
   final AppState appState;
   final LyricsSnapshot lyrics;
+  final LyricsTranslationSnapshot translationSnap;
   final AppStrings strings;
   final Color accentColor;
   final bool centered;
@@ -1889,7 +2143,14 @@ final class _SyncedLyricsViewState extends State<_SyncedLyricsView> {
     }
 
     final nextIdx = widget.lyrics.activeLineIndex;
-    if (nextIdx != _lastCenteredLine && nextIdx >= 0) {
+    final translationLayoutChanged =
+        oldWidget.translationSnap.mode != widget.translationSnap.mode ||
+        !identical(
+          oldWidget.translationSnap.translation,
+          widget.translationSnap.translation,
+        );
+    if ((nextIdx != _lastCenteredLine || translationLayoutChanged) &&
+        nextIdx >= 0) {
       _lastCenteredLine = nextIdx;
       if (!_userPausedAutoScroll) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2041,6 +2302,7 @@ final class _SyncedLyricsViewState extends State<_SyncedLyricsView> {
                   return false;
                 },
                 child: ShaderMask(
+                  key: const ValueKey('expanded_synced_lyrics_mask'),
                   shaderCallback: (bounds) => const LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
@@ -2053,23 +2315,27 @@ final class _SyncedLyricsViewState extends State<_SyncedLyricsView> {
                     stops: [0.0, 0.14, 0.86, 1.0],
                   ).createShader(bounds),
                   blendMode: BlendMode.dstIn,
-                  child: SingleChildScrollView(
-                    key: _viewportKey,
-                    controller: _scrollController,
-                    padding: EdgeInsets.fromLTRB(8, topPad, 8, bottomPad),
-                    child: Column(
-                      crossAxisAlignment: centered
-                          ? CrossAxisAlignment.center
-                          : CrossAxisAlignment.stretch,
-                      children: [
-                        for (var index = 0; index < lines.length; index++)
-                          _buildLyricLineTile(
-                            index: index,
-                            line: lines[index],
-                            activeIdx: activeIdx,
-                            centered: centered,
-                          ),
-                      ],
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context)
+                        .copyWith(scrollbars: false),
+                    child: SingleChildScrollView(
+                      key: _viewportKey,
+                      controller: _scrollController,
+                      padding: EdgeInsets.fromLTRB(0, topPad, 0, bottomPad),
+                      child: Column(
+                        crossAxisAlignment: centered
+                            ? CrossAxisAlignment.center
+                            : CrossAxisAlignment.stretch,
+                        children: [
+                          for (var index = 0; index < lines.length; index++)
+                            _buildLyricLineTile(
+                              index: index,
+                              line: lines[index],
+                              activeIdx: activeIdx,
+                              centered: centered,
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -2149,84 +2415,239 @@ final class _SyncedLyricsViewState extends State<_SyncedLyricsView> {
   }) {
     final isActive = index == activeIdx;
     final isPast = activeIdx >= 0 && index < activeIdx;
-    final textColor = isActive
-        ? Colors.white
-        : isPast
-        ? Colors.white.withValues(alpha: 0.20)
-        : Colors.white.withValues(alpha: 0.30);
+    final isInstrumental = line.text.trim().isEmpty;
+    final originalText = isInstrumental ? '• • •' : line.text;
+    final mode = widget.translationSnap.mode;
+    final translation = widget.translationSnap.translation;
+    final hasMatchedTranslation =
+        translation != null &&
+        translation.trackId == widget.lyrics.videoId &&
+        translation.lines.length == _lines.length;
+    final translatedLine = (!isInstrumental && hasMatchedTranslation)
+        ? translation.lineAt(index)
+        : null;
+
+    final String primaryText;
+    final String? secondaryText;
+    switch (mode) {
+      case LyricsTranslationMode.original:
+        primaryText = originalText;
+        secondaryText = null;
+      case LyricsTranslationMode.both:
+        primaryText = originalText;
+        secondaryText = translatedLine;
+      case LyricsTranslationMode.translated:
+        primaryText = translatedLine ?? originalText;
+        secondaryText = null;
+    }
 
     return KeyedSubtree(
       key: _lineKeys[index],
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+      child: _ExpandedLyricLine(
+        index: index,
+        text: primaryText,
+        secondaryText: secondaryText,
+        isActive: isActive,
+        isPast: isPast,
+        centered: centered,
+        accentColor: widget.accentColor,
+        onTap: () {
+          _clearManualScrollPause(recenter: false);
+          unawaited(widget.appState.lyrics.seekToLine(index));
+          _lastCenteredLine = index;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            _scrollToLine(index, animate: true);
+          });
+        },
+      ),
+    );
+  }
+}
+
+/// Single frameless, open-space lyric line inside the expanded `LYRICS` view.
+///
+/// Keeps hover state local so hovering a line to seek only updates that line's
+/// text brightness without rebuilding sibling lines or adding a background box.
+final class _ExpandedLyricLine extends StatefulWidget {
+  const _ExpandedLyricLine({
+    required this.index,
+    required this.text,
+    this.secondaryText,
+    required this.isActive,
+    required this.isPast,
+    required this.centered,
+    required this.accentColor,
+    required this.onTap,
+  });
+
+  final int index;
+  final String text;
+  final String? secondaryText;
+  final bool isActive;
+  final bool isPast;
+  final bool centered;
+  final Color accentColor;
+  final VoidCallback onTap;
+
+  @override
+  State<_ExpandedLyricLine> createState() => _ExpandedLyricLineState();
+}
+
+final class _ExpandedLyricLineState extends State<_ExpandedLyricLine> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final animDuration = reduced
+        ? Duration.zero
+        : const Duration(milliseconds: 220);
+    final isActive = widget.isActive;
+    final secondary = widget.secondaryText;
+
+    final Color textColor;
+    if (isActive) {
+      textColor = Colors.white;
+    } else if (_hovered) {
+      textColor = Colors.white.withValues(alpha: 0.78);
+    } else if (widget.isPast) {
+      textColor = Colors.white.withValues(alpha: 0.40);
+    } else {
+      textColor = Colors.white.withValues(alpha: 0.48);
+    }
+
+    final Color secondaryColor;
+    if (isActive) {
+      secondaryColor = Colors.white.withValues(alpha: 0.78);
+    } else if (_hovered) {
+      secondaryColor = Colors.white.withValues(alpha: 0.58);
+    } else if (widget.isPast) {
+      secondaryColor = Colors.white.withValues(alpha: 0.32);
+    } else {
+      secondaryColor = Colors.white.withValues(alpha: 0.38);
+    }
+
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: secondary != null ? 8 : 7),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () {
-            _clearManualScrollPause(recenter: false);
-            unawaited(widget.appState.lyrics.seekToLine(index));
-            _lastCenteredLine = index;
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (!mounted) return;
-              _scrollToLine(index, animate: true);
-            });
-          },
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            decoration: BoxDecoration(
-              color: isActive
-                  ? Colors.white.withValues(alpha: 0.08)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Fixed 3px accent indicator bar -> zero horizontal reflow on activation.
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutCubic,
-                    width: 3,
-                    margin: const EdgeInsets.symmetric(vertical: 8),
-                    decoration: BoxDecoration(
-                      color: isActive ? widget.accentColor : Colors.transparent,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
+          onTap: widget.onTap,
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Slim left accent indicator only — no background highlight box.
+                AnimatedContainer(
+                  key: ValueKey('synced_lyric_accent_${widget.index}'),
+                  duration: animDuration,
+                  curve: Curves.easeOutCubic,
+                  width: 3,
+                  margin: const EdgeInsets.symmetric(vertical: 4),
+                  decoration: BoxDecoration(
+                    color: isActive ? widget.accentColor : Colors.transparent,
+                    borderRadius: BorderRadius.circular(99),
                   ),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(13, 10, 28, 10),
-                      child: AnimatedDefaultTextStyle(
-                        duration: const Duration(milliseconds: 220),
-                        curve: Curves.easeOutCubic,
-                        style: TextStyle(
-                          fontSize: 20,
-                          height: 1.45,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.25,
-                          color: textColor,
-                          shadows: isActive
-                              ? [
-                                  Shadow(
-                                    color: Colors.white.withValues(alpha: 0.32),
-                                    blurRadius: 16,
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: widget.centered
+                        ? const EdgeInsets.fromLTRB(12, 4, 15, 4)
+                        : const EdgeInsets.fromLTRB(12, 4, 4, 4),
+                    child: Column(
+                      crossAxisAlignment: widget.centered
+                          ? CrossAxisAlignment.center
+                          : CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnimatedDefaultTextStyle(
+                          duration: animDuration,
+                          curve: Curves.easeOutCubic,
+                          style: TextStyle(
+                            fontSize: isActive ? 22 : 18,
+                            height: 1.28,
+                            fontWeight: isActive
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                            letterSpacing: isActive ? -0.35 : -0.2,
+                            color: textColor,
+                            shadows: isActive
+                                ? [
+                                    Shadow(
+                                      color: Colors.black.withValues(
+                                        alpha: 0.50,
+                                      ),
+                                      blurRadius: 10,
+                                      offset: const Offset(0, 1),
+                                    ),
+                                    Shadow(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.22,
+                                      ),
+                                      blurRadius: 14,
+                                    ),
+                                  ]
+                                : [
+                                    Shadow(
+                                      color: Colors.black.withValues(
+                                        alpha: 0.42,
+                                      ),
+                                      blurRadius: 8,
+                                      offset: const Offset(0, 1),
+                                    ),
+                                  ],
+                          ),
+                          child: Text(
+                            key: Key('synced_lyric_line_${widget.index}'),
+                            widget.text,
+                            textAlign: widget.centered
+                                ? TextAlign.center
+                                : TextAlign.left,
+                          ),
+                        ),
+                        if (secondary != null) ...[
+                          const SizedBox(height: 4),
+                          AnimatedDefaultTextStyle(
+                            duration: animDuration,
+                            curve: Curves.easeOutCubic,
+                            style: TextStyle(
+                              fontSize: isActive ? 15 : 14,
+                              height: 1.32,
+                              fontWeight: isActive
+                                  ? FontWeight.w500
+                                  : FontWeight.w400,
+                              letterSpacing: -0.1,
+                              color: secondaryColor,
+                              shadows: [
+                                Shadow(
+                                  color: Colors.black.withValues(
+                                    alpha: isActive ? 0.48 : 0.36,
                                   ),
-                                ]
-                              : null,
-                        ),
-                        child: Text(
-                          key: Key('synced_lyric_line_$index'),
-                          line.text.isEmpty ? '• • •' : line.text,
-                          textAlign: centered
-                              ? TextAlign.center
-                              : TextAlign.left,
-                        ),
-                      ),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 1),
+                                ),
+                              ],
+                            ),
+                            child: Text(
+                              key: Key(
+                                'synced_lyric_translation_${widget.index}',
+                              ),
+                              secondary,
+                              textAlign: widget.centered
+                                  ? TextAlign.center
+                                  : TextAlign.left,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),

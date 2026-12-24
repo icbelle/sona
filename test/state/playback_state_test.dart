@@ -1535,4 +1535,167 @@ void main() {
     expect(resolveCounts['gl_2'], 2);
     expect(engine.preloadedUris.last.queryParameters['attempt'], '2');
   });
+
+  test('settings updates notify UI synchronously and write only changed keys instead of full-profile dumps', () async {
+    final gate = Completer<void>();
+    final writes = <Map<String, dynamic>>[];
+    final blockedStore = _GatedSettingsStore(
+      onWrite: (values) async {
+        writes.add(Map<String, dynamic>.from(values));
+        await gate.future;
+      },
+    );
+    final engine = FakeAudioEngine();
+    final app = AppState(
+      uiMode: UiMode.debug,
+      config: AppConfig(playerIdentity: ClientIdentities.webRemix),
+      credentialStore: InMemoryCredentialStore(),
+      settingsStore: blockedStore,
+      httpClient: MockClient((_) async => http.Response('{}', 200)),
+      audioEngine: engine,
+    );
+    await app.init();
+    addTearDown(app.dispose);
+
+    writes.clear();
+    var settingsNotified = 0;
+    void onSettings() => settingsNotified++;
+    app.settings.addListener(onSettings);
+    addTearDown(() => app.settings.removeListener(onSettings));
+
+    // Trigger EQ commit, playlist reorder, and loudness toggle while disk I/O is blocked.
+    final eqFuture = app.settings.setEqualizer(
+      EqualizerPresets.bassBoost.toSettings(enabled: true),
+    );
+    expect(settingsNotified, 1);
+
+    final reorderFuture = app.settings.reorderLibrary(['a', 'b', 'c'], 2, 0);
+    expect(settingsNotified, 2);
+
+    final loudnessFuture = app.settings.setLoudnessNormalization(false);
+    expect(settingsNotified, 3);
+
+    // Unblock disk persistence and verify each write persisted ONLY the changed key.
+    gate.complete();
+    await Future.wait([eqFuture, reorderFuture, loudnessFuture]);
+
+    expect(writes, hasLength(3));
+    final eqKeys = writes[0].keys
+        .where((k) => k != 'profileSettingsVersion')
+        .toList();
+    expect(eqKeys, hasLength(1));
+    expect(eqKeys.single, endsWith('equalizer'));
+    expect(writes[1].keys.toList(), ['libraryOrders']);
+    expect(writes[2].keys.length, 1);
+    expect(writes[2].keys.single, endsWith('loudnessNormalizationEnabled'));
+  });
+
+  test('QueueState.reorder notifies UI synchronously and preserves QueueItem identity across moves', () async {
+    final engine = FakeAudioEngine();
+    final app = AppState(
+      uiMode: UiMode.debug,
+      config: AppConfig(playerIdentity: ClientIdentities.webRemix),
+      credentialStore: InMemoryCredentialStore(),
+      httpClient: MockClient((req) async {
+        if (req.url.path.endsWith('/player')) {
+          final vid =
+              (jsonDecode(req.body) as Map<String, dynamic>)['videoId']
+                  as String;
+          return http.Response(
+            jsonEncode(
+              _playerResponseJson(
+                vid,
+                streamUrl: 'https://rr1.googlevideo.com/videoplayback?id=$vid',
+              ),
+            ),
+            200,
+            headers: jsonHeaders,
+          );
+        }
+        return http.Response('{}', 200, headers: jsonHeaders);
+      }),
+      audioEngine: engine,
+    );
+    await app.init();
+    addTearDown(app.dispose);
+
+    await app.queue.loadTracks(const [
+      Track(videoId: 'q_a', title: 'Track A'),
+      Track(videoId: 'q_b', title: 'Track B'),
+      Track(videoId: 'q_c', title: 'Track C'),
+    ], autoPlay: false);
+
+    final before = List<QueueItem>.of(app.queue.snapshot.items);
+    var queueNotifications = 0;
+    void onQueue() => queueNotifications++;
+    app.queue.addListener(onQueue);
+    addTearDown(() => app.queue.removeListener(onQueue));
+
+    // Reorder must notify synchronously before awaiting engine playlist sync.
+    final future = app.queue.reorder(2, 1);
+    expect(queueNotifications, 1);
+    expect(app.queue.snapshot.items.map((e) => e.track.videoId).toList(), [
+      'q_a',
+      'q_c',
+      'q_b',
+    ]);
+    // Same QueueItem object instances keep ObjectKey stable across drops.
+    expect(identical(app.queue.snapshot.items[0], before[0]), isTrue);
+    expect(identical(app.queue.snapshot.items[1], before[2]), isTrue);
+    expect(identical(app.queue.snapshot.items[2], before[1]), isTrue);
+    await future;
+  });
+
+  test('PlaybackState diagnostic logs do not increment transport notifier or trigger shell rebuilds', () async {
+    final engine = FakeAudioEngine();
+    final app = AppState(
+      uiMode: UiMode.debug,
+      config: AppConfig(playerIdentity: ClientIdentities.webRemix),
+      credentialStore: InMemoryCredentialStore(),
+      httpClient: MockClient((_) async => http.Response('{}', 200)),
+      audioEngine: engine,
+    );
+    await app.init();
+    addTearDown(app.dispose);
+
+    var transportTicks = 0;
+    var directTicks = 0;
+    void onTransport() => transportTicks++;
+    void onDirect() => directTicks++;
+    app.playback.transport.addListener(onTransport);
+    app.playback.addListener(onDirect);
+    addTearDown(() {
+      app.playback.transport.removeListener(onTransport);
+      app.playback.removeListener(onDirect);
+    });
+
+    engine.emitLog('[mpv:v/af] reconfiguring lavfi equalizer filter');
+    app.playback.recordDiagnosticLog('[diag] filter updated');
+    await Future<void>.delayed(Duration.zero);
+
+    expect(transportTicks, 0);
+    expect(directTicks, greaterThanOrEqualTo(2));
+    expect(
+      app.playback.snapshot.diagnosticLogs.any(
+        (line) => line.contains('reconfiguring lavfi equalizer'),
+      ),
+      isTrue,
+    );
+  });
+}
+
+final class _GatedSettingsStore implements SettingsStore {
+  _GatedSettingsStore({required this.onWrite});
+
+  final InMemorySettingsStore _inner = InMemorySettingsStore();
+  final Future<void> Function(Map<String, dynamic> values) onWrite;
+
+  @override
+  Future<Map<String, dynamic>> readAll() => _inner.readAll();
+
+  @override
+  Future<void> writeAll(Map<String, dynamic> values) async {
+    await onWrite(values);
+    await _inner.writeAll(values);
+  }
 }

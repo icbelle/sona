@@ -32,6 +32,7 @@ import 'package:ytmusic_client/core/innertube/search_adapter.dart';
 import 'package:ytmusic_client/core/links/link_resolver.dart';
 import 'package:ytmusic_client/core/lyrics/lrclib_client.dart';
 import 'package:ytmusic_client/core/lyrics/lyrics_service.dart';
+import 'package:ytmusic_client/core/lyrics/lyrics_translation_service.dart';
 import 'package:ytmusic_client/core/palette/palette_service.dart';
 import 'package:ytmusic_client/core/playback/audio_engine.dart';
 import 'package:ytmusic_client/core/playback/diagnostics_formatter.dart';
@@ -43,6 +44,7 @@ import 'package:ytmusic_client/core/storage/app_database.dart';
 import 'package:ytmusic_client/core/storage/download_dao.dart';
 import 'package:ytmusic_client/core/storage/listening_session_dao.dart';
 import 'package:ytmusic_client/core/storage/lyrics_cache_dao.dart';
+import 'package:ytmusic_client/core/storage/lyrics_translation_dao.dart';
 import 'package:ytmusic_client/core/storage/palette_cache_dao.dart';
 import 'package:ytmusic_client/core/storage/scrobble_dao.dart';
 import 'package:ytmusic_client/core/storage/sqlite_settings_store.dart';
@@ -64,6 +66,7 @@ import 'package:ytmusic_client/state/hotkeys_state.dart';
 import 'package:ytmusic_client/state/library_state.dart';
 import 'package:ytmusic_client/state/links_state.dart';
 import 'package:ytmusic_client/state/lyrics_state.dart';
+import 'package:ytmusic_client/state/lyrics_translation_state.dart';
 import 'package:ytmusic_client/state/models/models.dart';
 import 'package:ytmusic_client/state/palette_state.dart';
 import 'package:ytmusic_client/state/playback_state.dart';
@@ -111,6 +114,7 @@ final class AppState {
     AudioEngine? audioEngine,
     SyncTransport? syncTransport,
     LyricsService? lyricsService,
+    LyricsTranslationService? lyricsTranslationService,
     PaletteService? paletteService,
     DateTime Function()? now,
   }) {
@@ -307,7 +311,7 @@ final class AppState {
         }
       },
       onSettingsPersisted: () {
-        sync.notifyLocalDataChanged();
+        sync.notifyLocalDataChanged(playEventsChanged: false);
       },
     );
 
@@ -522,6 +526,7 @@ final class AppState {
       queueSource: queueSource,
       syncTransport: effectiveSyncTransport,
       injectedLyricsService: lyricsService,
+      injectedLyricsTranslationService: lyricsTranslationService,
       injectedPaletteService: paletteService,
       lateSettingsStore: lateSettingsStore,
       legacySettingsFallbackStore: legacySettingsFallbackStore,
@@ -532,6 +537,7 @@ final class AppState {
       library: library,
       search: search,
       lyrics: LyricsState(),
+      lyricsTranslation: LyricsTranslationState(),
       palette: palette,
       analytics: analytics,
       downloads: DownloadsState(),
@@ -580,6 +586,7 @@ final class AppState {
     required this._queueSource,
     required this._syncTransport,
     required this._injectedLyricsService,
+    required this._injectedLyricsTranslationService,
     required this._injectedPaletteService,
     required this._lateSettingsStore,
     required this._legacySettingsFallbackStore,
@@ -590,6 +597,7 @@ final class AppState {
     required this.library,
     required this.search,
     required this.lyrics,
+    required this.lyricsTranslation,
     required this.palette,
     required this.analytics,
     required this.downloads,
@@ -622,6 +630,7 @@ final class AppState {
   final QueueSource _queueSource;
   final SyncTransport _syncTransport;
   final LyricsService? _injectedLyricsService;
+  final LyricsTranslationService? _injectedLyricsTranslationService;
   final PaletteService? _injectedPaletteService;
   final _LateBoundSettingsStore? _lateSettingsStore;
   final SettingsStore? _legacySettingsFallbackStore;
@@ -649,6 +658,7 @@ final class AppState {
   final LibraryState library;
   final SearchState search;
   final LyricsState lyrics;
+  final LyricsTranslationState lyricsTranslation;
   final PaletteState palette;
   final AnalyticsState analytics;
   final DownloadsState downloads;
@@ -937,6 +947,20 @@ final class AppState {
       queue: queue,
     );
 
+    final lyricsTranslationDao = LyricsTranslationDao(db, now: _now);
+    final effectiveLyricsTranslationService =
+        _injectedLyricsTranslationService ??
+        LyricsTranslationService(
+          cacheDao: lyricsTranslationDao,
+          httpClient: _httpClient,
+          now: _now,
+        );
+    lyricsTranslation.attach(
+      service: effectiveLyricsTranslationService,
+      lyrics: lyrics,
+      settings: settings,
+    );
+
     final paletteCacheDao = PaletteCacheDao(db, now: _now);
     final effectivePaletteService =
         _injectedPaletteService ??
@@ -1112,6 +1136,7 @@ final class AppState {
     home.dispose();
     library.dispose();
     search.dispose();
+    lyricsTranslation.dispose();
     lyrics.dispose();
     palette.dispose();
     analytics.dispose();

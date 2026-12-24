@@ -259,9 +259,10 @@ final class QueueDrawerContent extends StatelessWidget {
                           final idx = upNextIndices[localIdx];
                           final queueItem = q.items[idx];
                           return RemoveGesture(
-                            key: ValueKey(
-                              'drawer_q_${idx}_${queueItem.track.videoId}',
-                            ),
+                            key: ValueKey<Object>((
+                              'drawer_q',
+                              ObjectKey(queueItem),
+                            )),
                             deleteLabel: strings.actionSwipeRemove,
                             onDelete: () async {
                               final items = appState.queue.snapshot.items;
@@ -793,110 +794,11 @@ class _Cards extends State<_ContextCards> {
     child: child,
   );
 
-  Widget preview() {
-    final app = widget.app;
-    final snap = app.lyrics.snapshot;
-    final lines = <String>[];
-    var activeIndex = -1;
-    var isSynced = false;
-
-    VoidCallback? onInterpolateTick;
-
-    final isLoading = snap.loading;
-    final activeTrack =
-        app.playback.snapshot.track ?? app.queue.snapshot.currentItem?.track;
-    final isPlaying = app.playback.snapshot.phase == PlaybackPhase.playing;
-    final trackKey = activeTrack?.videoId ?? 'ytm_none';
-    if (activeTrack != null && snap.videoId == activeTrack.videoId) {
-      final doc = snap.document;
-      if (doc != null) {
-        if (doc.synced && doc.lines.isNotEmpty) {
-          isSynced = true;
-          onInterpolateTick = app.lyrics.refreshActiveLineInterpolated;
-          final rawActive = snap.activeLineIndex;
-          for (var i = 0; i < doc.lines.length; i++) {
-            final text = doc.lines[i].text.trim();
-            if (text.isEmpty) continue;
-            lines.add(text);
-            if (i <= rawActive) {
-              activeIndex = lines.length - 1;
-            }
-          }
-        } else {
-          lines.addAll(
-            (doc.plainLyrics?.split('\n') ?? const <String>[])
-                .map((l) => l.trim())
-                .where((l) => l.isNotEmpty),
-          );
-        }
-      }
-    }
-
-    if (lines.isEmpty && !isLoading && !_userReopenedPreview) {
-      return const SizedBox.shrink();
-    }
-
-    final reduceMotion = app.settings.reduceVisualMotion;
-
-    return _FramelessLyricsPreview(
-      key: const ValueKey('queue-lyrics-preview-card'),
-      label: widget.strings.lyricsPreview,
-      reduceMotion: reduceMotion,
-      onTap: widget.onLyrics,
-      child: lines.isEmpty
-          ? Padding(
-              padding: const EdgeInsets.only(top: 6, bottom: 4),
-              child: Text(
-                isLoading
-                    ? widget.strings.loading
-                    : widget.strings.lyricsNotFound,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: AppColors.textMuted,
-                  height: 1.4,
-                ),
-              ),
-            )
-          : AnimatedSwitcher(
-              duration: reduceMotion
-                  ? Duration.zero
-                  : const Duration(milliseconds: 280),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              transitionBuilder: (child, animation) {
-                if (reduceMotion) return child;
-                return FadeTransition(
-                  opacity: animation,
-                  child: SlideTransition(
-                    position: Tween<Offset>(
-                      begin: const Offset(0, 0.05),
-                      end: Offset.zero,
-                    ).animate(animation),
-                    child: child,
-                  ),
-                );
-              },
-              child: _LyricsPreviewScroller(
-                key: ValueKey('lyrics_preview_$trackKey'),
-                trackKey: trackKey,
-                lines: lines,
-                activeIndex: activeIndex,
-                isSynced: isSynced,
-                isPlaying: isPlaying,
-                accentColor: widget.accent,
-                reduceMotion: reduceMotion,
-                onInterpolateTick: onInterpolateTick,
-              ),
-            ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final app = widget.app, s = widget.strings;
     return ListenableBuilder(
       listenable: Listenable.merge([
-        app.lyrics,
         app.library,
         app.playback.transport,
         app.queue,
@@ -915,7 +817,17 @@ class _Cards extends State<_ContextCards> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (app.settings.lyricsPreview) Cascade(2, child: preview()),
+            Cascade(
+              2,
+              child: _LyricsPreviewReveal(
+                app: app,
+                strings: s,
+                accent: widget.accent,
+                enabled: app.settings.lyricsPreview,
+                userReopened: _userReopenedPreview,
+                onLyrics: widget.onLyrics,
+              ),
+            ),
             if (name != null && name.isNotEmpty)
               Cascade(
                 3,
@@ -990,7 +902,7 @@ class _Cards extends State<_ContextCards> {
                                       if (sub != null && sub.isNotEmpty) ...[
                                         const SizedBox(height: 2),
                                         Text(
-                                          sub,
+                                          s.localizeSubtitle(sub),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
@@ -1061,6 +973,324 @@ class _Cards extends State<_ContextCards> {
   }
 }
 
+/// Isolated staggered downward reveal host for the right-sidebar `Lyrics preview`.
+///
+/// Drives its own `AnimationController` (`240ms` open / `175ms` close) so ticks
+/// never rebuild `AppShell`, playback transport, or `About the artist`, and
+/// detaches its `app.lyrics` listener completely once fully collapsed.
+final class _LyricsPreviewReveal extends StatefulWidget {
+  const _LyricsPreviewReveal({
+    required this.app,
+    required this.strings,
+    required this.accent,
+    required this.enabled,
+    required this.userReopened,
+    required this.onLyrics,
+  });
+
+  final AppState app;
+  final AppStrings strings;
+  final Color accent;
+  final bool enabled;
+  final bool userReopened;
+  final VoidCallback onLyrics;
+
+  @override
+  State<_LyricsPreviewReveal> createState() => _LyricsPreviewRevealState();
+}
+
+final class _LyricsPreviewRevealState extends State<_LyricsPreviewReveal>
+    with SingleTickerProviderStateMixin {
+  static const Duration _openDuration = Duration(milliseconds: 240);
+  static const Duration _closeDuration = Duration(milliseconds: 175);
+
+  late final AnimationController _controller;
+  late final CurvedAnimation _sizeAnimation;
+  late final CurvedAnimation _headerCurve;
+  late final Animation<Offset> _headerSlide;
+  late final CurvedAnimation _bodyCurve;
+  late final Animation<double> _bodySlideY;
+
+  bool _lyricsListenerAttached = false;
+  bool _targetOpen = false;
+  bool _wasDisabledByMedia = false;
+
+  // Snapshot of last rendered lines so collapsing keeps content visible while
+  // fading out smoothly even if lyrics state changes during teardown.
+  List<String> _cachedLines = const [];
+  int _cachedActiveIndex = -1;
+  bool _cachedSynced = false;
+  bool _cachedLoading = false;
+  bool _cachedPlaying = false;
+  String _cachedTrackKey = 'ytm_none';
+  VoidCallback? _cachedInterpolateTick;
+
+  bool get _reduceMotion =>
+      widget.app.settings.reduceVisualMotion || _wasDisabledByMedia;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncLyricsListener(attach: widget.enabled);
+    _captureLyricsState();
+    _targetOpen = _computeTargetOpen();
+
+    _controller = AnimationController(
+      vsync: this,
+      duration: _openDuration,
+      reverseDuration: _closeDuration,
+      value: _targetOpen ? 1.0 : 0.0,
+    );
+    _controller.addStatusListener(_handleAnimationStatus);
+
+    _sizeAnimation = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic.flipped,
+    );
+    _headerCurve = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.0, 0.55, curve: Curves.easeOutCubic),
+      reverseCurve: const Interval(0.45, 1.0, curve: Curves.easeIn),
+    );
+    _headerSlide = Tween<Offset>(
+      begin: const Offset(0, -0.25),
+      end: Offset.zero,
+    ).animate(_headerCurve);
+
+    _bodyCurve = CurvedAnimation(
+      parent: _controller,
+      curve: const Interval(0.22, 1.0, curve: Curves.easeOutCubic),
+      reverseCurve: const Interval(0.45, 1.0, curve: Curves.easeIn),
+    );
+    _bodySlideY = Tween<double>(begin: -10.0, end: 0.0).animate(_bodyCurve);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disabled = MediaQuery.disableAnimationsOf(context);
+    if (disabled != _wasDisabledByMedia) {
+      _wasDisabledByMedia = disabled;
+      if (disabled) {
+        _controller.value = _targetOpen ? 1.0 : 0.0;
+        _syncLyricsListener(
+          attach:
+              widget.enabled || _controller.status != AnimationStatus.dismissed,
+        );
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _LyricsPreviewReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.app != widget.app) {
+      if (_lyricsListenerAttached) {
+        oldWidget.app.lyrics.removeListener(_onLyricsChanged);
+        _lyricsListenerAttached = false;
+      }
+    }
+    if (widget.enabled) {
+      _syncLyricsListener(attach: true);
+      _captureLyricsState();
+    }
+    _syncTargetOpen();
+  }
+
+  void _syncLyricsListener({required bool attach}) {
+    if (attach && !_lyricsListenerAttached) {
+      widget.app.lyrics.addListener(_onLyricsChanged);
+      _lyricsListenerAttached = true;
+    } else if (!attach && _lyricsListenerAttached) {
+      widget.app.lyrics.removeListener(_onLyricsChanged);
+      _lyricsListenerAttached = false;
+    }
+  }
+
+  void _handleAnimationStatus(AnimationStatus status) {
+    if (!mounted) return;
+    if (status == AnimationStatus.dismissed && !widget.enabled) {
+      _syncLyricsListener(attach: false);
+      setState(() {});
+    }
+  }
+
+  void _onLyricsChanged() {
+    if (!mounted) return;
+    _captureLyricsState();
+    final nextOpen = _computeTargetOpen();
+    if (nextOpen != _targetOpen) {
+      _syncTargetOpen();
+    }
+    setState(() {});
+  }
+
+  bool _computeTargetOpen() {
+    if (!widget.enabled) return false;
+    return _cachedLines.isNotEmpty || _cachedLoading || widget.userReopened;
+  }
+
+  void _syncTargetOpen() {
+    final nextOpen = _computeTargetOpen();
+    if (nextOpen == _targetOpen) return;
+    _targetOpen = nextOpen;
+    if (_reduceMotion) {
+      _controller.value = nextOpen ? 1.0 : 0.0;
+      if (!nextOpen && !widget.enabled) {
+        _syncLyricsListener(attach: false);
+      }
+      return;
+    }
+    if (nextOpen) {
+      unawaited(_controller.forward());
+    } else {
+      unawaited(_controller.reverse());
+    }
+  }
+
+  void _captureLyricsState() {
+    final app = widget.app;
+    final snap = app.lyrics.snapshot;
+    final lines = <String>[];
+    var activeIndex = -1;
+    var isSynced = false;
+    VoidCallback? onInterpolateTick;
+
+    final activeTrack =
+        app.playback.snapshot.track ?? app.queue.snapshot.currentItem?.track;
+    final isPlaying = app.playback.snapshot.phase == PlaybackPhase.playing;
+    final trackKey = activeTrack?.videoId ?? 'ytm_none';
+    if (activeTrack != null && snap.videoId == activeTrack.videoId) {
+      final doc = snap.document;
+      if (doc != null) {
+        if (doc.synced && doc.lines.isNotEmpty) {
+          isSynced = true;
+          onInterpolateTick = app.lyrics.refreshActiveLineInterpolated;
+          final rawActive = snap.activeLineIndex;
+          for (var i = 0; i < doc.lines.length; i++) {
+            final text = doc.lines[i].text.trim();
+            if (text.isEmpty) continue;
+            lines.add(text);
+            if (i <= rawActive) {
+              activeIndex = lines.length - 1;
+            }
+          }
+        } else {
+          lines.addAll(
+            (doc.plainLyrics?.split('\n') ?? const <String>[])
+                .map((l) => l.trim())
+                .where((l) => l.isNotEmpty),
+          );
+        }
+      }
+    }
+
+    _cachedLines = lines;
+    _cachedActiveIndex = activeIndex;
+    _cachedSynced = isSynced;
+    _cachedLoading = snap.loading;
+    _cachedPlaying = isPlaying;
+    _cachedTrackKey = trackKey;
+    _cachedInterpolateTick = onInterpolateTick;
+  }
+
+  @override
+  void dispose() {
+    _controller.removeStatusListener(_handleAnimationStatus);
+    _syncLyricsListener(attach: false);
+    _bodyCurve.dispose();
+    _headerCurve.dispose();
+    _sizeAnimation.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = _reduceMotion;
+
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        if (!_targetOpen && _controller.status == AnimationStatus.dismissed) {
+          return const SizedBox.shrink();
+        }
+        if (_controller.value == 0.0 && !_targetOpen) {
+          return const SizedBox.shrink();
+        }
+
+        final bodyContent = _cachedLines.isEmpty
+            ? Padding(
+                padding: const EdgeInsets.only(top: 6, bottom: 4),
+                child: Text(
+                  _cachedLoading
+                      ? widget.strings.loading
+                      : widget.strings.lyricsNotFound,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textMuted,
+                    height: 1.4,
+                  ),
+                ),
+              )
+            : AnimatedSwitcher(
+                duration: reduceMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 280),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, animation) {
+                  if (reduceMotion) return child;
+                  return FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.05),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  );
+                },
+                child: _LyricsPreviewScroller(
+                  key: ValueKey('lyrics_preview_$_cachedTrackKey'),
+                  trackKey: _cachedTrackKey,
+                  lines: _cachedLines,
+                  activeIndex: _cachedActiveIndex,
+                  isSynced: _cachedSynced,
+                  isPlaying: _cachedPlaying,
+                  accentColor: widget.accent,
+                  reduceMotion: reduceMotion,
+                  onInterpolateTick: _cachedInterpolateTick,
+                ),
+              );
+
+        return ClipRect(
+          key: const ValueKey('queue-lyrics-preview-clip'),
+          child: SizeTransition(
+            key: const ValueKey('queue-lyrics-preview-size'),
+            sizeFactor: _sizeAnimation,
+            axis: Axis.vertical,
+            alignment: Alignment.topCenter,
+            child: _FramelessLyricsPreview(
+              key: const ValueKey('queue-lyrics-preview-card'),
+              label: widget.strings.lyricsPreview,
+              reduceMotion: reduceMotion,
+              headerOpacity: _headerCurve,
+              headerSlide: _headerSlide,
+              bodyOpacity: _bodyCurve,
+              bodySlideY: _bodySlideY,
+              onTap: widget.onLyrics,
+              child: bodyContent,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// Frameless, transparent open-space container for the right sidebar's
 /// `Lyrics preview` section. Renders completely transparent at rest (no card
 /// fill, border, or elevation) and reveals only a subtle 4% surface wash on
@@ -1070,12 +1300,20 @@ final class _FramelessLyricsPreview extends StatefulWidget {
     super.key,
     required this.label,
     required this.reduceMotion,
+    required this.headerOpacity,
+    required this.headerSlide,
+    required this.bodyOpacity,
+    required this.bodySlideY,
     required this.onTap,
     required this.child,
   });
 
   final String label;
   final bool reduceMotion;
+  final Animation<double> headerOpacity;
+  final Animation<Offset> headerSlide;
+  final Animation<double> bodyOpacity;
+  final Animation<double> bodySlideY;
   final VoidCallback onTap;
   final Widget child;
 
@@ -1090,10 +1328,21 @@ final class _FramelessLyricsPreviewState
 
   @override
   Widget build(BuildContext context) {
-    final hoverDuration =
-        widget.reduceMotion || MediaQuery.disableAnimationsOf(context)
+    final disableAnim =
+        widget.reduceMotion || MediaQuery.disableAnimationsOf(context);
+    final hoverDuration = disableAnim
         ? Duration.zero
         : const Duration(milliseconds: 150);
+
+    final headerWidget = Text(
+      widget.label,
+      style: const TextStyle(
+        fontSize: 11.5,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.5,
+        color: AppColors.textDim,
+      ),
+    );
 
     return Padding(
       padding: const EdgeInsets.only(top: 14, bottom: 2),
@@ -1121,17 +1370,29 @@ final class _FramelessLyricsPreviewState
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    widget.label,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.5,
-                      color: AppColors.textDim,
+                  if (disableAnim)
+                    headerWidget
+                  else
+                    FadeTransition(
+                      key: const ValueKey('queue-lyrics-preview-header-fade'),
+                      opacity: widget.headerOpacity,
+                      child: SlideTransition(
+                        position: widget.headerSlide,
+                        child: headerWidget,
+                      ),
                     ),
-                  ),
                   const SizedBox(height: 4),
-                  widget.child,
+                  if (disableAnim)
+                    widget.child
+                  else
+                    FadeTransition(
+                      key: const ValueKey('queue-lyrics-preview-body-fade'),
+                      opacity: widget.bodyOpacity,
+                      child: Transform.translate(
+                        offset: Offset(0, widget.bodySlideY.value),
+                        child: widget.child,
+                      ),
+                    ),
                 ],
               ),
             ),

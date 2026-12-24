@@ -1,7 +1,100 @@
-/// English UI catalog. Provider titles are displayed in their original language.
+/// Multi-language UI catalog (`en`, `tr`, `es`, `de`, `pt`, `fr`, `ru`).
+///
+/// English (`AppStrings.en`) is the base catalog; each additional language
+/// lives in its own `part` file and overrides every user-facing string with
+/// natural, layout-safe translations and language-specific pluralization.
 library;
 
-final class AppStrings {
+part 'app_strings_tr.dart';
+part 'app_strings_es.dart';
+part 'app_strings_de.dart';
+part 'app_strings_pt.dart';
+part 'app_strings_fr.dart';
+part 'app_strings_ru.dart';
+
+final class AppLocaleOption {
+  const AppLocaleOption({
+    required this.code,
+    required this.nativeName,
+    required this.englishName,
+    required this.badge,
+  });
+
+  final String code;
+  final String nativeName;
+  final String englishName;
+  final String badge;
+}
+
+base class AppStrings {
+  static const List<AppLocaleOption> supportedLocales = [
+    AppLocaleOption(
+      code: 'en',
+      nativeName: 'English',
+      englishName: 'English',
+      badge: 'EN',
+    ),
+    AppLocaleOption(
+      code: 'tr',
+      nativeName: 'Türkçe',
+      englishName: 'Turkish',
+      badge: 'TR',
+    ),
+    AppLocaleOption(
+      code: 'es',
+      nativeName: 'Español',
+      englishName: 'Spanish',
+      badge: 'ES',
+    ),
+    AppLocaleOption(
+      code: 'de',
+      nativeName: 'Deutsch',
+      englishName: 'German',
+      badge: 'DE',
+    ),
+    AppLocaleOption(
+      code: 'pt',
+      nativeName: 'Português',
+      englishName: 'Portuguese',
+      badge: 'PT',
+    ),
+    AppLocaleOption(
+      code: 'fr',
+      nativeName: 'Français',
+      englishName: 'French',
+      badge: 'FR',
+    ),
+    AppLocaleOption(
+      code: 'ru',
+      nativeName: 'Русский',
+      englishName: 'Russian',
+      badge: 'RU',
+    ),
+  ];
+
+  static const AppStrings en = AppStrings._();
+  static const AppStrings tr = _TrStrings();
+  static const AppStrings es = _EsStrings();
+  static const AppStrings de = _DeStrings();
+  static const AppStrings pt = _PtStrings();
+  static const AppStrings fr = _FrStrings();
+  static const AppStrings ru = _RuStrings();
+
+  const AppStrings._();
+
+  factory AppStrings.ofCode(String code) {
+    final normalized = code.trim().toLowerCase().split(RegExp(r'[-_]')).first;
+    return switch (normalized) {
+      'tr' => tr,
+      'es' => es,
+      'de' => de,
+      'pt' => pt,
+      'fr' => fr,
+      'ru' => ru,
+      _ => en,
+    };
+  }
+
   String get accountTip => 'Add your YouTube Music account here.';
   String get settingsTip =>
       'Turn on Performance Mode here to reduce resource use.';
@@ -39,9 +132,6 @@ final class AppStrings {
   String get writeFailure =>
       'Change not confirmed. Check your account and edit permissions.';
   String get writeSuccess => 'Playlist updated';
-  const AppStrings._();
-  static const en = AppStrings._();
-  factory AppStrings.ofCode(String code) => en;
   String get code => 'en';
   String get brandName => 'Sona';
 
@@ -71,6 +161,8 @@ final class AppStrings {
   String get exploreSubtitle => 'New releases, charts, and discovery shelves.';
   String get librarySubtitle =>
       'Your saved playlists, liked tracks, and library.';
+  String get libraryNoMatchingPlaylists => 'No matching playlists.';
+  String get libraryNoPlaylistsYet => 'Your library has no playlists yet.';
   String get playAll => 'Play All';
   String get shufflePlay => 'Shuffle';
   String get playlistEmpty => 'No tracks in this playlist yet.';
@@ -231,6 +323,12 @@ final class AppStrings {
   String get lyricsNotFound => 'No lyrics found for this track.';
   String get lyricsInstrumental => 'Instrumental track';
   String get lyricsBackToCurrentLine => 'Back to current line';
+  String get lyricsTranslateModeOriginal => 'Original';
+  String get lyricsTranslateModeBoth => 'Both';
+  String get lyricsTranslateModeTranslated => 'Translated';
+  String get lyricsTranslateTooltip => 'Translate lyrics';
+  String get lyricsTranslating => 'Translating…';
+  String get lyricsTranslationUnavailable => 'Translation unavailable';
 
   // Downloads Screen
   String get cancelDownload => 'Cancel';
@@ -429,6 +527,7 @@ final class AppStrings {
 
   String get audioOutputTitle => 'Audio Output Device';
   String get audioOutputEmpty => 'Waiting for audio devices...';
+  String get audioDeviceSystemDefault => 'System Default';
 
   String get syncSectionTitle => 'PocketBase Cross-Device Sync';
   String get syncSectionSubtitle =>
@@ -471,9 +570,257 @@ final class AppStrings {
     return trimmed;
   }
 
-  String localizeShelfTitle(String rawTitle) => rawTitle.trim();
+  static final RegExp _reSimilarTo = RegExp(
+    r'^similar to (.+)$',
+    caseSensitive: false,
+  );
+  static final RegExp _reBecauseListened = RegExp(
+    r'^because you listened to (.+)$',
+    caseSensitive: false,
+  );
+  static final RegExp _reMoreFrom = RegExp(
+    r'^more from (.+)$',
+    caseSensitive: false,
+  );
+  static final RegExp _reMoreLike = RegExp(
+    r'^more like (.+)$',
+    caseSensitive: false,
+  );
+  static final RegExp _reStartRadioFrom = RegExp(
+    r'^start radio from (.+)$',
+    caseSensitive: false,
+  );
+  static final RegExp _reTrendingIn = RegExp(
+    r'^trending in (.+)$',
+    caseSensitive: false,
+  );
+  static final RegExp _reTopSongsIn = RegExp(
+    r'^top songs in (.+)$',
+    caseSensitive: false,
+  );
+  static final RegExp _reGenreMixes = RegExp(
+    r'^(.+?)\s+mixes$',
+    caseSensitive: false,
+  );
+  static final RegExp _reInspiredBy = RegExp(
+    r'^inspired by (.+)$',
+    caseSensitive: false,
+  );
+  static final RegExp _rePlaylistsFeaturing = RegExp(
+    r'^playlists featuring (.+)$',
+    caseSensitive: false,
+  );
+  static final RegExp _reMyMixNumber = RegExp(
+    r'^my mix (\d+)$',
+    caseSensitive: false,
+  );
+  static final RegExp _reSubSongs = RegExp(
+    r'^([\d,\.]+)\s+(song|songs|track|tracks)$',
+    caseSensitive: false,
+  );
+  static final RegExp _reSubVideos = RegExp(
+    r'^([\d,\.]+)\s+(video|videos)$',
+    caseSensitive: false,
+  );
+  static final RegExp _reSubEpisodes = RegExp(
+    r'^([\d,\.]+)\s+(episode|episodes)$',
+    caseSensitive: false,
+  );
+  static final RegExp _reSubPlays = RegExp(
+    r'^([\d,\.]+[KMB]?)\s+plays?$',
+    caseSensitive: false,
+  );
+  static final RegExp _reSubViews = RegExp(
+    r'^([\d,\.]+[KMB]?)\s+views?$',
+    caseSensitive: false,
+  );
+  static final RegExp _reSubSubscribers = RegExp(
+    r'^([\d,\.]+[KMB]?)\s+subscribers?$',
+    caseSensitive: false,
+  );
+  static final RegExp _reSubMonthlyAudience = RegExp(
+    r'^([\d,\.]+[KMB]?)\s+monthly (?:audience|listeners?)$',
+    caseSensitive: false,
+  );
 
-  String localizeItemTitle(String rawTitle) => rawTitle.trim();
+  Map<String, String> get _exactShelfTitles => const {};
+  Map<String, String> get _exactMixItemTitles => const {};
+
+  String get itemSingle => 'Single';
+  String get itemPodcast => 'Podcast';
+  String get itemEpisode => 'Episode';
+
+  String _formatSimilarTo(String target) => 'Similar to $target';
+  String _formatBecauseListened(String target) =>
+      'Because you listened to $target';
+  String _formatMoreFrom(String target) => 'More from $target';
+  String _formatMoreLike(String target) => 'More like $target';
+  String _formatStartRadioFrom(String target) => 'Start radio from $target';
+  String _formatTrendingIn(String place) => 'Trending in $place';
+  String _formatTopSongsIn(String place) => 'Top songs in $place';
+  String _formatGenreMixes(String genre) => '$genre mixes';
+  String _formatInspiredBy(String target) => 'Inspired by $target';
+  String _formatPlaylistsFeaturing(String target) =>
+      'Playlists featuring $target';
+  String _formatMyMix(String number) => 'My Mix $number';
+  String _formatSubtitleSongs(String count, int? numericCount) =>
+      numericCount == 1 ? '$count song' : '$count songs';
+  String _formatSubtitleVideos(String count, int? numericCount) =>
+      numericCount == 1 ? '$count video' : '$count videos';
+  String _formatSubtitleEpisodes(String count, int? numericCount) =>
+      numericCount == 1 ? '$count episode' : '$count episodes';
+  String _formatSubtitlePlays(String count) => '$count plays';
+  String _formatSubtitleViews(String count) => '$count views';
+  String _formatSubtitleSubscribers(String count) => '$count subscribers';
+  String _formatSubtitleMonthlyAudience(String count) =>
+      '$count monthly audience';
+
+  String localizeShelfTitle(String rawTitle) {
+    final trimmed = rawTitle.trim();
+    if (trimmed.isEmpty || code == 'en') return trimmed;
+    final lower = trimmed.toLowerCase();
+    final exact = _exactShelfTitles[lower];
+    if (exact != null) return exact;
+
+    final sim = _reSimilarTo.firstMatch(trimmed);
+    if (sim != null) return _formatSimilarTo(sim.group(1)!.trim());
+
+    final because = _reBecauseListened.firstMatch(trimmed);
+    if (because != null) {
+      return _formatBecauseListened(because.group(1)!.trim());
+    }
+
+    final moreFrom = _reMoreFrom.firstMatch(trimmed);
+    if (moreFrom != null) return _formatMoreFrom(moreFrom.group(1)!.trim());
+
+    final moreLike = _reMoreLike.firstMatch(trimmed);
+    if (moreLike != null) return _formatMoreLike(moreLike.group(1)!.trim());
+
+    final radio = _reStartRadioFrom.firstMatch(trimmed);
+    if (radio != null) return _formatStartRadioFrom(radio.group(1)!.trim());
+
+    final trendIn = _reTrendingIn.firstMatch(trimmed);
+    if (trendIn != null) return _formatTrendingIn(trendIn.group(1)!.trim());
+
+    final topIn = _reTopSongsIn.firstMatch(trimmed);
+    if (topIn != null) return _formatTopSongsIn(topIn.group(1)!.trim());
+
+    final inspired = _reInspiredBy.firstMatch(trimmed);
+    if (inspired != null) return _formatInspiredBy(inspired.group(1)!.trim());
+
+    final featuring = _rePlaylistsFeaturing.firstMatch(trimmed);
+    if (featuring != null) {
+      return _formatPlaylistsFeaturing(featuring.group(1)!.trim());
+    }
+
+    final mixes = _reGenreMixes.firstMatch(trimmed);
+    if (mixes != null) return _formatGenreMixes(mixes.group(1)!.trim());
+
+    return trimmed;
+  }
+
+  String localizeItemTitle(String rawTitle) {
+    final trimmed = rawTitle.trim();
+    if (trimmed.isEmpty || code == 'en') return trimmed;
+    final exact = _exactMixItemTitles[trimmed.toLowerCase()];
+    if (exact != null) return exact;
+    final myMix = _reMyMixNumber.firstMatch(trimmed);
+    if (myMix != null) return _formatMyMix(myMix.group(1)!);
+    return trimmed;
+  }
+
+  /// Translates standard YouTube Music metadata tokens inside dot-separated
+  /// subtitles (e.g. `"Auto playlist"`, `"Playlist · 12 songs"`,
+  /// `"Album · 2024"`, `"2.5M subscribers"`) while preserving artist names,
+  /// release years, and custom user playlist descriptions.
+  String localizeSubtitle(String rawSubtitle) {
+    final trimmed = rawSubtitle.trim();
+    if (trimmed.isEmpty || code == 'en') return trimmed;
+    final parts = trimmed.split(RegExp(r'\s*[·•]\s*'));
+    final localized = parts.map(_localizeSubtitlePart).toList(growable: false);
+    return localized.join(' · ');
+  }
+
+  String _localizeSubtitlePart(String part) {
+    final trimmed = part.trim();
+    if (trimmed.isEmpty) return trimmed;
+    switch (trimmed.toLowerCase()) {
+      case 'auto playlist':
+        return autoPlaylistSubtitle;
+      case 'playlist':
+        return itemPlaylist;
+      case 'album':
+        return itemAlbum;
+      case 'song':
+        return itemTrack;
+      case 'video':
+        return itemVideo;
+      case 'artist':
+        return itemArtist;
+      case 'single':
+        return itemSingle;
+      case 'podcast':
+        return itemPodcast;
+      case 'episode':
+        return itemEpisode;
+    }
+
+    final songs = _reSubSongs.firstMatch(trimmed);
+    if (songs != null) {
+      final count = songs.group(1)!;
+      final unit = songs.group(2)!.toLowerCase();
+      final parsed = _parseSubtitleInteger(count);
+      final numeric =
+          parsed ?? ((unit == 'song' || unit == 'track') ? 1 : null);
+      return _formatSubtitleSongs(count, numeric);
+    }
+
+    final videos = _reSubVideos.firstMatch(trimmed);
+    if (videos != null) {
+      final count = videos.group(1)!;
+      final unit = videos.group(2)!.toLowerCase();
+      final parsed = _parseSubtitleInteger(count);
+      final numeric = parsed ?? (unit == 'video' ? 1 : null);
+      return _formatSubtitleVideos(count, numeric);
+    }
+
+    final episodes = _reSubEpisodes.firstMatch(trimmed);
+    if (episodes != null) {
+      final count = episodes.group(1)!;
+      final unit = episodes.group(2)!.toLowerCase();
+      final parsed = _parseSubtitleInteger(count);
+      final numeric = parsed ?? (unit == 'episode' ? 1 : null);
+      return _formatSubtitleEpisodes(count, numeric);
+    }
+
+    final plays = _reSubPlays.firstMatch(trimmed);
+    if (plays != null) return _formatSubtitlePlays(plays.group(1)!);
+
+    final views = _reSubViews.firstMatch(trimmed);
+    if (views != null) return _formatSubtitleViews(views.group(1)!);
+
+    final subs = _reSubSubscribers.firstMatch(trimmed);
+    if (subs != null) return _formatSubtitleSubscribers(subs.group(1)!);
+
+    final monthly = _reSubMonthlyAudience.firstMatch(trimmed);
+    if (monthly != null) {
+      return _formatSubtitleMonthlyAudience(monthly.group(1)!);
+    }
+
+    return trimmed;
+  }
+
+  static int? _parseSubtitleInteger(String rawCount) {
+    final trimmed = rawCount.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.contains('.') &&
+        !RegExp(r'^\d{1,3}(\.\d{3})+$').hasMatch(trimmed)) {
+      return null;
+    }
+    final digits = trimmed.replaceAll(RegExp(r'[^\d]'), '');
+    if (digits.isEmpty) return null;
+    return int.tryParse(digits);
+  }
 
   // Player Page (UP NEXT / LYRICS / RELATED) & Autoplay
   String get playerTabUpNext => 'UP NEXT';
@@ -643,6 +990,7 @@ final class AppStrings {
   String get playlistLinkCopied => 'Playlist link copied.';
   String get unsupportedCoverFormat =>
       'Unsupported file. Drop a PNG, JPG, WebP, or GIF image.';
+  String get coverSaveFailed => 'Could not save the cover.';
   String get hourlyListening => 'Listening by hour';
   String get allListeningAccounts => 'All accounts';
   String get listeningAccountFilter => 'Filter statistics by account';

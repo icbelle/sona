@@ -347,7 +347,10 @@ final class PlaybackState extends ChangeNotifier {
         _snapshot = _snapshot.copyWith(
           diagnosticLogs: List<String>.unmodifiable(_diagnosticLogs),
         );
-        notifyListeners();
+        // Diagnostic logs only update debug panels listening directly to
+        // PlaybackState; never bump `_transport` (which rebuilds AppShell,
+        // SettingsScreen, QueueDrawer, and NowPlayingScreen).
+        super.notifyListeners();
       }),
       _engine.audioDevices().listen((_) {
         if (_disposed) return;
@@ -1383,7 +1386,7 @@ final class PlaybackState extends ChangeNotifier {
     _snapshot = _snapshot.copyWith(
       diagnosticLogs: List<String>.unmodifiable(_diagnosticLogs),
     );
-    notifyListeners();
+    super.notifyListeners();
   }
 
   Future<void> _handleGaplessTransition() async {

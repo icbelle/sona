@@ -5,6 +5,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:ytmusic_client/state/app_state.dart';
+import 'package:ytmusic_client/state/models/models.dart';
 import 'package:ytmusic_client/ui/i18n/app_strings.dart';
 import 'package:ytmusic_client/ui/screens/sign_in_screen.dart';
 import 'package:ytmusic_client/ui/shell/app_shell.dart';
@@ -13,7 +14,7 @@ import 'package:ytmusic_client/ui/widgets/dawn_intro.dart';
 import 'package:ytmusic_client/ui/widgets/shore_backdrop.dart';
 import 'package:ytmusic_client/ui/widgets/visual_effects_preferences.dart';
 
-final class ProductionApp extends StatelessWidget {
+final class ProductionApp extends StatefulWidget {
   const ProductionApp({
     super.key,
     required this.appState,
@@ -31,26 +32,70 @@ final class ProductionApp extends StatelessWidget {
       enableStartupSplash ?? (WidgetsBinding.instance is WidgetsFlutterBinding);
 
   @override
+  State<ProductionApp> createState() => _ProductionAppState();
+}
+
+final class _ProductionAppState extends State<ProductionApp> {
+  late TrackPalette _palette;
+  late bool _reducedMotion;
+
+  @override
+  void initState() {
+    super.initState();
+    _palette = widget.appState.palette.palette;
+    _reducedMotion = widget.appState.settings.reducedMotion;
+    widget.appState.palette.addListener(_syncRootTheme);
+    widget.appState.settings.addListener(_syncRootTheme);
+  }
+
+  @override
+  void didUpdateWidget(ProductionApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.appState, widget.appState)) {
+      oldWidget.appState.palette.removeListener(_syncRootTheme);
+      oldWidget.appState.settings.removeListener(_syncRootTheme);
+      _palette = widget.appState.palette.palette;
+      _reducedMotion = widget.appState.settings.reducedMotion;
+      widget.appState.palette.addListener(_syncRootTheme);
+      widget.appState.settings.addListener(_syncRootTheme);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.appState.palette.removeListener(_syncRootTheme);
+    widget.appState.settings.removeListener(_syncRootTheme);
+    super.dispose();
+  }
+
+  void _syncRootTheme() {
+    if (!mounted) return;
+    final nextPalette = widget.appState.palette.palette;
+    final nextReducedMotion = widget.appState.settings.reducedMotion;
+    if (nextPalette == _palette && nextReducedMotion == _reducedMotion) {
+      return;
+    }
+    setState(() {
+      _palette = nextPalette;
+      _reducedMotion = nextReducedMotion;
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: Listenable.merge([appState.palette, appState.settings]),
-      builder: (context, _) {
-        final reducedMotion = appState.settings.reducedMotion;
-        return MaterialApp(
-          title: 'Sona',
-          debugShowCheckedModeBanner: false,
-          scrollBehavior: const DesktopFriendlyScrollBehavior(),
-          theme: AppTheme.buildDarkTheme(appState.palette.palette),
-          themeAnimationDuration: AppTheme.effectiveAccentDuration(
-            reducedMotion: reducedMotion,
-          ),
-          themeAnimationCurve: AppTheme.accentCurve,
-          home: _ProductionSplashHost(
-            appState: appState,
-            showSplash: _shouldShowSplash,
-          ),
-        );
-      },
+    return MaterialApp(
+      title: 'Sona',
+      debugShowCheckedModeBanner: false,
+      scrollBehavior: const DesktopFriendlyScrollBehavior(),
+      theme: AppTheme.buildDarkTheme(_palette),
+      themeAnimationDuration: AppTheme.effectiveAccentDuration(
+        reducedMotion: _reducedMotion,
+      ),
+      themeAnimationCurve: AppTheme.accentCurve,
+      home: _ProductionSplashHost(
+        appState: widget.appState,
+        showSplash: widget._shouldShowSplash,
+      ),
     );
   }
 }
@@ -75,18 +120,30 @@ final class _ProductionSplashHostState extends State<_ProductionSplashHost>
 
   late bool _splashMounted;
   late bool _hasAccount;
+  late bool _performanceMode;
+  late bool _pauseAnimationsWhenUnfocused;
+  late bool _reducedMotion;
+  late String _localeCode;
+  late TrackPalette _palette;
   late final AnimationController _shellCtrl;
 
   @override
   void initState() {
     super.initState();
+    final settings = widget.appState.settings;
     _splashMounted = widget.showSplash;
-    _hasAccount = widget.appState.settings.hasSignedInSession;
+    _hasAccount = settings.hasSignedInSession;
+    _performanceMode = settings.performanceMode;
+    _pauseAnimationsWhenUnfocused = settings.pauseAnimationsWhenUnfocused;
+    _reducedMotion = settings.reducedMotion;
+    _localeCode = settings.localeCode;
+    _palette = widget.appState.palette.palette;
     _shellCtrl = AnimationController(
       vsync: this,
       value: _hasAccount ? 1.0 : 0.0,
     );
-    widget.appState.settings.addListener(_onSettingsChanged);
+    settings.addListener(_onSettingsChanged);
+    widget.appState.palette.addListener(_onPaletteChanged);
   }
 
   @override
@@ -94,8 +151,16 @@ final class _ProductionSplashHostState extends State<_ProductionSplashHost>
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.appState, widget.appState)) {
       oldWidget.appState.settings.removeListener(_onSettingsChanged);
-      widget.appState.settings.addListener(_onSettingsChanged);
-      _hasAccount = widget.appState.settings.hasSignedInSession;
+      oldWidget.appState.palette.removeListener(_onPaletteChanged);
+      final settings = widget.appState.settings;
+      settings.addListener(_onSettingsChanged);
+      widget.appState.palette.addListener(_onPaletteChanged);
+      _hasAccount = settings.hasSignedInSession;
+      _performanceMode = settings.performanceMode;
+      _pauseAnimationsWhenUnfocused = settings.pauseAnimationsWhenUnfocused;
+      _reducedMotion = settings.reducedMotion;
+      _localeCode = settings.localeCode;
+      _palette = widget.appState.palette.palette;
       _shellCtrl.value = _hasAccount ? 1.0 : 0.0;
     }
   }
@@ -103,22 +168,50 @@ final class _ProductionSplashHostState extends State<_ProductionSplashHost>
   @override
   void dispose() {
     widget.appState.settings.removeListener(_onSettingsChanged);
+    widget.appState.palette.removeListener(_onPaletteChanged);
     _shellCtrl.dispose();
     super.dispose();
   }
 
+  void _onPaletteChanged() {
+    if (!mounted) return;
+    final nextPalette = widget.appState.palette.palette;
+    if (nextPalette == _palette) return;
+    _palette = nextPalette;
+    if (!_hasAccount || _shellCtrl.value < 1.0) {
+      setState(() {});
+    }
+  }
+
   void _onSettingsChanged() {
     if (!mounted) return;
-    final nextHasAccount = widget.appState.settings.hasSignedInSession;
-    if (nextHasAccount == _hasAccount) return;
+    final settings = widget.appState.settings;
+    final nextHasAccount = settings.hasSignedInSession;
+    final nextPerf = settings.performanceMode;
+    final nextPauseUnfocused = settings.pauseAnimationsWhenUnfocused;
+    final nextReduced = settings.reducedMotion;
+    final nextLocale = settings.localeCode;
+
+    final accountChanged = nextHasAccount != _hasAccount;
+    final rootVisualChanged =
+        nextPerf != _performanceMode ||
+        nextPauseUnfocused != _pauseAnimationsWhenUnfocused ||
+        nextReduced != _reducedMotion ||
+        nextLocale != _localeCode;
+    if (!accountChanged && !rootVisualChanged) return;
 
     final reduced =
-        widget.appState.settings.reduceVisualMotion ||
-        MediaQuery.disableAnimationsOf(context);
+        settings.reduceVisualMotion || MediaQuery.disableAnimationsOf(context);
 
     setState(() {
       _hasAccount = nextHasAccount;
+      _performanceMode = nextPerf;
+      _pauseAnimationsWhenUnfocused = nextPauseUnfocused;
+      _reducedMotion = nextReduced;
+      _localeCode = nextLocale;
     });
+
+    if (!accountChanged) return;
 
     if (!nextHasAccount) {
       // Dismiss any open dialogs (such as the account switcher) immediately so

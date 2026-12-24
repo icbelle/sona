@@ -7,25 +7,29 @@ import 'package:ytmusic_client/state/settings_state.dart';
 import 'package:ytmusic_client/ui/i18n/app_strings.dart';
 
 void main() {
-  test(
-    'Existing language preferences fall back to the English catalog',
-    () async {
-      final store = InMemorySettingsStore();
-      await store.writeAll({'localeCode': 'fr', 'performanceMode': true});
-      final settings = SettingsState(
-        auth: SapisidHashAuth(store: InMemoryCredentialStore()),
-        settingsStore: store,
-      );
-      addTearDown(settings.dispose);
-      await settings.reloadFromStore();
-      expect(settings.localeCode, 'en');
-      expect(settings.performanceMode, isTrue);
-      await settings.setLocaleCode('es');
-      expect(settings.localeCode, 'en');
-      expect(AppStrings.ofCode('fr'), same(AppStrings.en));
-      expect(AppStrings.ofCode('en').navSettings, 'Settings');
-    },
-  );
+  test('Supported locales persist and resolve while unsupported codes fall back to English', () async {
+    final store = InMemorySettingsStore();
+    await store.writeAll({'localeCode': 'fr', 'performanceMode': true});
+    final settings = SettingsState(
+      auth: SapisidHashAuth(store: InMemoryCredentialStore()),
+      settingsStore: store,
+    );
+    addTearDown(settings.dispose);
+    await settings.reloadFromStore();
+    expect(settings.localeCode, 'fr');
+    expect(settings.performanceMode, isTrue);
+
+    for (final code in ['tr', 'es', 'de', 'pt', 'fr', 'ru', 'en']) {
+      await settings.setLocaleCode(code);
+      expect(settings.localeCode, code);
+      expect(AppStrings.ofCode(code).code, code);
+    }
+
+    await settings.setLocaleCode('unsupported');
+    expect(settings.localeCode, 'en');
+    expect(AppStrings.ofCode('unsupported'), same(AppStrings.en));
+    expect(AppStrings.ofCode('en').navSettings, 'Settings');
+  });
 
   for (final name in ['dawn', 'shore', 'resonance']) {
     testWidgets('Bundled $name shader produces visible pixels', (tester) async {

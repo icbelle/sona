@@ -14,6 +14,7 @@ import 'package:ytmusic_client/state/models/models.dart';
 import 'package:ytmusic_client/ui/i18n/app_strings.dart';
 import 'package:ytmusic_client/ui/production_app.dart';
 import 'package:ytmusic_client/ui/screens/home_screen.dart';
+import 'package:ytmusic_client/ui/screens/now_playing_screen.dart';
 import 'package:ytmusic_client/ui/shell/queue_drawer.dart';
 import 'package:ytmusic_client/ui/theme/app_theme.dart';
 import 'package:ytmusic_client/ui/widgets/performance_backdrop.dart';
@@ -189,6 +190,279 @@ void main() {
   );
 
   testWidgets(
+    'QueueDrawer Lyrics preview runs staggered downward reveal on open, glides About the artist smoothly, collapses briskly, and unmounts when dismissed',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+
+      final db = await tester.runAsync(AppDatabase.openInMemory);
+      await tester.runAsync(() async {
+        await LyricsCacheDao(db!).upsert(
+          LyricsDocument(
+            videoId: 'reveal_vid_01',
+            source: LyricsSource.lrclib,
+            originProvider: LyricsSource.lrclib,
+            synced: true,
+            lines: const [
+              LyricLine(timestampMs: 0, text: 'First staggered line'),
+              LyricLine(timestampMs: 4000, text: 'Second staggered line'),
+              LyricLine(timestampMs: 9000, text: 'Third staggered line'),
+            ],
+            rawLrc:
+                '[00:00.00]First staggered line\n'
+                '[00:04.00]Second staggered line\n'
+                '[00:09.00]Third staggered line',
+          ),
+        );
+      });
+
+      final httpClient = MockClient((req) async {
+        if (req.url.path.contains('/youtubei/v1/player')) {
+          return http.Response(
+            jsonEncode({
+              'playabilityStatus': {'status': 'OK'},
+              'streamingData': {
+                'expiresInSeconds': '3600',
+                'adaptiveFormats': [
+                  {
+                    'itag': 251,
+                    'url': 'https://example.invalid/audio.webm',
+                    'mimeType': 'audio/webm; codecs="opus"',
+                    'bitrate': 128000,
+                  },
+                ],
+              },
+              'videoDetails': {
+                'videoId': 'reveal_vid_01',
+                'title': 'Smooth Reveal',
+                'author': 'Motion Artist',
+                'lengthSeconds': '180',
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path.contains('/youtubei/v1/browse')) {
+          return http.Response(
+            jsonEncode({
+              'header': {
+                'musicImmersiveHeaderRenderer': {
+                  'title': {
+                    'runs': [
+                      {'text': 'Motion Artist'},
+                    ],
+                  },
+                  'description': {
+                    'runs': [
+                      {'text': 'Ambient motion bio.'},
+                    ],
+                  },
+                },
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final app = AppState(
+        uiMode: UiMode.real,
+        database: db,
+        audioEngine: FakeAudioEngine(),
+        httpClient: httpClient,
+        settingsStore: InMemorySettingsStore(),
+      );
+      await tester.runAsync(() async {
+        await app.init();
+        await app.settings.setPreference('ytmLyricsPreviewEnabled', false);
+        await app.playback.play(
+          const Track(
+            videoId: 'reveal_vid_01',
+            title: 'Smooth Reveal',
+            artists: [ArtistRef(id: 'UC_motion_01', name: 'Motion Artist')],
+            duration: Duration(minutes: 3),
+          ),
+          origin: QueueOrigin.home,
+        );
+        await app.lyrics.fetchForCurrentTrack();
+      });
+
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.buildDarkTheme(app.palette.palette),
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.centerRight,
+                child: SizedBox(
+                  width: 340,
+                  height: 900,
+                  child: QueueDrawerContent(
+                    appState: app,
+                    strings: AppStrings.en,
+                    accentColor: const Color(0xFF7B9CFF),
+                    onClose: () {},
+                    onLyrics: () {},
+                    onOpenNowPlaying: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final artistCard = find.byKey(
+          const ValueKey('queue-about-artist-card'),
+        );
+        final toggleBtn = find.byKey(
+          const ValueKey('queue-lyrics-preview-toggle'),
+        );
+        final surfaceFinder = find.byKey(
+          const ValueKey('queue-lyrics-preview-surface'),
+        );
+        final sizeFinder = find.byKey(
+          const ValueKey('queue-lyrics-preview-size'),
+        );
+        final headerFadeFinder = find.byKey(
+          const ValueKey('queue-lyrics-preview-header-fade'),
+        );
+        final bodyFadeFinder = find.byKey(
+          const ValueKey('queue-lyrics-preview-body-fade'),
+        );
+
+        // Starts completely collapsed: preview not mounted, About the artist at baseline Y.
+        expect(surfaceFinder, findsNothing);
+        expect(sizeFinder, findsNothing);
+        expect(artistCard, findsOneWidget);
+        final initialArtistTop = tester.getTopLeft(artistCard).dy;
+
+        // Open via quote toggle button and sample frames at 0ms, 80ms, 160ms, 260ms.
+        await tester.tap(toggleBtn);
+        await tester.pump(); // 0ms
+        expect(tester.takeException(), isNull);
+
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(sizeFinder, findsOneWidget);
+        final sizeWidget = tester.widget<SizeTransition>(sizeFinder);
+        expect(sizeWidget.axis, Axis.vertical);
+        expect(sizeWidget.alignment, Alignment.topCenter);
+        final yAt80 = tester.getTopLeft(artistCard).dy;
+        final headerAlpha80 = tester
+            .widget<FadeTransition>(headerFadeFinder)
+            .opacity
+            .value;
+        final bodyAlpha80 = tester
+            .widget<FadeTransition>(bodyFadeFinder)
+            .opacity
+            .value;
+        expect(yAt80, greaterThan(initialArtistTop));
+        expect(headerAlpha80, greaterThan(bodyAlpha80));
+        expect(tester.takeException(), isNull);
+
+        await tester.pump(const Duration(milliseconds: 80)); // 160ms
+        final yAt160 = tester.getTopLeft(artistCard).dy;
+        expect(yAt160, greaterThanOrEqualTo(yAt80));
+        expect(tester.takeException(), isNull);
+
+        await tester.pump(const Duration(milliseconds: 100)); // 260ms
+        final expandedArtistTop = tester.getTopLeft(artistCard).dy;
+        expect(expandedArtistTop, greaterThanOrEqualTo(yAt160));
+        expect(
+          tester.widget<FadeTransition>(headerFadeFinder).opacity.value,
+          closeTo(1.0, 0.01),
+        );
+        expect(
+          tester.widget<FadeTransition>(bodyFadeFinder).opacity.value,
+          closeTo(1.0, 0.01),
+        );
+        expect(find.byType(BackdropFilter), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        // Close via quote toggle button and sample frames at 0ms, 80ms, 160ms, 260ms.
+        await tester.tap(toggleBtn);
+        await tester.pump(); // 0ms
+        await tester.pump(const Duration(milliseconds: 80));
+        final closingY80 = tester.getTopLeft(artistCard).dy;
+        final closingHeaderAlpha = tester
+            .widget<FadeTransition>(headerFadeFinder)
+            .opacity
+            .value;
+        final closingBodyAlpha = tester
+            .widget<FadeTransition>(bodyFadeFinder)
+            .opacity
+            .value;
+        expect(closingY80, lessThan(expandedArtistTop));
+        // Both header and body fade swiftly together during collapse (no slow 2-step fade).
+        expect((closingHeaderAlpha - closingBodyAlpha).abs(), lessThan(0.05));
+        expect(closingBodyAlpha, lessThan(0.35));
+
+        await tester.pump(const Duration(milliseconds: 80)); // 160ms
+        expect(tester.takeException(), isNull);
+
+        await tester.pump(const Duration(milliseconds: 100)); // 260ms
+        // Fully dismissed: preview unmounted cleanly and About the artist back at baseline Y.
+        expect(surfaceFinder, findsNothing);
+        expect(sizeFinder, findsNothing);
+        expect(
+          tester.getTopLeft(artistCard).dy,
+          closeTo(initialArtistTop, 0.5),
+        );
+
+        // Reduced motion snaps cleanly in a single frame.
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(
+              size: Size(1440, 900),
+              disableAnimations: true,
+            ),
+            child: MaterialApp(
+              theme: AppTheme.buildDarkTheme(app.palette.palette),
+              home: Scaffold(
+                body: Align(
+                  alignment: Alignment.centerRight,
+                  child: SizedBox(
+                    width: 340,
+                    height: 900,
+                    child: QueueDrawerContent(
+                      appState: app,
+                      strings: AppStrings.en,
+                      accentColor: const Color(0xFF7B9CFF),
+                      onClose: () {},
+                      onLyrics: () {},
+                      onOpenNowPlaying: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.tap(toggleBtn);
+        await tester.pump();
+        expect(surfaceFinder, findsOneWidget);
+        await tester.tap(toggleBtn);
+        await tester.pump();
+        expect(surfaceFinder, findsNothing);
+        expect(tester.takeException(), isNull);
+      } finally {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() async {
+          await app.dispose();
+          await db?.close();
+          httpClient.close();
+        });
+      }
+    },
+  );
+
+  testWidgets(
     'Desktop shell extends ShoreBackdrop / PerformanceBackdrop / ambient gradient behind transparent right sidebar at 1440x900',
     (WidgetTester tester) async {
       tester.view.physicalSize = const Size(1440, 900);
@@ -287,6 +561,249 @@ void main() {
           findsOneWidget,
         );
         expect(find.byType(BackdropFilter), findsNothing);
+        expect(tester.takeException(), isNull);
+      } finally {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() async {
+          await app.dispose();
+          await db?.close();
+          httpClient.close();
+        });
+      }
+    },
+  );
+
+  testWidgets(
+    'Expanded LYRICS view elevates typography, removes active highlight box, hides persistent scrollbar, aligns left with compact tab bar, and lifts inactive hover brightness at 1440x900',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+
+      final db = await tester.runAsync(AppDatabase.openInMemory);
+      await tester.runAsync(() async {
+        await LyricsCacheDao(db!).upsert(
+          LyricsDocument(
+            videoId: 'expanded_lyrics_01',
+            source: LyricsSource.lrclib,
+            originProvider: LyricsSource.lrclib,
+            synced: true,
+            lines: const [
+              LyricLine(
+                timestampMs: 0,
+                text: 'Past verse fading softly behind',
+              ),
+              LyricLine(
+                timestampMs: 5000,
+                text: 'Active chorus line floating clearly over ambient waves',
+              ),
+              LyricLine(timestampMs: 10000, text: ''),
+              LyricLine(
+                timestampMs: 15000,
+                text: 'Upcoming verse ready to hover and click to seek',
+              ),
+            ],
+            rawLrc:
+                '[00:00.00]Past verse fading softly behind\n'
+                '[00:05.00]Active chorus line floating clearly over ambient waves\n'
+                '[00:10.00]\n'
+                '[00:15.00]Upcoming verse ready to hover and click to seek',
+          ),
+        );
+      });
+
+      final httpClient = MockClient((req) async {
+        if (req.url.path.contains('/youtubei/v1/player')) {
+          return http.Response(
+            jsonEncode({
+              'playabilityStatus': {'status': 'OK'},
+              'streamingData': {
+                'expiresInSeconds': '3600',
+                'adaptiveFormats': [
+                  {
+                    'itag': 251,
+                    'url': 'https://example.invalid/audio.webm',
+                    'mimeType': 'audio/webm; codecs="opus"',
+                    'bitrate': 128000,
+                  },
+                ],
+              },
+              'videoDetails': {
+                'videoId': 'expanded_lyrics_01',
+                'title': 'Open Space',
+                'author': 'Ambient Studio',
+                'lengthSeconds': '180',
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final engine = FakeAudioEngine();
+      final app = AppState(
+        uiMode: UiMode.real,
+        database: db,
+        audioEngine: engine,
+        httpClient: httpClient,
+        settingsStore: InMemorySettingsStore(),
+      );
+      await tester.runAsync(() async {
+        await app.init();
+        await app.playback.play(
+          const Track(
+            videoId: 'expanded_lyrics_01',
+            title: 'Open Space',
+            artists: [ArtistRef(name: 'Ambient Studio')],
+            duration: Duration(minutes: 3),
+          ),
+          origin: QueueOrigin.home,
+        );
+        await app.lyrics.fetchForCurrentTrack();
+        engine.emitPosition(const Duration(seconds: 6));
+        await Future<void>.delayed(Duration.zero);
+        app.lyrics.refreshActiveLineInterpolated();
+      });
+
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.buildDarkTheme(app.palette.palette),
+            home: Scaffold(
+              body: NowPlayingScreen(
+                appState: app,
+                strings: AppStrings.en,
+                initialTab: NowPlayingTab.lyrics,
+                onClose: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // 1. Compact tab bar preserved and flush left-aligned with the lyrics accent rail.
+        final tabBarRect = tester.getRect(
+          find.byKey(const Key('now_playing_tabs_sliding_tabs')),
+        );
+        final activeAccentFinder = find.byKey(
+          const ValueKey('synced_lyric_accent_1'),
+        );
+        expect(activeAccentFinder, findsOneWidget);
+        final accentRect = tester.getRect(activeAccentFinder);
+        expect(tabBarRect.width, lessThanOrEqualTo(520.0));
+        expect((accentRect.left - tabBarRect.left).abs(), lessThanOrEqualTo(2));
+
+        // 2. Active line: 22px w700 crisp white + slim 3px accent bar, zero box fill, zero BackdropFilter.
+        final activeTextFinder = find.byKey(const Key('synced_lyric_line_1'));
+        final activeStyle = tester
+            .widget<AnimatedDefaultTextStyle>(
+              find
+                  .ancestor(
+                    of: activeTextFinder,
+                    matching: find.byType(AnimatedDefaultTextStyle),
+                  )
+                  .first,
+            )
+            .style;
+        expect(activeStyle.fontSize, 22);
+        expect(activeStyle.fontWeight, FontWeight.w700);
+        expect(activeStyle.height, closeTo(1.28, 0.03));
+        expect(activeStyle.color, Colors.white);
+        expect(accentRect.width, closeTo(3.0, 0.1));
+
+        // No dark highlight box wrapping the active line.
+        final activeHighlightAncestors = find
+            .ancestor(
+              of: activeTextFinder,
+              matching: find.byType(AnimatedContainer),
+            )
+            .evaluate()
+            .where((el) {
+              final deco = (el.widget as AnimatedContainer).decoration;
+              return deco is BoxDecoration &&
+                  deco.color != null &&
+                  deco.color!.a > 0;
+            });
+        expect(activeHighlightAncestors, isEmpty);
+        expect(find.byType(BackdropFilter), findsNothing);
+
+        // 3. Inactive lines: 18px w600 dimmed (0.40 past / 0.48 upcoming) + instrumental indicator.
+        final pastStyle = tester
+            .widget<AnimatedDefaultTextStyle>(
+              find
+                  .ancestor(
+                    of: find.byKey(const Key('synced_lyric_line_0')),
+                    matching: find.byType(AnimatedDefaultTextStyle),
+                  )
+                  .first,
+            )
+            .style;
+        expect(pastStyle.fontSize, 18);
+        expect(pastStyle.fontWeight, FontWeight.w600);
+        expect(pastStyle.height, closeTo(1.28, 0.03));
+        expect(pastStyle.color!.a, closeTo(0.40, 0.02));
+
+        final upcomingFinder = find.byKey(const Key('synced_lyric_line_3'));
+        final upcomingStyle = tester
+            .widget<AnimatedDefaultTextStyle>(
+              find
+                  .ancestor(
+                    of: upcomingFinder,
+                    matching: find.byType(AnimatedDefaultTextStyle),
+                  )
+                  .first,
+            )
+            .style;
+        expect(upcomingStyle.fontSize, 18);
+        expect(upcomingStyle.color!.a, closeTo(0.48, 0.02));
+        expect(
+          tester
+              .widget<Text>(find.byKey(const Key('synced_lyric_line_2')))
+              .data,
+          '• • •',
+        );
+
+        // Hovering an inactive line lifts text brightness gently with zero box fill.
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        addTearDown(mouse.removePointer);
+        await mouse.moveTo(tester.getCenter(upcomingFinder));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 260));
+        final hoveredStyle = tester
+            .widget<AnimatedDefaultTextStyle>(
+              find
+                  .ancestor(
+                    of: upcomingFinder,
+                    matching: find.byType(AnimatedDefaultTextStyle),
+                  )
+                  .first,
+            )
+            .style;
+        expect(hoveredStyle.color!.a, closeTo(0.78, 0.02));
+
+        // 4. ShaderMask edge dissolve preserved and persistent Scrollbar hidden.
+        final maskFinder = find.byKey(
+          const ValueKey('expanded_synced_lyrics_mask'),
+        );
+        expect(maskFinder, findsOneWidget);
+        expect(
+          tester.widget<ShaderMask>(maskFinder).blendMode,
+          BlendMode.dstIn,
+        );
+        expect(
+          find.descendant(of: maskFinder, matching: find.byType(Scrollbar)),
+          findsNothing,
+        );
+
+        // 5. Clicking inactive line seeks cleanly.
+        await tester.tap(upcomingFinder);
+        await tester.pump();
+        expect(engine.seekPositions, contains(const Duration(seconds: 15)));
         expect(tester.takeException(), isNull);
       } finally {
         tester.view.resetPhysicalSize();

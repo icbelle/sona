@@ -1053,7 +1053,26 @@ final class _SettingsScreenState extends State<SettingsScreen> {
             topDivider: false,
             title: strings.languageTitle,
             subtitle: strings.languageLabel,
-            trailing: const Text('English'),
+            trailing: SonaSelectMenu<String>(
+              key: const Key('settings_language_selector'),
+              selectedValue: settings.localeCode,
+              semanticLabel: strings.languageLabel,
+              reducedMotion: settings.performanceMode,
+              width: 210,
+              menuWidth: 210,
+              menuKey: const Key('settings-language-menu'),
+              highlightKey: const Key('settings-language-highlight'),
+              options: [
+                for (final locale in AppStrings.supportedLocales)
+                  SonaSelectOption<String>(
+                    value: locale.code,
+                    label: locale.nativeName,
+                    badge: locale.badge,
+                    itemKey: ValueKey('settings-language-${locale.code}'),
+                  ),
+              ],
+              onSelected: (code) => unawaited(settings.setLocaleCode(code)),
+            ),
           ),
           // Audio preferences for the local player
           _SettingsRow(
@@ -1308,6 +1327,7 @@ final class _SettingsScreenState extends State<SettingsScreen> {
                 for (var i = 0; i < devices.length; i++) ...[
                   _AudioDeviceRadioCard(
                     device: devices[i],
+                    defaultLabel: strings.audioDeviceSystemDefault,
                     selected: devices[i].id == activeId,
                     accentColor: palette.accent,
                     onTap: () => app.playback.setAudioDevice(devices[i].id),
@@ -1687,12 +1707,14 @@ final class _AnimatedColorSwatchState extends State<_AnimatedColorSwatch>
 final class _AudioDeviceRadioCard extends StatelessWidget {
   const _AudioDeviceRadioCard({
     required this.device,
+    required this.defaultLabel,
     required this.selected,
     required this.accentColor,
     required this.onTap,
   });
 
   final AudioDevice device;
+  final String defaultLabel;
   final bool selected;
   final Color accentColor;
   final VoidCallback onTap;
@@ -1757,9 +1779,11 @@ final class _AudioDeviceRadioCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    device.description.isNotEmpty
-                        ? device.description
-                        : device.id,
+                    device.isDefault
+                        ? defaultLabel
+                        : (device.description.isNotEmpty
+                              ? device.description
+                              : device.id),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -2137,6 +2161,8 @@ final class _EqVerticalBandSlider extends StatefulWidget {
 final class _EqVerticalBandSliderState extends State<_EqVerticalBandSlider> {
   static const double _verticalPad = 14.0;
   bool _hovered = false;
+  bool _dragging = false;
+  bool _tappedDown = false;
 
   double _valueFromLocalDy(double dy, double boxHeight) {
     final trackHeight = (boxHeight - _verticalPad * 2).clamp(
@@ -2197,15 +2223,30 @@ final class _EqVerticalBandSliderState extends State<_EqVerticalBandSlider> {
 
             return GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onDoubleTap: widget.onDoubleTap,
+              onDoubleTap: () {
+                _tappedDown = false;
+                _dragging = false;
+                widget.onDoubleTap();
+              },
               onTapDown: (d) {
+                _tappedDown = true;
                 widget.onChangeStart();
                 widget.onChanged(
                   _valueFromLocalDy(d.localPosition.dy, boxHeight),
                 );
-                widget.onChangeEnd();
+              },
+              onTapUp: (_) {
+                if (_tappedDown) {
+                  _tappedDown = false;
+                  widget.onChangeEnd();
+                }
+              },
+              onTapCancel: () {
+                _tappedDown = false;
               },
               onVerticalDragStart: (d) {
+                _dragging = true;
+                _tappedDown = false;
                 widget.onChangeStart();
                 widget.onChanged(
                   _valueFromLocalDy(d.localPosition.dy, boxHeight),
@@ -2216,8 +2257,18 @@ final class _EqVerticalBandSliderState extends State<_EqVerticalBandSlider> {
                   _valueFromLocalDy(d.localPosition.dy, boxHeight),
                 );
               },
-              onVerticalDragEnd: (_) => widget.onChangeEnd(),
-              onVerticalDragCancel: widget.onChangeEnd,
+              onVerticalDragEnd: (_) {
+                if (_dragging) {
+                  _dragging = false;
+                  widget.onChangeEnd();
+                }
+              },
+              onVerticalDragCancel: () {
+                if (_dragging) {
+                  _dragging = false;
+                  widget.onChangeEnd();
+                }
+              },
               child: Stack(
                 alignment: Alignment.topCenter,
                 clipBehavior: Clip.none,

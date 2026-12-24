@@ -44,6 +44,22 @@ final class SettingsState extends ChangeNotifier {
   static const bool defaultReducedMotion = false;
   static const int defaultCacheBudgetBytes = 512 * 1024 * 1024;
   static const String defaultLocaleCode = 'en';
+  static const List<String> supportedLocaleCodes = [
+    'en',
+    'tr',
+    'es',
+    'de',
+    'pt',
+    'fr',
+    'ru',
+  ];
+
+  static String normalizeLocaleCode(Object? raw) {
+    final text = raw?.toString().trim().toLowerCase() ?? '';
+    if (text.isEmpty) return defaultLocaleCode;
+    final base = text.split(RegExp(r'[-_]')).first;
+    return supportedLocaleCodes.contains(base) ? base : defaultLocaleCode;
+  }
 
   final SapisidHashAuth _auth;
   final SettingsStore _settingsStore;
@@ -375,7 +391,7 @@ final class SettingsState extends ChangeNotifier {
     };
     _records.addAll(values);
     try {
-      await _settingsStore.writeAll(values);
+      await _enqueueBackgroundWrite(values, waitForWrite: true);
     } catch (e) {
       if (!_disposed && prefix == profilePrefix) {
         _lastResult = CommandFailure(
@@ -408,7 +424,11 @@ final class SettingsState extends ChangeNotifier {
     if (!_preferences.containsKey(key)) return;
     _preferences[key] = value;
     notifyListeners();
-    await _persistSettings();
+    if (_deviceFlags.contains(key)) {
+      await _persistChangedKeys(deviceChanges: {key: value});
+    } else {
+      await _persistChangedKeys(profileChanges: {key: value});
+    }
   }
 
   final _orders = <String, List<String>>{};
@@ -446,7 +466,14 @@ final class SettingsState extends ChangeNotifier {
         if (visible.contains(k)) next[j++] else k,
     ];
     notifyListeners();
-    await _persistSettings();
+    await _persistChangedKeys(
+      deviceChanges: {
+        'libraryOrders': {
+          for (final entry in _orders.entries)
+            entry.key: List<String>.of(entry.value),
+        },
+      },
+    );
   }
 
   bool _performanceMode = false;
@@ -760,7 +787,10 @@ final class SettingsState extends ChangeNotifier {
     ).id;
     final budget = value<int>('cacheBudgetBytes');
     _cacheBudgetBytes = budget > 0 ? budget : defaultCacheBudgetBytes;
-    _localeCode = defaultLocaleCode;
+    final rawLocale =
+        _records['${prefix}localeCode'] ??
+        (prefix.isEmpty ? _records['lastLocaleCode'] : null);
+    _localeCode = normalizeLocaleCode(rawLocale);
     _customDisplayName = optionalText('customDisplayName');
     _customAvatarPath = optionalText('customAvatarPath');
     localVolume = value<num>('localVolume').clamp(0, 1).toDouble();
@@ -909,18 +939,23 @@ final class SettingsState extends ChangeNotifier {
       final cleanAvatar = avatarPath?.trim() ?? '';
       _customAvatarPath = cleanAvatar.isEmpty ? null : cleanAvatar;
     }
+    const optimistic = CommandSuccess<void>();
+    _lastResult = optimistic;
+    notifyListeners();
     try {
-      await _persistSettings();
-      const result = CommandSuccess<void>();
-      _lastResult = result;
-      notifyListeners();
-      return result;
+      await _persistChangedKeys(
+        profileChanges: {
+          if (updateDisplayName) 'customDisplayName': _customDisplayName ?? '',
+          if (updateAvatarPath) 'customAvatarPath': _customAvatarPath ?? '',
+        },
+      );
+      return optimistic;
     } catch (e) {
       final result = CommandFailure(
         StorageFailure('Failed to persist profile override: $e'),
       );
       _lastResult = result;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
       return result;
     }
   }
@@ -929,18 +964,20 @@ final class SettingsState extends ChangeNotifier {
   Future<CommandResult> resetCustomProfile() async {
     _customDisplayName = null;
     _customAvatarPath = null;
+    const optimistic = CommandSuccess<void>();
+    _lastResult = optimistic;
+    notifyListeners();
     try {
-      await _persistSettings();
-      const result = CommandSuccess<void>();
-      _lastResult = result;
-      notifyListeners();
-      return result;
+      await _persistChangedKeys(
+        profileChanges: const {'customDisplayName': '', 'customAvatarPath': ''},
+      );
+      return optimistic;
     } catch (e) {
       final result = CommandFailure(
         StorageFailure('Failed to reset profile override: $e'),
       );
       _lastResult = result;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
       return result;
     }
   }
@@ -1263,38 +1300,44 @@ final class SettingsState extends ChangeNotifier {
 
   Future<CommandResult> setEqualizer(EqualizerSettings eq) async {
     _equalizer = eq;
+    final optimistic = CommandSuccess<EqualizerSettings>(_equalizer);
+    _lastResult = optimistic;
+    notifyListeners();
     try {
-      await _persistSettings();
-      await _onEqualizerChanged?.call(_equalizer);
-      final result = CommandSuccess<EqualizerSettings>(_equalizer);
-      _lastResult = result;
-      notifyListeners();
-      return result;
+      await Future.wait<void>([
+        _persistChangedKeys(profileChanges: {'equalizer': _equalizer.toJson()}),
+        if (_onEqualizerChanged != null) _onEqualizerChanged(_equalizer),
+      ]);
+      return optimistic;
     } catch (e) {
       final result = CommandFailure(
         EngineFailure('Failed to apply equalizer: $e'),
       );
       _lastResult = result;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
       return result;
     }
   }
 
   Future<CommandResult> setLoudnessNormalization(bool enabled) async {
     _loudnessNormalizationEnabled = enabled;
+    final optimistic = CommandSuccess<bool>(enabled);
+    _lastResult = optimistic;
+    notifyListeners();
     try {
-      await _persistSettings();
-      await _onLoudnessChanged?.call(enabled);
-      final result = CommandSuccess<bool>(enabled);
-      _lastResult = result;
-      notifyListeners();
-      return result;
+      await Future.wait<void>([
+        _persistChangedKeys(
+          profileChanges: {'loudnessNormalizationEnabled': enabled},
+        ),
+        if (_onLoudnessChanged != null) _onLoudnessChanged(enabled),
+      ]);
+      return optimistic;
     } catch (e) {
       final result = CommandFailure(
         EngineFailure('Failed to apply loudness normalization: $e'),
       );
       _lastResult = result;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
       return result;
     }
   }
@@ -1304,11 +1347,13 @@ final class SettingsState extends ChangeNotifier {
       return CommandSuccess<bool>(enabled);
     }
     _smoothPauseFadeEnabled = enabled;
-    _onSmoothPauseFadeChanged?.call(enabled);
-    await _persistSettings();
     final result = CommandSuccess<bool>(enabled);
     _lastResult = result;
+    _onSmoothPauseFadeChanged?.call(enabled);
     notifyListeners();
+    await _persistChangedKeys(
+      profileChanges: {'smoothPauseFadeEnabled': enabled},
+    );
     return result;
   }
 
@@ -1321,10 +1366,12 @@ final class SettingsState extends ChangeNotifier {
       return CommandSuccess<HotkeyBindingsConfig>(config);
     }
     _globalHotkeysConfig = config;
-    await _persistSettings();
     final result = CommandSuccess<HotkeyBindingsConfig>(config);
     _lastResult = result;
     notifyListeners();
+    await _persistChangedKeys(
+      profileChanges: {'globalHotkeys': _globalHotkeysConfig.toJson()},
+    );
     return result;
   }
 
@@ -1341,11 +1388,18 @@ final class SettingsState extends ChangeNotifier {
       customApplicationId: customApplicationId?.trim(),
     );
     _discordRpcSettings = next;
-    _onDiscordRpcSettingsChanged?.call(next);
-    await _persistSettings();
     final result = CommandSuccess<DiscordRpcSettings>(next);
     _lastResult = result;
+    _onDiscordRpcSettingsChanged?.call(next);
     notifyListeners();
+    await _persistChangedKeys(
+      profileChanges: {
+        'discordRpcEnabled': next.enabled,
+        'discordRpcShowWhenPaused': next.showWhenPaused,
+        'discordRpcShowListenButton': next.showListenButton,
+        'discordRpcCustomAppId': next.customApplicationId,
+      },
+    );
     return result;
   }
 
@@ -1359,29 +1413,33 @@ final class SettingsState extends ChangeNotifier {
       return result;
     }
     _cacheBudgetBytes = bytes;
-    await _persistSettings();
     final result = CommandSuccess<int>(bytes);
     _lastResult = result;
     notifyListeners();
+    await _persistChangedKeys(profileChanges: {'cacheBudgetBytes': bytes});
     return result;
   }
 
   Future<CommandResult> setWatchtimeReporting(bool enabled) async {
     _watchtimeReportingEnabled = enabled;
-    await _persistSettings();
-    _onWatchtimeGateChanged?.call(enabled);
     final result = CommandSuccess<bool>(enabled);
     _lastResult = result;
+    _onWatchtimeGateChanged?.call(enabled);
     notifyListeners();
+    await _persistChangedKeys(
+      profileChanges: {'watchtimeReportingEnabled': enabled},
+    );
     return result;
   }
 
   Future<CommandResult> setReportYouTubeHistory(bool enabled) async {
     _reportYouTubeHistory = enabled;
-    await _persistSettings();
     final result = CommandSuccess<bool>(enabled);
     _lastResult = result;
     notifyListeners();
+    await _persistChangedKeys(
+      profileChanges: {'reportYouTubeHistory': enabled},
+    );
     return result;
   }
 
@@ -1435,7 +1493,7 @@ final class SettingsState extends ChangeNotifier {
     _records.addAll(values);
     CommandResult result;
     try {
-      await _settingsStore.writeAll(values);
+      await _enqueueBackgroundWrite(values, waitForWrite: true);
       if (!_disposed) _onSettingsPersisted?.call();
       result = CommandSuccess<T>(value);
     } catch (e) {
@@ -1449,10 +1507,10 @@ final class SettingsState extends ChangeNotifier {
 
   Future<CommandResult> setReducedMotion(bool enabled) async {
     _reducedMotion = enabled;
-    await _persistSettings();
     final result = CommandSuccess<bool>(enabled);
     _lastResult = result;
     notifyListeners();
+    await _persistChangedKeys(profileChanges: {'reducedMotion': enabled});
     return result;
   }
 
@@ -1460,19 +1518,23 @@ final class SettingsState extends ChangeNotifier {
     _performanceMode = enabled;
     // An explicit choice now supersedes the legacy preference.
     _reducedMotion = false;
-    await _persistSettings();
     final result = CommandSuccess<bool>(enabled);
     _lastResult = result;
     notifyListeners();
+    await _persistChangedKeys(
+      profileChanges: {'performanceMode': enabled, 'reducedMotion': false},
+    );
     return result;
   }
 
   Future<CommandResult> setPauseAnimationsWhenUnfocused(bool enabled) async {
     _pauseAnimationsWhenUnfocused = enabled;
-    await _persistSettings();
     final result = CommandSuccess<bool>(enabled);
     _lastResult = result;
     notifyListeners();
+    await _persistChangedKeys(
+      profileChanges: {'pauseAnimationsWhenUnfocused': enabled},
+    );
     return result;
   }
 
@@ -1481,11 +1543,13 @@ final class SettingsState extends ChangeNotifier {
       return CommandSuccess<ThemeColorMode>(_themeColorMode);
     }
     _themeColorMode = mode;
-    _onThemeColorChanged?.call(activeStaticThemePalette);
-    await _persistSettings();
     final result = CommandSuccess<ThemeColorMode>(_themeColorMode);
     _lastResult = result;
+    _onThemeColorChanged?.call(activeStaticThemePalette);
     notifyListeners();
+    await _persistChangedKeys(
+      profileChanges: {'themeColorMode': _themeColorMode.storageValue},
+    );
     return result;
   }
 
@@ -1493,25 +1557,33 @@ final class SettingsState extends ChangeNotifier {
     final resolved = staticThemeColorById(colorId);
     _themeColorMode = ThemeColorMode.staticColor;
     _staticThemeColorId = resolved.id;
-    _onThemeColorChanged?.call(activeStaticThemePalette);
-    await _persistSettings();
     final result = CommandSuccess<String>(_staticThemeColorId);
     _lastResult = result;
+    _onThemeColorChanged?.call(activeStaticThemePalette);
     notifyListeners();
+    await _persistChangedKeys(
+      profileChanges: {
+        'themeColorMode': _themeColorMode.storageValue,
+        'staticThemeColorId': _staticThemeColorId,
+      },
+    );
     return result;
   }
 
   Future<CommandResult> setLocaleCode(String code) async {
-    const normalized = defaultLocaleCode;
+    final normalized = normalizeLocaleCode(code);
     if (_localeCode == normalized) {
       return CommandSuccess<String>(_localeCode);
     }
     _localeCode = normalized;
-    await _persistSettings();
-    await _onLocaleChanged?.call(_localeCode);
     final result = CommandSuccess<String>(_localeCode);
     _lastResult = result;
     notifyListeners();
+    await _persistChangedKeys(
+      profileChanges: {'localeCode': _localeCode},
+      deviceChanges: {'lastLocaleCode': _localeCode},
+    );
+    await _onLocaleChanged?.call(_localeCode);
     return result;
   }
 
@@ -1532,58 +1604,34 @@ final class SettingsState extends ChangeNotifier {
       nowPinned = true;
     }
     _pinnedTracks = List<Track>.unmodifiable(updated);
-    await _persistSettings();
     final res = CommandSuccess<bool>(nowPinned);
     _lastResult = res;
     notifyListeners();
+    await _persistChangedKeys(
+      profileChanges: {
+        'pinnedTracks': _pinnedTracks.map(_encodeStoredTrack).toList(),
+      },
+    );
     return res;
   }
 
-  Future<void> _persistSettings() async {
+  /// Writes only the modified profile/device setting keys through the serialized
+  /// persistence queue instead of re-writing all ~35 profile keys on every tap.
+  Future<void> _persistChangedKeys({
+    Map<String, dynamic> profileChanges = const {},
+    Map<String, dynamic> deviceChanges = const {},
+  }) async {
+    if (profileChanges.isEmpty && deviceChanges.isEmpty) return;
     final prefix = profilePrefix;
-    final profile = <String, dynamic>{
-      for (final entry in _preferences.entries)
-        if (!_deviceFlags.contains(entry.key)) entry.key: entry.value,
-      'localVolume': localVolume,
-      'localAutoplay': localAutoplay,
-      'equalizer': _equalizer.toJson(),
-      'loudnessNormalizationEnabled': _loudnessNormalizationEnabled,
-      'smoothPauseFadeEnabled': _smoothPauseFadeEnabled,
-      'discordRpcEnabled': _discordRpcSettings.enabled,
-      'discordRpcShowWhenPaused': _discordRpcSettings.showWhenPaused,
-      'discordRpcShowListenButton': _discordRpcSettings.showListenButton,
-      'discordRpcCustomAppId': _discordRpcSettings.customApplicationId,
-      'globalHotkeys': _globalHotkeysConfig.toJson(),
-      'watchtimeReportingEnabled': _watchtimeReportingEnabled,
-      'reportYouTubeHistory': _reportYouTubeHistory,
-      'heatwaveEnabled': heatwaveEnabled,
-      'playerBarLayout': _playerBarLayout.storageValue,
-      'sidebarPlaylistLayout': _sidebarPlaylistLayout.storageValue,
-      'reducedMotion': _reducedMotion,
-      'performanceMode': _performanceMode,
-      'pauseAnimationsWhenUnfocused': _pauseAnimationsWhenUnfocused,
-      'themeColorMode': _themeColorMode.storageValue,
-      'staticThemeColorId': _staticThemeColorId,
-      'cacheBudgetBytes': _cacheBudgetBytes,
-      'localeCode': _localeCode,
-      'customDisplayName': _customDisplayName ?? '',
-      'customAvatarPath': _customAvatarPath ?? '',
-      'pinnedTracks': _pinnedTracks.map(_encodeStoredTrack).toList(),
-      if (_lastPlayedTrack != null)
-        'lastPlayedTrack': _encodeStoredTrack(_lastPlayedTrack!),
-    };
     final values = <String, dynamic>{
-      'profileSettingsVersion': 1,
-      if (_accountIdentities.isNotEmpty)
-        _accountIdentityRegistryKey: Map<String, String>.from(
-          _accountIdentities,
-        ),
-      for (final key in _deviceFlags) key: _preferences[key],
-      'libraryOrders': Map.of(_orders),
-      for (final e in profile.entries) '$prefix${e.key}': e.value,
+      if (_records['profileSettingsVersion'] != 1) 'profileSettingsVersion': 1,
+      ...deviceChanges,
+      for (final e in profileChanges.entries) '$prefix${e.key}': e.value,
     };
     _records.addAll(values);
-    await _settingsStore.writeAll(values);
-    _onSettingsPersisted?.call();
+    await _enqueueBackgroundWrite(values, waitForWrite: true);
+    if (!_disposed) {
+      _onSettingsPersisted?.call();
+    }
   }
 }

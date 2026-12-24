@@ -1204,7 +1204,7 @@ https://manifest.googlevideo.com/wide/avc1_720.m3u8
       analytics2.artistProfileFor('Petite Meller')?.avatarUrl,
       'https://img.example/petite_avatar.jpg',
     );
-    expect(AppDatabase.schemaVersion, 4);
+    expect(AppDatabase.schemaVersion, 5);
   });
 
   testWidgets(

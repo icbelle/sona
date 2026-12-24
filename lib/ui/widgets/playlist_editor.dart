@@ -581,7 +581,7 @@ Future<bool> saveLocalCover(
     return true;
   } catch (_) {
     if (context != null && context.mounted) {
-      AppToastHost.show(context, message: 'Could not save the cover.');
+      AppToastHost.show(context, message: strings.coverSaveFailed);
     }
     return false;
   }

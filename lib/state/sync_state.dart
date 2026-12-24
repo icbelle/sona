@@ -260,9 +260,12 @@ final class SyncState extends ChangeNotifier {
   /// Called when local analytics sessions or settings change.
   void notifyLocalDataChanged({
     Duration debounce = const Duration(seconds: 5),
+    bool playEventsChanged = true,
   }) {
     if (_disposed) return;
-    unawaited(refreshPendingCount());
+    if (playEventsChanged) {
+      unawaited(refreshPendingCount());
+    }
     final engine = _engine;
     if (engine != null && autoSyncEnabled && isAuthenticated) {
       engine.scheduleAutoSync(

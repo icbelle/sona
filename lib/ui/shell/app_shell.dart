@@ -2242,7 +2242,7 @@ final class _DesktopSidebar extends StatelessWidget {
                       ),
                     ],
                   )
-                : Column(children: [toggle, const SizedBox(height: 6), mark]),
+                : Center(child: toggle),
           ),
 
           _SidebarNavItem(
@@ -2410,7 +2410,7 @@ final class _DesktopSidebar extends StatelessWidget {
                             final displaySub =
                                 pl.isLikedMusic && pl.subtitle.isEmpty
                                 ? strings.autoPlaylistSubtitle
-                                : pl.subtitle;
+                                : strings.localizeSubtitle(pl.subtitle);
                             final isLoadingPlay =
                                 lib.loadingPlayPlaylistId == pl.playlistId;
 
@@ -2432,6 +2432,11 @@ final class _DesktopSidebar extends StatelessWidget {
                                   title: displayTitle,
                                   subtitle: displaySub,
                                   isPinned: pl.isPinned,
+                                  isFullyDownloaded: lib
+                                      .isPlaylistFullyDownloaded(
+                                        pl.playlistId,
+                                        appState.downloads.isDownloaded,
+                                      ),
                                   selected: isSelected,
                                   isLoadingPlay: isLoadingPlay,
                                   strings: strings,
@@ -2614,6 +2619,7 @@ final class _SidebarPlaylistTile extends StatefulWidget {
     required this.title,
     required this.subtitle,
     required this.isPinned,
+    required this.isFullyDownloaded,
     required this.selected,
     required this.isLoadingPlay,
     required this.strings,
@@ -2626,6 +2632,7 @@ final class _SidebarPlaylistTile extends StatefulWidget {
   final String title;
   final String subtitle;
   final bool isPinned;
+  final bool isFullyDownloaded;
   final bool selected;
   final bool isLoadingPlay;
   final AppStrings strings;
@@ -2688,15 +2695,35 @@ final class _SidebarPlaylistTileState extends State<_SidebarPlaylistTile> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      widget.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            widget.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (widget.isFullyDownloaded) ...[
+                          const SizedBox(width: 5),
+                          Tooltip(
+                            message: widget.strings.tooltipDownloaded,
+                            child: Icon(
+                              SonaIcons.downloaded,
+                              key: Key(
+                                'sidebar_playlist_downloaded_${widget.playlist.playlistId}',
+                              ),
+                              size: 14,
+                              color: AppColors.statusGreen,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     if (widget.subtitle.isNotEmpty || widget.isPinned) ...[
                       const SizedBox(height: 2),
@@ -3557,7 +3584,7 @@ final class _SearchSuggestionRowState extends State<_SearchSuggestionRow> {
       case FeedTrack(:final track):
         title = track.title;
         subtitle = track.subtitle?.isNotEmpty == true
-            ? track.subtitle!
+            ? widget.strings.localizeSubtitle(track.subtitle!)
             : widget.strings.localizeArtist(track.artistLabel);
         thumbUrl = pickBestThumbnailUrl(
           track.thumbnails,
@@ -3567,14 +3594,14 @@ final class _SearchSuggestionRowState extends State<_SearchSuggestionRow> {
       case FeedArtist(:final name, :final thumbnails, subtitle: final sub):
         title = name;
         subtitle = sub?.isNotEmpty == true
-            ? sub!
+            ? widget.strings.localizeSubtitle(sub!)
             : widget.strings.searchFilterArtists;
         thumbUrl = pickBestThumbnailUrl(thumbnails);
         isArtist = true;
       case FeedAlbum(:final album, :final thumbnails, subtitle: final sub):
         title = album.name;
         subtitle = sub?.isNotEmpty == true
-            ? sub!
+            ? widget.strings.localizeSubtitle(sub!)
             : widget.strings.searchFilterAlbums;
         thumbUrl = pickBestThumbnailUrl(thumbnails);
       case FeedPlaylist(
@@ -3582,9 +3609,9 @@ final class _SearchSuggestionRowState extends State<_SearchSuggestionRow> {
         :final thumbnails,
         subtitle: final sub,
       ):
-        title = plTitle;
+        title = widget.strings.localizeItemTitle(plTitle);
         subtitle = sub?.isNotEmpty == true
-            ? sub!
+            ? widget.strings.localizeSubtitle(sub!)
             : widget.strings.searchFilterPlaylists;
         thumbUrl = pickBestThumbnailUrl(thumbnails);
     }

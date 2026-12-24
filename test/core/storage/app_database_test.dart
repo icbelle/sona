@@ -53,6 +53,7 @@ void main() {
             'downloads',
             'cache_entries',
             'lyrics_cache',
+            'lyrics_translations',
             'play_event_accounts',
             'settings',
             'sync_state',
@@ -133,6 +134,51 @@ void main() {
       expect(rows.first['updated_at_ms'], 200000);
       expect(rows.first['active_ms'], 12345);
     });
+
+    test('migrates existing schema v4 database cleanly to v5 with lyrics_translations table intact', () async {
+      final tempDir = await Directory.systemTemp.createTemp('sona_v4_mig_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final dbPath = p.join(tempDir.path, 'legacy_v4.db');
+
+      // Seed a realistic v4 database without lyrics_translations.
+      AppDatabase.ensureFfiInitialized();
+      final legacy = await AppDatabase.openFile(dbPath);
+      await legacy.db.insert('lyrics_cache', {
+        'video_id': 'legacy_track_v4',
+        'provider': 'lrclib',
+        'synced': 1,
+        'instrumental': 0,
+        'lrc': '[00:01.00]Old cached line',
+        'plain': 'Old cached line',
+        'fetched_at_ms': 1700000000000,
+      });
+      await legacy.db.execute('DROP TABLE lyrics_translations;');
+      await legacy.db.execute('PRAGMA user_version = 4;');
+      await legacy.close();
+
+      // Reopen via AppDatabase.openFile -> runs onUpgrade(4 -> 5).
+      final upgraded = await AppDatabase.openFile(dbPath);
+      addTearDown(upgraded.close);
+
+      expect(upgraded.version, 5);
+      final tables = await upgraded.db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'lyrics_translations'",
+      );
+      expect(tables, hasLength(1));
+
+      // Existing v4 lyrics_cache row must remain untouched.
+      final preserved = await upgraded.db.query(
+        'lyrics_cache',
+        where: 'video_id = ?',
+        whereArgs: ['legacy_track_v4'],
+      );
+      expect(preserved, hasLength(1));
+      expect(preserved.first['plain'], 'Old cached line');
+    });
   });
 
   group('SqliteSettingsStore & legacy JSON migration', () {
@@ -204,5 +250,30 @@ void main() {
         );
       },
     );
+
+    test('openFile enables WAL journal mode with synchronous=NORMAL and in-memory temp_store', () async {
+      final tempDir = await Directory.systemTemp.createTemp('ytm_wal_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+
+      final dbFile = p.join(tempDir.path, 'sona_test.db');
+      final db = await AppDatabase.openFile(dbFile);
+      addTearDown(db.close);
+
+      final journal = await db.db.rawQuery('PRAGMA journal_mode');
+      expect(
+        journal.first.values.first.toString().toLowerCase(),
+        equals('wal'),
+      );
+      // 1 == NORMAL (avoids blocking NTFS FlushFileBuffers fsync per commit).
+      final syncMode = await db.db.rawQuery('PRAGMA synchronous');
+      expect(syncMode.first.values.first, equals(1));
+      // 2 == MEMORY.
+      final tempStore = await db.db.rawQuery('PRAGMA temp_store');
+      expect(tempStore.first.values.first, equals(2));
+    });
   });
 }

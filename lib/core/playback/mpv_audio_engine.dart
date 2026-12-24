@@ -61,6 +61,8 @@ final class MpvAudioEngine implements AudioEngine {
   double _volume = 1.0;
   double _loudnessTrimDb = 0.0;
   String _activeAudioFilter = '';
+  bool _applyingAudioFilter = false;
+  String? _queuedAudioFilter;
   String _selectedAudioDeviceId = AudioDevice.auto.id;
   List<AudioDevice> _currentAudioDevices = const [AudioDevice.auto];
 
@@ -657,20 +659,48 @@ final class MpvAudioEngine implements AudioEngine {
 
   @override
   Future<void> setAudioFilter(String afString) async {
-    if (afString == _activeAudioFilter) {
+    if (afString == _activeAudioFilter && !_applyingAudioFilter) {
       return;
     }
     _activeAudioFilter = afString;
     final player = _player;
-    if (player != null && !_disposed) {
-      final platform = player.platform;
-      if (platform is mk.NativePlayer) {
+    if (player == null || _disposed) {
+      return;
+    }
+    final platform = player.platform;
+    if (platform is! mk.NativePlayer) {
+      return;
+    }
+
+    // Latest-wins coalescing so rapid EQ drags never stack overlapping filter
+    // rebuilds inside libmpv. Uses `command(['set', 'af', ...])` which routes
+    // through non-blocking `mpv_command_async` instead of `setProperty`'s
+    // synchronous UI-thread-blocking `mpv_set_property_string`.
+    _queuedAudioFilter = afString;
+    if (_applyingAudioFilter) {
+      return;
+    }
+    _applyingAudioFilter = true;
+    try {
+      while (!_disposed && _queuedAudioFilter != null) {
+        final targetAf = _queuedAudioFilter!;
+        _queuedAudioFilter = null;
+        final currentPlayer = _player;
+        if (currentPlayer == null || _disposed) break;
+        final currentPlatform = currentPlayer.platform;
+        if (currentPlatform is! mk.NativePlayer) break;
         try {
-          await platform.setProperty('af', _activeAudioFilter);
+          await currentPlatform.command(['set', 'af', targetAf]);
         } catch (e) {
-          _recordLog('[mpv:warn/af] setProperty(af) failed: $e');
+          try {
+            await currentPlatform.setProperty('af', targetAf);
+          } catch (fallbackErr) {
+            _recordLog('[mpv:warn/af] set af failed: $e / $fallbackErr');
+          }
         }
       }
+    } finally {
+      _applyingAudioFilter = false;
     }
   }
 
@@ -718,6 +748,7 @@ final class MpvAudioEngine implements AudioEngine {
   }
 
   Future<void> _teardownPlayerOnly() async {
+    _queuedAudioFilter = null;
     for (final sub in _subs) {
       await sub.cancel();
     }

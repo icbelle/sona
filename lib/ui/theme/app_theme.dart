@@ -197,6 +197,26 @@ final class AppPaletteColors extends ThemeExtension<AppPaletteColors> {
           Color.lerp(lightAccent, other.lightAccent, t) ?? other.lightAccent,
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      other is AppPaletteColors &&
+      other.accent == accent &&
+      other.dominant == dominant &&
+      other.muted == muted &&
+      other.darkSurface == darkSurface &&
+      other.onDarkSurface == onDarkSurface &&
+      other.lightAccent == lightAccent;
+
+  @override
+  int get hashCode => Object.hash(
+    accent,
+    dominant,
+    muted,
+    darkSurface,
+    onDarkSurface,
+    lightAccent,
+  );
 }
 
 /// Enables mouse-drag, touch, trackpad, and stylus horizontal scrolling across desktop shelves.
@@ -239,8 +259,15 @@ abstract final class AppTheme {
   static Duration effectiveAccentDuration({required bool reducedMotion}) =>
       reducedMotion ? reducedAccentDuration : accentDuration;
 
+  static AppPaletteColors? _cachedPaletteColors;
+  static ThemeData? _cachedDarkTheme;
+
   static ThemeData buildDarkTheme(TrackPalette palette) {
     final p = AppPaletteColors.fromTrackPalette(palette);
+    final cached = _cachedDarkTheme;
+    if (cached != null && _cachedPaletteColors == p) {
+      return cached;
+    }
     final accent = p.accent;
     final onAccent = AppColors.onAccent(accent);
 
@@ -262,7 +289,7 @@ abstract final class AppTheme {
       onError: AppColors.textPrimary,
     );
 
-    return ThemeData(
+    final theme = ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
       fontFamily: fontFamily,
@@ -434,6 +461,9 @@ abstract final class AppTheme {
         ),
       ),
     );
+    _cachedPaletteColors = p;
+    _cachedDarkTheme = theme;
+    return theme;
   }
 }
 
