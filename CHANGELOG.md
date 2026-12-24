@@ -4,6 +4,16 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-25
+
+### Improved
+- **Smooth track switching**: eliminated the 2-second root `MaterialApp` `AnimatedTheme` full-tree rebuild storm on album palette changes while preserving smooth GPU shader color transitions on `ShoreBackdrop` and `ResonanceBackdrop`.
+- **Non-blocking `libmpv` playback & lighter background video prewarming**: routed `mpv` header and player property updates through async `command(['set', ...])` calls, capped hidden Song-mode software video decoding to 2 CPU threads (`vd-lavc-threads=2`), and deferred background video prewarming by `450 ms` so rapid track skips and Now Playing open animations stay fluid.
+- **Proactive active & next HD cover precaching**: `AppShell` now precaches high-resolution covers for both the active and upcoming tracks in the background so opening Now Playing hits RAM immediately.
+
+### Fixed
+- **Momentary black album cover flash on track switch and opening Now Playing**: added canonical artwork key matching in `TrackArtwork` so fresh large covers immediately display any already-cached smaller cover variant on Frame 0 before seamlessly sharpening to HD, and enabled previous-cover retention on the compact mobile mini-player.
+
 ## [1.2.0] - 2026-12-24
 
 ### Added
