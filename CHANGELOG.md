@@ -4,6 +4,17 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.3] - 2026-12-24
+
+### Improved
+- **Bilingual & `Artist - Title` LRCLIB lyrics matching**: automatically splits YouTube Music bilingual headings (such as `JP - EN` or `JP / EN`) and `Artist - Title` uploads when querying LRCLIB while rejecting >20 s duration mismatches (such as matching a full-length recording to an Anime/TV Size cut).
+- **Discord Rich Presence reliability & status**: added `status_display_type: 2` (displays the active track title directly in Discord member lists), standardized Unix-second timestamps, added a live **Connected to Discord / Waiting for Discord** status badge and visibility hint in Settings, and re-sends the active track immediately after any pipe reconnect.
+
+### Fixed
+- **UP NEXT Autoplay divider placement**: advancing into the Autoplay queue via Next, track click, gapless playback, dislike-skip, or active-track removal now automatically promotes the active track above the **Autoplay** toggle and mood-filter chips without requiring a mood chip switch.
+- **Wrong lyrics cached across queue transitions**: cleared stale `lyricsBrowseId` on track skips, gapless transitions, and active-track removals and bound `lyricsBrowseId` to its originating `videoId`, preventing a previous song's InnerTube lyrics from being fetched or cached under the next track.
+- **Discord Rich Presence spam & buffering flicker**: anchored seek detection to the last sent presence position (stopping false `SET_ACTIVITY` bursts on `mpv` log ticks), coalesced rapid startup state transitions (`350 ms`), and held active presence during brief `resolving`/`buffering` states instead of clearing it.
+
 ## [1.1.2] - 2026-12-24
 
 ### Improved
