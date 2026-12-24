@@ -113,6 +113,67 @@ final class LrclibClient {
     return cleaned.isEmpty ? cleanTrackName(raw) : cleaned;
   }
 
+  static final RegExp _nonLatinScript = RegExp(
+    r'[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Cyrillic}\p{Script=Arabic}\p{Script=Greek}\p{Script=Thai}\p{Script=Devanagari}]',
+    unicode: true,
+  );
+  static final RegExp _latinLetter = RegExp(r'[A-Za-z]');
+
+  /// Extracts candidate alternate titles from bilingual or `Artist - Title`
+  /// YouTube Music headings such as
+  /// `マイナーピース (Anime Size) - Minor Piece (Anime Size)` or
+  /// `夜に駆ける / Racing into the Night`.
+  static List<String> extractAlternateTitles(
+    String raw, {
+    String artistName = '',
+  }) {
+    final cleaned = cleanTrackName(raw);
+    final parts = cleaned
+        .split(RegExp(r'\s+(?:[-–—/|])\s+'))
+        .map((p) => p.trim())
+        .where((p) => _key(p).length >= 2)
+        .toList(growable: false);
+    if (parts.length != 2) {
+      return const [];
+    }
+
+    final left = parts[0];
+    final right = parts[1];
+    final artistCredits = _credits(artistName);
+    final leftMatchesArtist =
+        artistCredits.isNotEmpty && artistCredits.contains(_key(left));
+    final rightMatchesArtist =
+        artistCredits.isNotEmpty && artistCredits.contains(_key(right));
+
+    if (leftMatchesArtist && !rightMatchesArtist) {
+      return [right];
+    }
+    if (rightMatchesArtist && !leftMatchesArtist) {
+      return [left];
+    }
+
+    final leftNonLatin = _nonLatinScript.hasMatch(left);
+    final rightNonLatin = _nonLatinScript.hasMatch(right);
+    final leftLatin = _latinLetter.hasMatch(left);
+    final rightLatin = _latinLetter.hasMatch(right);
+    final isBilingual =
+        (leftNonLatin && rightLatin && !rightNonLatin) ||
+        (rightNonLatin && leftLatin && !leftNonLatin);
+    if (!isBilingual) {
+      return const [];
+    }
+
+    final seen = <String>{_key(cleaned)};
+    final out = <String>[];
+    for (final candidate in [left, right]) {
+      final k = _key(candidate);
+      if (k.length >= 2 && seen.add(k)) {
+        out.add(candidate);
+      }
+    }
+    return out;
+  }
+
   /// Fetches lyrics from LRCLIB `/api/get` with fallback to `/api/search`.
   ///
   /// Never short-circuits on a plain-only `/api/get` response so `/api/search`
@@ -192,17 +253,49 @@ final class LrclibClient {
       }
     }
 
-    // Provider-specific separators and guest credits often differ across releases.
-    if (trimmedArtist.isNotEmpty) {
-      final alternative = await _trySearchEndpoint(
-        trackName: baseTrack,
+    // Split bilingual ("JP - EN") or "Artist - Title" YouTube Music titles so
+    // LRCLIB finds synced or plain entries stored under either single title.
+    final alternateTitles = extractAlternateTitles(
+      cleanedTrack,
+      artistName: trimmedArtist,
+    );
+    for (final alt in alternateTitles) {
+      final altResult = await _trySearchEndpoint(
+        trackName: alt,
         artistName: trimmedArtist,
         durationSeconds: durationSeconds,
-        titleOnly: true,
       );
-      if (alternative != null) {
-        if (alternative.hasSynced) return alternative;
-        if (alternative.hasText) plainFallback ??= alternative;
+      if (altResult != null) {
+        if (altResult.hasSynced) return altResult;
+        if (altResult.hasText) plainFallback ??= altResult;
+      }
+      final altBase = stripEditionSuffixes(alt);
+      if (altBase != alt) {
+        final altBaseResult = await _trySearchEndpoint(
+          trackName: altBase,
+          artistName: trimmedArtist,
+          durationSeconds: durationSeconds,
+        );
+        if (altBaseResult != null) {
+          if (altBaseResult.hasSynced) return altBaseResult;
+          if (altBaseResult.hasText) plainFallback ??= altBaseResult;
+        }
+      }
+    }
+
+    // Provider-specific separators and guest credits often differ across releases.
+    if (trimmedArtist.isNotEmpty) {
+      for (final queryTitle in <String>[baseTrack, ...alternateTitles]) {
+        final alternative = await _trySearchEndpoint(
+          trackName: queryTitle,
+          artistName: trimmedArtist,
+          durationSeconds: durationSeconds,
+          titleOnly: true,
+        );
+        if (alternative != null) {
+          if (alternative.hasSynced) return alternative;
+          if (alternative.hasText) plainFallback ??= alternative;
+        }
       }
     }
     return plainFallback ?? exactMatch;
@@ -321,8 +414,15 @@ final class LrclibClient {
         } else if (candidate.plainLyrics != null) {
           score += 20;
         }
-        if (durationSeconds != null && candidate.durationSeconds != null) {
+        if (durationSeconds != null &&
+            durationSeconds > 0 &&
+            candidate.durationSeconds != null) {
           final diff = (candidate.durationSeconds! - durationSeconds).abs();
+          // Reject large duration mismatches (e.g. 92s Anime Size vs 190s Full)
+          // so mismatched timestamps or edits never attach to the wrong cut.
+          if (diff > 20) {
+            continue;
+          }
           if (diff <= 5) {
             score += 30 - diff;
           } else if (diff <= 15) {

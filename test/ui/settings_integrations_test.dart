@@ -57,13 +57,15 @@ void main() {
       await tester.runAsync(() => app.init());
 
       try {
-        // Enable hotkeys with an OS conflict AND a duplicate shortcut conflict.
+        // Enable hotkeys with an OS conflict AND a duplicate shortcut conflict,
+        // and enable Discord RPC so its connection status pill renders too.
         await tester.runAsync(() async {
           await app.hotkeys.setEnabled(true);
           await app.hotkeys.setBinding(
             GlobalHotkeyAction.nextTrack,
             kDefaultGlobalHotkeyBindings[GlobalHotkeyAction.playPause],
           );
+          await app.settings.updateDiscordRpcSettings(enabled: true);
         });
 
         for (final size in const [Size(1440, 900), Size(390, 844)]) {
@@ -108,6 +110,10 @@ void main() {
           await scrollToKey(const Key('hotkey_os_conflict_toggleWindow'));
           final discordY = await scrollToKey(
             const Key('settings_discord_rpc_card'),
+          );
+          expect(
+            find.byKey(const Key('settings_discord_rpc_status')),
+            findsOneWidget,
           );
           expect(
             find.byKey(const Key('settings_discord_app_id_field')),

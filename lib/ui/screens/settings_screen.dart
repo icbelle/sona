@@ -67,6 +67,7 @@ final class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     _syncProfileControllers(force: true);
     widget.appState.settings.addListener(_onSettingsAccountChanged);
+    unawaited(widget.appState.discordRpc.refreshConnectionStatus());
   }
 
   @override
@@ -288,13 +289,32 @@ final class _SettingsScreenState extends State<SettingsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            strings.discordRpcTitle,
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: AppColors.textPrimary,
-            ),
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                strings.discordRpcTitle,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              if (rpcSettings.enabled && rpcState.isConfigured)
+                StatusPill(
+                  key: const Key('settings_discord_rpc_status'),
+                  label: rpcState.isConnected
+                      ? strings.discordRpcStatusConnected
+                      : strings.discordRpcStatusWaiting,
+                  color: rpcState.isConnected
+                      ? AppColors.statusGreen
+                      : AppColors.textDim,
+                  filled: rpcState.isConnected,
+                ),
+            ],
           ),
           const SizedBox(height: 4),
           Text(
@@ -342,6 +362,17 @@ final class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ),
+          if (rpcSettings.enabled && rpcState.isConfigured)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 4),
+              child: Text(
+                strings.discordRpcVisibilityHint,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textMuted,
+                ),
+              ),
+            ),
           if (!rpcState.isConfigured)
             Padding(
               padding: const EdgeInsets.only(top: 6, bottom: 10),

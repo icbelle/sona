@@ -237,7 +237,9 @@ void DiscordIpcClient::ClosePipeLocked(bool send_close_frame) {
   is_connected_.store(false);
 }
 
-bool DiscordIpcClient::EnsureConnected(const std::string& client_id) {
+bool DiscordIpcClient::EnsureConnected(const std::string& client_id,
+                                       bool* out_newly_connected) {
+  if (out_newly_connected) *out_newly_connected = false;
   if (pipe_ != INVALID_HANDLE_VALUE && connected_client_id_ == client_id) {
     if (DrainIncomingFrames()) {
       return true;
@@ -291,6 +293,7 @@ bool DiscordIpcClient::EnsureConnected(const std::string& client_id) {
     if (got_reply) {
       connected_client_id_ = client_id;
       is_connected_.store(true);
+      if (out_newly_connected) *out_newly_connected = true;
       return true;
     }
     ClosePipeLocked(/*send_close_frame=*/false);
@@ -380,16 +383,17 @@ void DiscordIpcClient::WorkerLoop() {
       continue;
     }
 
-    if (!EnsureConnected(client_id)) {
+    bool newly_connected = false;
+    if (!EnsureConnected(client_id, &newly_connected)) {
       backoff_ms = (std::min)(backoff_ms * 2, kMaxBackoffMs);
       continue;
     }
 
-    // Connected cleanly: reset exponential backoff and send latest activity.
-    const bool just_reconnected = backoff_ms > kInitialBackoffMs;
+    // Connected cleanly: reset exponential backoff and send latest activity
+    // whenever a new payload arrived or a fresh pipe handshake completed.
     backoff_ms = kInitialBackoffMs;
 
-    if (has_payload || (just_reconnected && !last_sent_payload.empty())) {
+    if (has_payload || (newly_connected && !last_sent_payload.empty())) {
       if (!WriteFrame(kOpcodeFrame, last_sent_payload) ||
           !DrainIncomingFrames()) {
         ClosePipeLocked(/*send_close_frame=*/false);

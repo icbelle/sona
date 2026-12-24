@@ -5216,6 +5216,98 @@ void main() {
         expect(app.queue.autoplayEnabled, isTrue);
         expect(tester.takeException(), isNull);
       }
+
+      // Advancing into the Autoplay section (via next / jumpTo / gapless) MUST
+      // promote the newly active track above Autoplay + mood chips automatically
+      // without needing to switch mood chips.
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.runAsync(() async {
+        await app.queue.startRadio(
+          const Track(
+            videoId: 'np_ytm_1',
+            title: 'Execution Clap',
+            artists: [ArtistRef(name: 'TRAP CHICK')],
+            duration: Duration(minutes: 3, seconds: 14),
+          ),
+          autoPlay: false,
+          prefetchedPage: const RadioPage(
+            tracks: [
+              Track(videoId: 'np_ytm_1', title: 'AIZO'),
+              Track(videoId: 'np_ytm_2', title: 'Underdog'),
+              Track(videoId: 'np_ytm_3', title: 'Into the Light'),
+              Track(videoId: 'np_ytm_4', title: 'KICK BACK'),
+            ],
+            chips: [
+              RadioMoodChip(
+                label: 'All',
+                playlistId: 'pl_all',
+                isSelected: true,
+              ),
+              RadioMoodChip(label: 'Deep cuts', playlistId: 'pl_deep'),
+            ],
+          ),
+        );
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.buildDarkTheme(app.palette.palette),
+          home: NowPlayingScreen(
+            appState: app,
+            strings: AppStrings.en,
+            onClose: () {},
+            initialTab: NowPlayingTab.upNext,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Advance to "Underdog" via next() without touching any mood chip.
+      await tester.runAsync(() => app.queue.next());
+      await tester.pumpAndSettle();
+      expect(app.queue.snapshot.currentIndex, 1);
+      expect(app.queue.snapshot.primaryCount, 2);
+      expect(app.queue.snapshot.currentItem?.track.title, 'Underdog');
+
+      final underdogRect = tester.getRect(
+        find.byKey(const ValueKey('ytm-np-current-track')),
+      );
+      final autoplayAfterNext = tester.getRect(
+        find.byKey(const ValueKey('ytm-np-autoplay-row')),
+      );
+      final chipAfterNext = tester.getRect(find.text('Deep cuts'));
+      expect(autoplayAfterNext.top, greaterThan(underdogRect.bottom - 1));
+      expect(autoplayAfterNext.bottom, lessThan(chipAfterNext.top + 1));
+
+      // Gapless advance to "Into the Light" also promotes it above Autoplay.
+      app.queue.advanceIndexForGapless();
+      await tester.pumpAndSettle();
+      expect(app.queue.snapshot.currentIndex, 2);
+      expect(app.queue.snapshot.primaryCount, 3);
+      expect(app.queue.snapshot.currentItem?.track.title, 'Into the Light');
+
+      final gaplessRect = tester.getRect(
+        find.byKey(const ValueKey('ytm-np-current-track')),
+      );
+      final autoplayAfterGapless = tester.getRect(
+        find.byKey(const ValueKey('ytm-np-autoplay-row')),
+      );
+      expect(autoplayAfterGapless.top, greaterThan(gaplessRect.bottom - 1));
+
+      // Shuffle -> jump into autoplay -> unshuffle must preserve zero duplicates.
+      await tester.runAsync(() async {
+        await app.queue.toggleShuffle();
+        await app.queue.next();
+        await app.queue.toggleShuffle();
+      });
+      await tester.pumpAndSettle();
+      final ids = app.queue.snapshot.items.map((i) => i.track.videoId).toList();
+      expect(ids.toSet().length, ids.length);
+      expect(
+        app.queue.snapshot.primaryCount,
+        greaterThan(app.queue.snapshot.currentIndex),
+      );
+      expect(tester.takeException(), isNull);
     },
   );
 

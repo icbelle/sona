@@ -128,6 +128,7 @@ final class QueueState extends ChangeNotifier {
         items: const [],
         currentIndex: -1,
         primaryCount: 0,
+        clearLyricsBrowseId: wasPlaying,
         clearRelatedFeed: wasPlaying,
         clearRelatedBrowseId: wasPlaying,
       );
@@ -160,17 +161,23 @@ final class QueueState extends ChangeNotifier {
         return;
       }
 
+      _promoteAutoplayThrough(nextTarget);
+      final promotedEffective = _effectiveItems();
       _snapshot = _snapshot.copyWith(
-        items: effective,
+        items: promotedEffective,
         currentIndex: nextTarget,
         primaryCount: _primaryItems.length,
+        clearLyricsBrowseId: true,
         clearRelatedFeed: true,
         clearRelatedBrowseId: true,
       );
       await _onQueueMutated?.call();
       notifyListeners();
       if (_onPlayQueueItem != null) {
-        await _onPlayQueueItem!(effective[nextTarget], explicitSkip: true);
+        await _onPlayQueueItem!(
+          promotedEffective[nextTarget],
+          explicitSkip: true,
+        );
       }
       _maybeAutoExtend();
       return;
@@ -183,6 +190,42 @@ final class QueueState extends ChangeNotifier {
     );
     await _onQueueMutated?.call();
     notifyListeners();
+  }
+
+  /// Promotes autoplay track(s) through [targetIndex] into `_primaryItems`
+  /// whenever playback moves into the Autoplay section so the active track
+  /// always stays above the Autoplay toggle and mood-filter chips.
+  void _promoteAutoplayThrough(int targetIndex) {
+    if (targetIndex < _primaryItems.length) {
+      return;
+    }
+    final autoIdx = targetIndex - _primaryItems.length;
+    if (autoIdx < 0 || autoIdx >= _autoplayItems.length) {
+      return;
+    }
+    final promoted = _autoplayItems
+        .take(autoIdx + 1)
+        .map((item) => item.copyWith(isAutoplay: false))
+        .toList(growable: false);
+    _primaryItems = List<QueueItem>.unmodifiable([
+      ..._primaryItems,
+      ...promoted,
+    ]);
+    _autoplayItems = List<QueueItem>.unmodifiable(
+      _autoplayItems.skip(autoIdx + 1),
+    );
+    if (_unshuffledPrimary != null && _unshuffledAutoplay != null) {
+      final promotedIds = promoted.map((item) => item.track.videoId).toSet();
+      _unshuffledPrimary = List<QueueItem>.unmodifiable([
+        ..._unshuffledPrimary!,
+        ...promoted,
+      ]);
+      _unshuffledAutoplay = List<QueueItem>.unmodifiable(
+        _unshuffledAutoplay!.where(
+          (item) => !promotedIds.contains(item.track.videoId),
+        ),
+      );
+    }
   }
 
   List<QueueItem> _effectiveItems({bool? autoplay}) {
@@ -219,6 +262,7 @@ final class QueueState extends ChangeNotifier {
       seedTrack: tracks.isNotEmpty ? tracks.first : null,
       hasMore: continuation != null && continuation.isNotEmpty,
       lyricsBrowseId: null,
+      lyricsBrowseVideoId: null,
       relatedBrowseId: null,
       relatedFeed: null,
       relatedLoading: false,
@@ -389,6 +433,7 @@ final class QueueState extends ChangeNotifier {
         seedTrack: activeSeed,
         hasMore: _continuation != null,
         lyricsBrowseId: page.lyricsBrowseId,
+        lyricsBrowseVideoId: page.lyricsBrowseId != null ? seed.videoId : null,
         relatedBrowseId: page.relatedBrowseId,
         relatedFeed: null,
         relatedLoading: false,
@@ -726,6 +771,9 @@ final class QueueState extends ChangeNotifier {
             selectedChip?.playlistId ?? _snapshot.activeChipPlaylistId,
         relatedBrowseId: page.relatedBrowseId ?? _snapshot.relatedBrowseId,
         lyricsBrowseId: page.lyricsBrowseId ?? _snapshot.lyricsBrowseId,
+        lyricsBrowseVideoId: page.lyricsBrowseId != null
+            ? seed.videoId
+            : _snapshot.lyricsBrowseVideoId,
       );
       await _onQueueMutated?.call();
       notifyListeners();
@@ -1061,12 +1109,20 @@ final class QueueState extends ChangeNotifier {
     final changedTrack =
         _snapshot.currentItem?.track.videoId !=
         _snapshot.items[index].track.videoId;
+    final enteredAutoplay = index >= _primaryItems.length;
+    if (enteredAutoplay) {
+      _promoteAutoplayThrough(index);
+    }
+    final updatedItems = enteredAutoplay ? _effectiveItems() : _snapshot.items;
     _snapshot = _snapshot.copyWith(
+      items: updatedItems,
       currentIndex: index,
+      primaryCount: _primaryItems.length,
+      clearLyricsBrowseId: changedTrack,
       clearRelatedFeed: changedTrack,
       clearRelatedBrowseId: changedTrack,
     );
-    final selected = _snapshot.items[index];
+    final selected = updatedItems[index];
     notifyListeners();
     _maybeAutoExtend();
 
@@ -1101,12 +1157,20 @@ final class QueueState extends ChangeNotifier {
     if (target < 0 || target >= _snapshot.items.length) {
       return null;
     }
+    final enteredAutoplay = target >= _primaryItems.length;
+    if (enteredAutoplay) {
+      _promoteAutoplayThrough(target);
+    }
+    final updatedItems = enteredAutoplay ? _effectiveItems() : _snapshot.items;
     _snapshot = _snapshot.copyWith(
+      items: updatedItems,
       currentIndex: target,
+      primaryCount: _primaryItems.length,
+      clearLyricsBrowseId: true,
       clearRelatedFeed: true,
       clearRelatedBrowseId: true,
     );
-    final item = _snapshot.items[target];
+    final item = updatedItems[target];
     _lastResult = CommandSuccess<QueueItem>(item);
     notifyListeners();
     _maybeAutoExtend();
@@ -1145,10 +1209,18 @@ final class QueueState extends ChangeNotifier {
       nextIndex = effective.length - 1;
     }
 
+    final removedCurrent = index == _snapshot.currentIndex;
+    if (removedCurrent && nextIndex >= 0 && nextIndex >= _primaryItems.length) {
+      _promoteAutoplayThrough(nextIndex);
+    }
+    final finalEffective = _effectiveItems();
     _snapshot = _snapshot.copyWith(
-      items: effective,
+      items: finalEffective,
       currentIndex: nextIndex,
       primaryCount: _primaryItems.length,
+      clearLyricsBrowseId: removedCurrent,
+      clearRelatedFeed: removedCurrent,
+      clearRelatedBrowseId: removedCurrent,
     );
     await _onQueueMutated?.call();
     const result = CommandSuccess<void>();

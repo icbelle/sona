@@ -728,6 +728,10 @@ final class AppStrings {
   String get discordRpcAppIdHint => 'e.g. 1234567890123456789';
   String get discordRpcAppIdSave => 'Save App ID';
   String get discordRpcAppIdSaved => 'Discord Application ID saved.';
+  String get discordRpcStatusConnected => 'Connected to Discord';
+  String get discordRpcStatusWaiting => 'Waiting for Discord';
+  String get discordRpcVisibilityHint =>
+      'In Discord, make sure your status is not Invisible and Activity Privacy sharing is enabled.';
   String get discordRpcUnconfiguredNote =>
       'No Discord Application ID is bundled in this build. Enter your own Application ID from the Discord Developer Portal to enable Rich Presence.';
 

@@ -243,6 +243,7 @@ final class QueueSnapshot {
     this.seedTrack,
     this.hasMore = false,
     this.lyricsBrowseId,
+    this.lyricsBrowseVideoId,
     this.relatedBrowseId,
     this.relatedFeed,
     this.relatedLoading = false,
@@ -264,6 +265,7 @@ final class QueueSnapshot {
   final Track? seedTrack;
   final bool hasMore;
   final String? lyricsBrowseId;
+  final String? lyricsBrowseVideoId;
   final String? relatedBrowseId;
   final HomeFeed? relatedFeed;
   final bool relatedLoading;
@@ -306,6 +308,7 @@ final class QueueSnapshot {
     bool clearSeed = false,
     bool? hasMore,
     String? lyricsBrowseId,
+    String? lyricsBrowseVideoId,
     bool clearLyricsBrowseId = false,
     String? relatedBrowseId,
     bool clearRelatedBrowseId = false,
@@ -332,6 +335,9 @@ final class QueueSnapshot {
       lyricsBrowseId: clearLyricsBrowseId
           ? null
           : (lyricsBrowseId ?? this.lyricsBrowseId),
+      lyricsBrowseVideoId: clearLyricsBrowseId
+          ? null
+          : (lyricsBrowseVideoId ?? this.lyricsBrowseVideoId),
       relatedBrowseId: clearRelatedBrowseId
           ? null
           : (relatedBrowseId ?? this.relatedBrowseId),

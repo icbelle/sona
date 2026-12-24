@@ -32,7 +32,8 @@ class DiscordIpcClient {
 
  private:
   void WorkerLoop();
-  bool EnsureConnected(const std::string& client_id);
+  bool EnsureConnected(const std::string& client_id,
+                       bool* out_newly_connected);
   void ClosePipeLocked(bool send_close_frame);
   bool WriteFrame(uint32_t opcode, const std::string& json_payload);
   bool ReadFrame(uint32_t* out_opcode, std::string* out_payload);

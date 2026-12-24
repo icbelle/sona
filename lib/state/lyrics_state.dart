@@ -160,9 +160,12 @@ final class LyricsState extends ChangeNotifier {
     _notify();
 
     try {
+      final queueSnap = _queue?.snapshot;
       final queueLyricsBrowseId =
-          _queue?.snapshot.currentItem?.track.videoId == track.videoId
-          ? _queue?.snapshot.lyricsBrowseId
+          queueSnap != null &&
+              queueSnap.currentItem?.track.videoId == track.videoId &&
+              queueSnap.lyricsBrowseVideoId == track.videoId
+          ? queueSnap.lyricsBrowseId
           : null;
       final doc = await service.fetchForTrack(
         track,

@@ -17,6 +17,7 @@ final class DiscordRpcState extends ChangeNotifier {
   DiscordRpcState({
     required this._transport,
     this.bundledAppId = kDiscordAppId,
+    this.syncDebounce = Duration.zero,
     DateTime Function()? now,
     int? processId,
   }) : _now = now ?? DateTime.now,
@@ -24,6 +25,7 @@ final class DiscordRpcState extends ChangeNotifier {
 
   final DiscordRpcTransport _transport;
   final String bundledAppId;
+  final Duration syncDebounce;
   final DateTime Function() _now;
   final int _processId;
 
@@ -33,7 +35,11 @@ final class DiscordRpcState extends ChangeNotifier {
   Duration _lastPosition = Duration.zero;
   Duration _lastDuration = Duration.zero;
   DateTime? _lastSentAt;
+  Duration? _lastSentPosition;
   String? _lastSentSignature;
+  bool _isConnected = false;
+  Timer? _syncTimer;
+  bool _pendingForceSync = false;
   int _nonceCounter = 0;
   bool _disposed = false;
 
@@ -46,17 +52,34 @@ final class DiscordRpcState extends ChangeNotifier {
       _settings.resolveApplicationId(bundledAppId: bundledAppId);
   bool get isConfigured => effectiveApplicationId.isNotEmpty;
   bool get hasBundledAppId => bundledAppId.trim().isNotEmpty;
+  bool get isConnected => _isConnected;
+
+  Future<bool> refreshConnectionStatus() async {
+    if (_disposed) return false;
+    final next = _settings.enabled && isConfigured
+        ? await _transport.isConnected()
+        : false;
+    if (!_disposed && next != _isConnected) {
+      _isConnected = next;
+      notifyListeners();
+    }
+    return _isConnected;
+  }
 
   void applySettings(DiscordRpcSettings next) {
     if (_disposed) return;
     final prevAppId = effectiveApplicationId;
     final wasEnabled = _settings.enabled;
     _settings = next;
-    notifyListeners();
+    _cancelPendingSync();
 
     final nextAppId = effectiveApplicationId;
     if (!next.enabled || nextAppId.isEmpty) {
       _lastSentSignature = null;
+      _lastSentAt = null;
+      _lastSentPosition = null;
+      _isConnected = false;
+      notifyListeners();
       if (wasEnabled && prevAppId.isNotEmpty) {
         unawaited(_clearAndDisconnect(prevAppId));
       } else {
@@ -65,6 +88,7 @@ final class DiscordRpcState extends ChangeNotifier {
       return;
     }
 
+    notifyListeners();
     // Re-push immediately with updated flags/App ID.
     _lastSentSignature = null;
     unawaited(_syncNow(force: true));
@@ -78,7 +102,6 @@ final class DiscordRpcState extends ChangeNotifier {
     if (_disposed) return;
     final prevTrackId = _lastTrack?.videoId;
     final prevPhase = _lastPhase;
-    final prevPos = _lastPosition;
     final prevDur = _lastDuration;
 
     _lastTrack = snapshot.track;
@@ -94,26 +117,61 @@ final class DiscordRpcState extends ChangeNotifier {
     final phaseChanged = prevPhase != snapshot.phase;
     final durChanged =
         snapshot.duration > Duration.zero && prevDur != snapshot.duration;
-    // Detect seeks (> 2.5s divergence from expected wall-clock elapsed).
+
+    // Detect real seeks (> 3.5s divergence from the position anchored at the
+    // last sent SET_ACTIVITY timestamp). Anchoring to _lastSentPosition instead
+    // of _lastPosition prevents non-seek transport notifications (such as mpv
+    // logs or audio device updates) from double-counting elapsed wall time.
     var seekDetected = forceSeekSync;
     if (!seekDetected &&
         !trackChanged &&
         snapshot.phase == PlaybackPhase.playing &&
-        _lastSentAt != null) {
+        _lastSentAt != null &&
+        _lastSentPosition != null &&
+        _lastSentSignature != null &&
+        _lastSentSignature != 'cleared') {
       final elapsedMs = _now().toUtc().difference(_lastSentAt!).inMilliseconds;
-      final expectedPosMs = prevPos.inMilliseconds + elapsedMs;
-      if ((snapshot.position.inMilliseconds - expectedPosMs).abs() > 2500) {
-        seekDetected = true;
+      if (elapsedMs >= 0) {
+        final expectedPosMs = _lastSentPosition!.inMilliseconds + elapsedMs;
+        if ((snapshot.position.inMilliseconds - expectedPosMs).abs() > 3500) {
+          seekDetected = true;
+        }
       }
     }
 
     if (trackChanged || phaseChanged || durChanged || seekDetected) {
-      unawaited(_syncNow(force: seekDetected || durChanged));
+      _scheduleSync(force: seekDetected || durChanged);
     }
   }
 
+  void _cancelPendingSync() {
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    _pendingForceSync = false;
+  }
+
+  void _scheduleSync({required bool force}) {
+    if (syncDebounce <= Duration.zero) {
+      unawaited(_syncNow(force: force));
+      return;
+    }
+    _pendingForceSync = _pendingForceSync || force;
+    _syncTimer?.cancel();
+    _syncTimer = Timer(syncDebounce, () {
+      _syncTimer = null;
+      final shouldForce = _pendingForceSync;
+      _pendingForceSync = false;
+      if (!_disposed) {
+        unawaited(_syncNow(force: shouldForce));
+      }
+    });
+  }
+
   Future<void> clearPresence() async {
+    _cancelPendingSync();
     _lastSentSignature = null;
+    _lastSentAt = null;
+    _lastSentPosition = null;
     final appId = effectiveApplicationId;
     if (appId.isEmpty) {
       await _transport.disconnect();
@@ -153,6 +211,19 @@ final class DiscordRpcState extends ChangeNotifier {
     final track = _lastTrack;
     final isPlaying = _lastPhase == PlaybackPhase.playing;
     final isPaused = _lastPhase == PlaybackPhase.paused;
+    final isTransitional =
+        _lastPhase == PlaybackPhase.buffering ||
+        _lastPhase == PlaybackPhase.resolving;
+
+    // Hold existing presence during brief track-switch resolution or mid-track
+    // buffering so Discord does not flicker blank or burn rate-limit quota.
+    if (track != null &&
+        isTransitional &&
+        _lastSentSignature != null &&
+        _lastSentSignature != 'cleared') {
+      return;
+    }
+
     final shouldShow =
         track != null && (isPlaying || (isPaused && _settings.showWhenPaused));
 
@@ -160,6 +231,7 @@ final class DiscordRpcState extends ChangeNotifier {
       if (_lastSentSignature != 'cleared' || force) {
         _lastSentSignature = 'cleared';
         _lastSentAt = _now().toUtc();
+        _lastSentPosition = null;
         final clearPayload = jsonEncode(
           buildDiscordClearActivityPayload(
             processId: _processId,
@@ -185,6 +257,7 @@ final class DiscordRpcState extends ChangeNotifier {
     final nowUtc = _now().toUtc();
     _lastSentSignature = signature;
     _lastSentAt = nowUtc;
+    _lastSentPosition = isPlaying ? _lastPosition : null;
     final payload = buildDiscordSetActivityPayload(
       processId: _processId,
       nonce: _nextNonce(),
@@ -200,6 +273,7 @@ final class DiscordRpcState extends ChangeNotifier {
       clientId: appId,
       payloadJson: jsonEncode(payload),
     );
+    await refreshConnectionStatus();
   }
 
   String _nextNonce() => 'sona-${++_nonceCounter}';
@@ -208,6 +282,7 @@ final class DiscordRpcState extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _cancelPendingSync();
     final appId = effectiveApplicationId;
     if (_settings.enabled && appId.isNotEmpty) {
       unawaited(_clearAndDisconnect(appId));

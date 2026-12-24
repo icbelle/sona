@@ -14,6 +14,7 @@ final class _FakeDiscordRpcTransport implements DiscordRpcTransport {
   final List<({String clientId, Map<String, dynamic> payload})> clears = [];
   int disconnectCalls = 0;
   int disposeCalls = 0;
+  bool connected = false;
 
   @override
   Future<void> updateActivity({
@@ -43,7 +44,7 @@ final class _FakeDiscordRpcTransport implements DiscordRpcTransport {
   }
 
   @override
-  Future<bool> isConnected() async => false;
+  Future<bool> isConnected() async => connected;
 
   @override
   Future<void> dispose() async {
@@ -141,11 +142,12 @@ void main() {
         (playing['args'] as Map<String, dynamic>)['activity']
             as Map<String, dynamic>;
     expect(act['type'], 2);
+    expect(act['status_display_type'], 2);
     expect(act['details'], 'Midnight City');
     expect(act['state'], 'M83');
     final ts = act['timestamps'] as Map<String, dynamic>;
-    expect(ts['start'], nowUtc.millisecondsSinceEpoch - 30000);
-    expect(ts['end'], nowUtc.millisecondsSinceEpoch - 30000 + 243000);
+    expect(ts['start'], (nowUtc.millisecondsSinceEpoch - 30000) ~/ 1000);
+    expect(ts['end'], (nowUtc.millisecondsSinceEpoch - 30000 + 243000) ~/ 1000);
     final assets = act['assets'] as Map<String, dynamic>;
     expect(
       assets['large_image'],
@@ -277,5 +279,118 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(transport.clears.length, greaterThanOrEqualTo(2));
     expect(transport.disconnectCalls, greaterThanOrEqualTo(1));
+  });
+
+  test('DiscordRpcState avoids false seek spam, holds presence during buffering, coalesces bursts, and tracks connection status', () async {
+    var fakeNow = DateTime.utc(2026, 12, 24, 8, 0, 0);
+    final transport = _FakeDiscordRpcTransport()..connected = true;
+    final state = DiscordRpcState(
+      transport: transport,
+      bundledAppId: '1585314098680438999',
+      now: () => fakeNow,
+      processId: 2222,
+    );
+    addTearDown(state.dispose);
+
+    const track = Track(
+      videoId: 'G8poELjNExI',
+      title: 'One More Love Song',
+      artists: [ArtistRef(name: 'Mac DeMarco')],
+      duration: Duration(seconds: 242),
+    );
+
+    state.applySettings(const DiscordRpcSettings(enabled: true));
+    state.onPlaybackUpdated(
+      const PlaybackSnapshot(
+        phase: PlaybackPhase.playing,
+        track: track,
+        position: Duration(seconds: 0),
+        duration: Duration(seconds: 242),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(transport.updates, hasLength(1));
+    expect(state.isConnected, isTrue);
+
+    // Repeated transport ticks during normal playback (e.g. mpv logs) must NOT
+    // falsely trigger seekDetected and spam SET_ACTIVITY.
+    for (final sec in [10, 25, 42, 68, 95]) {
+      fakeNow = DateTime.utc(2026, 12, 24, 8, 0, sec);
+      state.onPlaybackUpdated(
+        PlaybackSnapshot(
+          phase: PlaybackPhase.playing,
+          track: track,
+          position: Duration(seconds: sec),
+          duration: const Duration(seconds: 242),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(transport.updates, hasLength(1));
+
+    // Brief mid-track buffering must hold the active presence instead of clearing.
+    final clearsBeforeBuffer = transport.clears.length;
+    state.onPlaybackUpdated(
+      const PlaybackSnapshot(
+        phase: PlaybackPhase.buffering,
+        track: track,
+        position: Duration(seconds: 95),
+        duration: Duration(seconds: 242),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(transport.clears.length, clearsBeforeBuffer);
+
+    // Real seek (>3.5s jump) refreshes timestamps once.
+    fakeNow = DateTime.utc(2026, 12, 24, 8, 1, 36);
+    state.onPlaybackUpdated(
+      const PlaybackSnapshot(
+        phase: PlaybackPhase.playing,
+        track: track,
+        position: Duration(seconds: 150),
+        duration: Duration(seconds: 242),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(transport.updates, hasLength(2));
+
+    // Debounced burst coalescing collapses rapid startup events into 1 write.
+    final debouncedTransport = _FakeDiscordRpcTransport()..connected = true;
+    final debounced = DiscordRpcState(
+      transport: debouncedTransport,
+      bundledAppId: '1585314098680438999',
+      syncDebounce: const Duration(milliseconds: 30),
+      now: () => fakeNow,
+      processId: 3333,
+    );
+    addTearDown(debounced.dispose);
+    debounced.applySettings(const DiscordRpcSettings(enabled: true));
+    await Future<void>.delayed(Duration.zero);
+    debouncedTransport.updates.clear();
+
+    debounced.onPlaybackUpdated(
+      const PlaybackSnapshot(phase: PlaybackPhase.resolving, track: track),
+    );
+    debounced.onPlaybackUpdated(
+      const PlaybackSnapshot(phase: PlaybackPhase.buffering, track: track),
+    );
+    debounced.onPlaybackUpdated(
+      const PlaybackSnapshot(
+        phase: PlaybackPhase.playing,
+        track: track,
+        position: Duration.zero,
+        duration: Duration(seconds: 242),
+      ),
+    );
+    debounced.onPlaybackUpdated(
+      const PlaybackSnapshot(
+        phase: PlaybackPhase.playing,
+        track: track,
+        position: Duration(milliseconds: 50),
+        duration: Duration(seconds: 242),
+      ),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(debouncedTransport.updates, hasLength(1));
   });
 }

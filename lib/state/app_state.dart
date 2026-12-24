@@ -418,6 +418,9 @@ final class AppState {
     late final void Function() playbackTrackHistoryListener;
     discordRpc = DiscordRpcState(
       transport: discordRpcTransport ?? const NoopDiscordRpcTransport(),
+      syncDebounce: discordRpcTransport == null
+          ? Duration.zero
+          : const Duration(milliseconds: 350),
       now: clock,
     );
     playbackTrackHistoryListener = () {

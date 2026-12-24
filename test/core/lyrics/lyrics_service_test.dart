@@ -8,12 +8,21 @@ import 'package:ytmusic_client/core/innertube/auth.dart';
 import 'package:ytmusic_client/core/innertube/innertube_client.dart';
 import 'package:ytmusic_client/core/innertube/lyrics_adapter.dart';
 import 'package:ytmusic_client/core/innertube/models/models.dart';
+import 'package:ytmusic_client/core/innertube/playback_reporter.dart';
+import 'package:ytmusic_client/core/innertube/player_adapter.dart';
+import 'package:ytmusic_client/core/innertube/radio_adapter.dart';
 import 'package:ytmusic_client/core/lyrics/lrc_parser.dart';
 import 'package:ytmusic_client/core/lyrics/lrclib_client.dart';
 import 'package:ytmusic_client/core/lyrics/lyrics_models.dart';
 import 'package:ytmusic_client/core/lyrics/lyrics_service.dart';
+import 'package:ytmusic_client/core/playback/queue_source.dart';
 import 'package:ytmusic_client/core/storage/app_database.dart';
 import 'package:ytmusic_client/core/storage/lyrics_cache_dao.dart';
+import 'package:ytmusic_client/state/lyrics_state.dart';
+import 'package:ytmusic_client/state/playback_state.dart';
+import 'package:ytmusic_client/state/queue_state.dart';
+
+import '../../helpers/fake_audio_engine.dart';
 
 void main() {
   group('LyricsService waterfall & SQLite cache', () {
@@ -430,6 +439,275 @@ void main() {
         ),
         'The End Of The World',
       );
+    });
+
+    test('extractAlternateTitles splits bilingual and Artist - Title headings without splitting English hyphens', () {
+      expect(
+        LrclibClient.extractAlternateTitles(
+          'マイナーピース (Anime Size) - Minor Piece (Anime Size)',
+          artistName: 'ZAQ',
+        ),
+        ['マイナーピース (Anime Size)', 'Minor Piece (Anime Size)'],
+      );
+      expect(
+        LrclibClient.extractAlternateTitles(
+          '夜に駆ける / Racing into the Night',
+          artistName: 'YOASOBI',
+        ),
+        ['夜に駆ける', 'Racing into the Night'],
+      );
+      expect(
+        LrclibClient.extractAlternateTitles(
+          'ZAQ - Minor Piece',
+          artistName: 'ZAQ',
+        ),
+        ['Minor Piece'],
+      );
+      expect(
+        LrclibClient.extractAlternateTitles(
+          'Self-Control',
+          artistName: 'Laura',
+        ),
+        isEmpty,
+      );
+      expect(
+        LrclibClient.extractAlternateTitles(
+          'Track Name - Instrumental',
+          artistName: 'Some Artist',
+        ),
+        isEmpty,
+      );
+    });
+
+    test('bilingual LRCLIB search matches synced JP/EN half and rejects >20s duration mismatch (Anime Size vs Full)', () async {
+      final seenQueries = <String>[];
+      final mockHttp = MockClient((req) async {
+        if (req.url.host != 'lrclib.net') {
+          return http.Response('{}', 404);
+        }
+        final trackParam = req.url.queryParameters['track_name'] ?? '';
+        seenQueries.add('${req.url.path}:$trackParam');
+        if (req.url.path == '/api/get') {
+          return http.Response('{"message":"Not Found"}', 404);
+        }
+        if (trackParam == 'マイナーピース') {
+          return http.Response(
+            jsonEncode([
+              {
+                'trackName': 'マイナーピース',
+                'artistName': 'ZAQ',
+                'duration': 190,
+                'syncedLyrics': '[00:00.83] Line one',
+                'plainLyrics': 'Line one',
+              },
+            ]),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (trackParam == 'Minor Piece (Anime Size)') {
+          return http.Response(
+            jsonEncode([
+              // Wrong-duration synced candidate (190s) must be rejected for 93s track.
+              {
+                'trackName': 'Minor Piece (Anime Size)',
+                'artistName': 'ZAQ',
+                'duration': 190,
+                'syncedLyrics': '[00:00.83] Wrong full cut',
+                'plainLyrics': 'Wrong full cut',
+              },
+              {
+                'trackName': 'Minor Piece (Anime Size)',
+                'artistName': 'ZAQ',
+                'duration': 92,
+                'syncedLyrics': null,
+                'plainLyrics': 'Correct anime size plain lyrics',
+              },
+            ]),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response('[]', 200);
+      });
+      addTearDown(mockHttp.close);
+
+      final client = LrclibClient(httpClient: mockHttp);
+
+      // Full bilingual title finds synced JP entry.
+      final fullHit = await client.fetchLyrics(
+        trackName: 'マイナーピース - Minor Piece',
+        artistName: 'ZAQ',
+        duration: const Duration(seconds: 190),
+      );
+      expect(fullHit, isNotNull);
+      expect(fullHit!.hasSynced, isTrue);
+      expect(fullHit.syncedLyrics, contains('Line one'));
+
+      // Anime Size (93s) splits bilingual title, rejects 190s synced mismatch,
+      // and returns the matching 92s plain lyrics.
+      final animeHit = await client.fetchLyrics(
+        trackName: 'マイナーピース (Anime Size) - Minor Piece (Anime Size)',
+        artistName: 'ZAQ',
+        duration: const Duration(seconds: 93),
+      );
+      expect(animeHit, isNotNull);
+      expect(animeHit!.hasSynced, isFalse);
+      expect(animeHit.plainLyrics, 'Correct anime size plain lyrics');
+      expect(seenQueries, contains('/api/search:Minor Piece (Anime Size)'));
+    });
+
+    test('QueueState clears lyricsBrowseId on skip and gapless advance so LyricsState never caches previous track lyrics', () async {
+      final db = await AppDatabase.openInMemory();
+      addTearDown(db.close);
+      final cacheDao = LyricsCacheDao(db);
+
+      final browsedLyricsIds = <String>[];
+      final mockHttp = MockClient((req) async {
+        if (req.url.host == 'lrclib.net') {
+          return http.Response('[]', 200);
+        }
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        if (req.url.path.endsWith('/next')) {
+          final vid = body['videoId'] as String?;
+          final mply = vid == 'track_b' ? 'MPLY_TRACK_B' : 'MPLY_TRACK_A';
+          return http.Response(
+            jsonEncode({
+              'contents': {
+                'singleColumnMusicWatchNextResultsRenderer': {
+                  'tabbedRenderer': {
+                    'watchNextTabbedResultsRenderer': {
+                      'tabs': [
+                        {
+                          'tabRenderer': {
+                            'endpoint': {
+                              'browseEndpoint': {'browseId': mply},
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/browse')) {
+          final browseId = body['browseId'] as String;
+          browsedLyricsIds.add(browseId);
+          final text = browseId == 'MPLY_TRACK_B'
+              ? 'Lyrics belonging to Track B'
+              : 'Lyrics belonging to Track A';
+          return http.Response(
+            jsonEncode({
+              'contents': {
+                'sectionListRenderer': {
+                  'contents': [
+                    {
+                      'musicDescriptionShelfRenderer': {
+                        'description': {
+                          'runs': [
+                            {'text': text},
+                          ],
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      addTearDown(mockHttp.close);
+
+      final innerTube = InnerTubeClient(
+        httpClient: mockHttp,
+        config: AppConfig(maxRetries: 0, bootstrapVisitorData: false),
+        auth: SapisidHashAuth(store: InMemoryCredentialStore()),
+        credentialStore: InMemoryCredentialStore(),
+      );
+      final queue = QueueState(radioAdapter: RadioAdapter(innerTube));
+      const trackA = Track(
+        videoId: 'track_a',
+        title: 'Dance In The Game',
+        artists: [ArtistRef(name: 'ZAQ')],
+      );
+      const trackB = Track(
+        videoId: 'track_b',
+        title: 'Minor Piece (Anime Size)',
+        artists: [ArtistRef(name: 'ZAQ')],
+      );
+
+      await queue.startRadio(
+        trackA,
+        autoPlay: false,
+        prefetchedPage: const RadioPage(
+          tracks: [trackA, trackB],
+          lyricsBrowseId: 'MPLY_TRACK_A',
+        ),
+      );
+      expect(queue.snapshot.lyricsBrowseId, 'MPLY_TRACK_A');
+      expect(queue.snapshot.lyricsBrowseVideoId, 'track_a');
+
+      // Advancing to Track B must clear Track A's lyricsBrowseId.
+      await queue.jumpTo(1);
+      expect(queue.snapshot.currentItem?.track.videoId, 'track_b');
+      expect(queue.snapshot.lyricsBrowseId, isNull);
+      expect(queue.snapshot.lyricsBrowseVideoId, isNull);
+
+      final lyricsService = LyricsService(
+        cacheDao: cacheDao,
+        lrclibClient: LrclibClient(httpClient: mockHttp),
+        innerTubeLyricsAdapter: LyricsAdapter(innerTube),
+      );
+      final credStore = InMemoryCredentialStore();
+      final auth = SapisidHashAuth(store: credStore);
+      final playback = PlaybackState(
+        engine: FakeAudioEngine(),
+        queueSource: QueueSource(playerAdapter: PlayerAdapter(innerTube)),
+        reporter: PlaybackReporter(
+          httpClient: mockHttp,
+          auth: auth,
+          config: AppConfig(),
+          isEnabled: () => false,
+        ),
+        config: AppConfig(),
+      );
+      addTearDown(playback.dispose);
+      final lyricsState = LyricsState();
+      addTearDown(lyricsState.dispose);
+      lyricsState.attach(
+        service: lyricsService,
+        playback: playback,
+        queue: queue,
+      );
+
+      await lyricsState.loadFor(trackB);
+      expect(browsedLyricsIds, ['MPLY_TRACK_B']);
+      expect(
+        lyricsState.snapshot.document?.plainLyrics,
+        'Lyrics belonging to Track B',
+      );
+
+      // Also verify advanceIndexForGapless clears lyricsBrowseId / lyricsBrowseVideoId.
+      await queue.startRadio(
+        trackA,
+        autoPlay: false,
+        prefetchedPage: const RadioPage(
+          tracks: [trackA, trackB],
+          lyricsBrowseId: 'MPLY_TRACK_A',
+        ),
+      );
+      expect(queue.snapshot.lyricsBrowseId, 'MPLY_TRACK_A');
+      queue.advanceIndexForGapless();
+      expect(queue.snapshot.currentItem?.track.videoId, 'track_b');
+      expect(queue.snapshot.lyricsBrowseId, isNull);
+      expect(queue.snapshot.lyricsBrowseVideoId, isNull);
     });
   });
 }

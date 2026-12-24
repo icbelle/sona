@@ -84,6 +84,7 @@ Map<String, dynamic> buildDiscordSetActivityPayload({
 
   final activity = <String, dynamic>{
     'type': 2, // Listening
+    'status_display_type': 2, // Show track title in member list status line
     'details': details,
     'state': state,
     'assets': assets,
@@ -95,10 +96,10 @@ Map<String, dynamic> buildDiscordSetActivityPayload({
     final durMs = duration.inMilliseconds > 0
         ? duration.inMilliseconds
         : track.duration.inMilliseconds;
-    final startMs = nowMs - posMs;
-    final timestamps = <String, dynamic>{'start': startMs};
+    final startSec = (nowMs - posMs) ~/ 1000;
+    final timestamps = <String, dynamic>{'start': startSec};
     if (durMs > 0) {
-      timestamps['end'] = startMs + durMs;
+      timestamps['end'] = (nowMs - posMs + durMs) ~/ 1000;
     }
     activity['timestamps'] = timestamps;
   }
