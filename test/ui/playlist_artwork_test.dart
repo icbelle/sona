@@ -488,6 +488,111 @@ void main() {
       expect(find.byIcon(SonaIcons.musicNote), findsNothing);
     },
   );
+
+  test('TrackArtwork.canonicalArtKey normalizes YouTube and Google CDN size variants', () {
+    expect(
+      TrackArtwork.canonicalArtKey(
+        'https://lh3.googleusercontent.com/cover=w120-h120-l90-rj',
+      ),
+      TrackArtwork.canonicalArtKey(
+        'https://lh3.googleusercontent.com/cover=w1080-h1080-l90-rj',
+      ),
+    );
+    expect(
+      TrackArtwork.canonicalArtKey(
+        'https://i.ytimg.com/vi/G7461Gf60ug/hqdefault.jpg',
+      ),
+      TrackArtwork.canonicalArtKey(
+        'https://i.ytimg.com/vi/G7461Gf60ug/maxresdefault.jpg',
+      ),
+    );
+    expect(
+      TrackArtwork.canonicalArtKey(
+        'https://i.ytimg.com/vi/G7461Gf60ug/hqdefault.jpg',
+      ),
+      isNot(
+        TrackArtwork.canonicalArtKey(
+          'https://i.ytimg.com/vi/OtherId1234/hqdefault.jpg',
+        ),
+      ),
+    );
+  });
+
+  testWidgets(
+    'Fresh large TrackArtwork immediately shows cached small cover on Frame 0 while HD loads with zero dark flash',
+    (tester) async {
+      TrackArtwork.clearResolvedCacheForTest();
+      addTearDown(TrackArtwork.clearResolvedCacheForTest);
+
+      final smallImage = await tester.runAsync(
+        () => createTestImage(width: 4, height: 4),
+      );
+      final hdImage = await tester.runAsync(
+        () => createTestImage(width: 12, height: 12),
+      );
+      addTearDown(() {
+        smallImage?.dispose();
+        hdImage?.dispose();
+      });
+      final hdGate = Completer<void>();
+
+      ImageProvider<Object> providerFor(String url) {
+        if (url.contains('w1080-h1080')) {
+          return _DeferredTestImageProvider(
+            keyId: url,
+            image: hdImage!,
+            gate: hdGate.future,
+          );
+        }
+        return _ImmediateTestImageProvider(keyId: url, image: smallImage!);
+      }
+
+      const rawCoverUrl =
+          'https://lh3.googleusercontent.com/shared_cover=w120-h120-l90-rj';
+
+      // 1. Small player bar renders the cover first, caching its decoded preview.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TrackArtwork(
+              key: const ValueKey('small_bar_art'),
+              url: rawCoverUrl,
+              size: 48,
+              imageProviderOverride: providerFor,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(RawImage), findsOneWidget);
+
+      // 2. Mount a brand-new large TrackArtwork (simulating opening NowPlayingScreen)
+      //    while its w1080-h1080 HD variant is still downloading: Frame 0 MUST show
+      //    the cached small preview immediately with ZERO dark placeholder flash!
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TrackArtwork(
+              key: const ValueKey('fresh_large_now_playing_art'),
+              url: rawCoverUrl,
+              size: 420,
+              imageProviderOverride: providerFor,
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(RawImage), findsOneWidget);
+      expect(find.byIcon(SonaIcons.musicNote), findsNothing);
+      expect(tester.widget<RawImage>(find.byType(RawImage)).image?.width, 4);
+
+      // 3. Once HD finishes downloading, upgrades seamlessly in-place to 12px HD.
+      hdGate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(RawImage), findsOneWidget);
+      expect(find.byIcon(SonaIcons.musicNote), findsNothing);
+      expect(tester.widget<RawImage>(find.byType(RawImage)).image?.width, 12);
+    },
+  );
 }
 
 final class _FailingTestImageProvider

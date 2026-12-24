@@ -323,6 +323,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
   static const Duration _firstFrameTimeout = Duration(seconds: 15);
   static const Duration _syncInterval = Duration(milliseconds: 350);
   static const Duration _coverFadeDuration = Duration(milliseconds: 180);
+  static const Duration _backgroundPrewarmDelay = Duration(milliseconds: 450);
   static const int _maxVideoRecoveryAttempts = 2;
   static const int _maxPreLockSeekAttempts = 2;
   static const int _maxMicroReleaseWaits = 5;
@@ -342,6 +343,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
   Timer? _recoveryTimer;
   Timer? _releaseTimer;
   Timer? _preLockSettleTimer;
+  Timer? _prewarmDelayTimer;
 
   Duration _videoPosition = Duration.zero;
   Duration _lastReportedAudioPos = Duration.zero;
@@ -357,10 +359,13 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
   int _preLockSeekAttempts = 0;
   int _microReleaseWaits = 0;
   int _lockGeneration = 0;
+  int _mediaOpenGeneration = 0;
   int _videoRecoveryAttempts = 0;
   DateTime _lastSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
   String? _errorMessage;
   String? _lastMpvDiagnostic;
+  String? _appliedUserAgent;
+  bool _playerStartedForCurrentUrl = false;
   bool _retryingStream = false;
   bool _disposed = false;
   bool _lastNotifiedReady = false;
@@ -400,7 +405,11 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
 
     if (_isRealFlutterBinding) {
       _syncTimer = Timer.periodic(_syncInterval, (_) => _runPeriodicSync());
-      unawaited(_initPlayer(widget.videoUrl, widget.httpHeaders));
+      _scheduleOrStartMedia(
+        widget.videoUrl,
+        widget.httpHeaders,
+        immediate: widget.isPresented,
+      );
     }
   }
 
@@ -417,17 +426,88 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
     }
     if (oldWidget.videoUrl != widget.videoUrl) {
       if (_isRealFlutterBinding) {
-        unawaited(_reopenUrl(widget.videoUrl, widget.httpHeaders));
+        _scheduleOrStartMedia(
+          widget.videoUrl,
+          widget.httpHeaders,
+          immediate: widget.isPresented,
+        );
       }
     } else if (!oldWidget.isPresented && widget.isPresented) {
       if (_isRealFlutterBinding) {
-        if (_hasBlockingError && !_retryingStream) {
+        if (!_playerStartedForCurrentUrl) {
+          _scheduleOrStartMedia(
+            widget.videoUrl,
+            widget.httpHeaders,
+            immediate: true,
+          );
+        } else if (_hasBlockingError && !_retryingStream) {
           // Self-heal once if background prewarming hit a transient error.
           unawaited(_handleUserRetry());
         } else if (_isVideoVisible) {
           _runPeriodicSync();
         }
       }
+    }
+  }
+
+  void _scheduleOrStartMedia(
+    String url,
+    Map<String, String> headers, {
+    required bool immediate,
+  }) {
+    _prewarmDelayTimer?.cancel();
+    _prewarmDelayTimer = null;
+    _timeoutTimer?.cancel();
+    _recoveryTimer?.cancel();
+    final openGen = ++_mediaOpenGeneration;
+    _playerStartedForCurrentUrl = false;
+
+    if (immediate) {
+      _playerStartedForCurrentUrl = true;
+      unawaited(_startOrReopenMedia(url, headers, openGen));
+      return;
+    }
+
+    // Hidden Song-mode prewarm: clear any stale frame/decoding from the previous
+    // track immediately, then wait briefly so rapid skips and Now Playing's open
+    // animation finish smoothly before allocating/reopening background video.
+    _lockGeneration++;
+    _cancelLockTimers();
+    _videoRecoveryAttempts = 0;
+    _firstFrameRendered = false;
+    _isSyncedLocked = false;
+    _awaitingPreLockSeek = false;
+    _preLockSeekAttempts = 0;
+    _videoBuffering = true;
+    _videoPosition = Duration.zero;
+    _videoWidth = 0;
+    _videoHeight = 0;
+    _currentRate = 1.0;
+    _errorMessage = null;
+    _lastMpvDiagnostic = null;
+    _notifyStatusCallbacks();
+    if (_player != null) {
+      unawaited(_player!.stop().catchError((_) {}));
+    }
+
+    _prewarmDelayTimer = Timer(_backgroundPrewarmDelay, () {
+      _prewarmDelayTimer = null;
+      if (_disposed || !mounted || openGen != _mediaOpenGeneration) return;
+      _playerStartedForCurrentUrl = true;
+      unawaited(_startOrReopenMedia(url, headers, openGen));
+    });
+  }
+
+  Future<void> _startOrReopenMedia(
+    String url,
+    Map<String, String> headers,
+    int openGen,
+  ) async {
+    if (_disposed || !mounted || openGen != _mediaOpenGeneration) return;
+    if (_player == null) {
+      await _initPlayer(url, headers, openGen);
+    } else {
+      await _reopenUrl(url, headers, openGen);
     }
   }
 
@@ -711,47 +791,77 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
     return clean;
   }
 
-  Future<void> _configureNativePlayer(
-    mk.Player player,
-    Map<String, String> cleanHeaders,
+  Future<void> _setPropertyAsync(
+    mk.NativePlayer platform,
+    String key,
+    String value,
   ) async {
-    final platform = player.platform;
-    if (platform is! mk.NativePlayer) return;
-    await platform.setProperty('tls-verify', 'no');
-    await platform.setProperty('aid', 'no');
-    await platform.setProperty('ytdl', 'no');
-
-    // Empirically verified on bundled Windows libmpv-2.dll:
-    // hwdec=no + multi-threaded CPU decode avoids d3d11va-copy GPU->CPU readback
-    // stalls while keeping ANGLE D3D11 shared-texture presentation smooth (0 drops).
-    await platform.setProperty('hwdec', 'no');
-    await platform.setProperty('vd-lavc-threads', '0');
-
-    // Balanced non-bursty HLS buffers so video does not saturate bandwidth or starve
-    // primary audio; keep-open=yes prevents unloading texture / snapping to 0:00 on hiccup.
-    // NOTE: Do NOT set multiple_requests=1 or reconnect_streamed=1 on HLS — empirically
-    // verified to cause FFmpeg byte-0 reconnect loops & Invalid video timestamp stalls.
-    await platform.setProperty('cache', 'yes');
-    await platform.setProperty('cache-secs', '12');
-    await platform.setProperty('demuxer-readahead-secs', '12');
-    await platform.setProperty('demuxer-max-bytes', '32MiB');
-    await platform.setProperty('demuxer-max-back-bytes', '8MiB');
-    await platform.setProperty('demuxer-thread', 'yes');
-    await platform.setProperty('keep-open', 'yes');
-
-    // Exact frame seeks (`hr-seek=yes`) prevent 2-5s backwards keyframe snaps on mid-song switch & resync.
-    await platform.setProperty('hr-seek', 'yes');
-    await platform.setProperty('framedrop', 'vo');
-    await platform.setProperty('untimed', 'no');
-    await platform.setProperty('video-latency-hacks', 'no');
-
-    final ua = cleanHeaders['User-Agent'] ?? cleanHeaders['user-agent'];
-    if (ua != null && ua.isNotEmpty) {
-      await platform.setProperty('user-agent', ua);
+    if (_disposed) return;
+    // Prefer non-blocking `mpv_command_async` (`set`) over `setProperty`
+    // (synchronous `mpv_set_property_string`) so UI animations stay fluid.
+    try {
+      await platform.command(['set', key, value]);
+    } catch (_) {
+      await platform.setProperty(key, value);
     }
   }
 
-  Future<void> _initPlayer(String url, Map<String, String> headers) async {
+  Future<void> _configureNativePlayer(
+    mk.Player player,
+    Map<String, String> cleanHeaders, {
+    required bool initialSetup,
+  }) async {
+    final platform = player.platform;
+    if (platform is! mk.NativePlayer) return;
+
+    final ua = cleanHeaders['User-Agent'] ?? cleanHeaders['user-agent'];
+    if (!initialSetup) {
+      if (ua != null && ua.isNotEmpty && ua != _appliedUserAgent) {
+        _appliedUserAgent = ua;
+        await _setPropertyAsync(platform, 'user-agent', ua);
+      }
+      return;
+    }
+
+    // Empirically verified on bundled Windows libmpv-2.dll:
+    // hwdec=no + capped 2-thread CPU decode avoids d3d11va-copy GPU->CPU
+    // readback stalls while preventing background video prewarming from
+    // saturating all CPU cores during track switches.
+    await Future.wait<void>([
+      _setPropertyAsync(platform, 'tls-verify', 'no'),
+      _setPropertyAsync(platform, 'aid', 'no'),
+      _setPropertyAsync(platform, 'ytdl', 'no'),
+      _setPropertyAsync(platform, 'hwdec', 'no'),
+      _setPropertyAsync(platform, 'vd-lavc-threads', '2'),
+      // Balanced non-bursty HLS buffers so video does not saturate bandwidth or
+      // starve primary audio; keep-open=yes prevents unloading texture on hiccup.
+      // NOTE: Do NOT set multiple_requests=1 or reconnect_streamed=1 on HLS.
+      _setPropertyAsync(platform, 'cache', 'yes'),
+      _setPropertyAsync(platform, 'cache-secs', '12'),
+      _setPropertyAsync(platform, 'demuxer-readahead-secs', '12'),
+      _setPropertyAsync(platform, 'demuxer-max-bytes', '32MiB'),
+      _setPropertyAsync(platform, 'demuxer-max-back-bytes', '8MiB'),
+      _setPropertyAsync(platform, 'demuxer-thread', 'yes'),
+      _setPropertyAsync(platform, 'keep-open', 'yes'),
+      // Exact frame seeks (`hr-seek=yes`) prevent 2-5s backwards keyframe snaps.
+      _setPropertyAsync(platform, 'hr-seek', 'yes'),
+      _setPropertyAsync(platform, 'framedrop', 'vo'),
+      _setPropertyAsync(platform, 'untimed', 'no'),
+      _setPropertyAsync(platform, 'video-latency-hacks', 'no'),
+      if (ua != null && ua.isNotEmpty) ...[
+        () async {
+          _appliedUserAgent = ua;
+          await _setPropertyAsync(platform, 'user-agent', ua);
+        }(),
+      ],
+    ]);
+  }
+
+  Future<void> _initPlayer(
+    String url,
+    Map<String, String> headers,
+    int openGen,
+  ) async {
     try {
       final cleanHeaders = _sanitizeHeaders(headers);
       final player = mk.Player(
@@ -761,7 +871,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
           logLevel: mk.MPVLogLevel.warn,
         ),
       );
-      await _configureNativePlayer(player, cleanHeaders);
+      await _configureNativePlayer(player, cleanHeaders, initialSetup: true);
       await player.setVolume(0.0);
 
       // Attach VideoController BEFORE opening media and mount mk_video.Video
@@ -870,7 +980,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
 
       // Let Flutter mount the Video widget in the tree before opening media.
       await Future<void>.delayed(Duration.zero);
-      if (_disposed) return;
+      if (_disposed || openGen != _mediaOpenGeneration) return;
 
       unawaited(
         controller.waitUntilFirstFrameRendered
@@ -880,12 +990,14 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
 
       _armFirstFrameTimeout();
       await _openCurrentMedia(url, cleanHeaders);
-      if (!_disposed && (player.state.width ?? 0) > 0) {
+      if (!_disposed &&
+          openGen == _mediaOpenGeneration &&
+          (player.state.width ?? 0) > 0) {
         _markFirstFrameReady();
       }
     } catch (e) {
       debugPrint('[SyncedVideoViewport] init error: $e');
-      if (!_disposed && mounted) {
+      if (!_disposed && mounted && openGen == _mediaOpenGeneration) {
         _timeoutTimer?.cancel();
         setState(() => _errorMessage = e.toString());
         _notifyStatusCallbacks();
@@ -893,9 +1005,14 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
     }
   }
 
-  Future<void> _reopenUrl(String url, Map<String, String> headers) async {
+  Future<void> _reopenUrl(
+    String url,
+    Map<String, String> headers,
+    int openGen,
+  ) async {
+    if (_disposed || openGen != _mediaOpenGeneration) return;
     if (_player == null) {
-      await _initPlayer(url, headers);
+      await _initPlayer(url, headers, openGen);
       return;
     }
     final cleanHeaders = _sanitizeHeaders(headers);
@@ -926,11 +1043,14 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
     // Clear any retained last frame from keep-open=yes while keeping the warm
     // libmpv player and ANGLE VideoController alive across track changes.
     await _player!.stop().catchError((_) {});
-    if (_disposed) return;
-    await _configureNativePlayer(_player!, cleanHeaders);
+    if (_disposed || openGen != _mediaOpenGeneration) return;
+    await _configureNativePlayer(_player!, cleanHeaders, initialSetup: false);
+    if (_disposed || openGen != _mediaOpenGeneration) return;
     _armFirstFrameTimeout();
     await _openCurrentMedia(url, cleanHeaders);
-    if (!_disposed && (_player?.state.width ?? 0) > 0) {
+    if (!_disposed &&
+        openGen == _mediaOpenGeneration &&
+        (_player?.state.width ?? 0) > 0) {
       _markFirstFrameReady();
     }
   }
@@ -972,8 +1092,10 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
 
     final platform = player.platform;
     if (platform is mk.NativePlayer) {
-      await platform.setProperty('hr-seek', 'yes');
-      await platform.setProperty('start', startProp);
+      await Future.wait<void>([
+        _setPropertyAsync(platform, 'hr-seek', 'yes'),
+        _setPropertyAsync(platform, 'start', startProp),
+      ]);
     }
 
     // Strip User-Agent from per-media httpHeaders since _configureNativePlayer
@@ -1031,7 +1153,12 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
         }
       }
       if (_disposed || !mounted) return;
-      await _reopenUrl(widget.videoUrl, widget.httpHeaders);
+      _playerStartedForCurrentUrl = true;
+      await _startOrReopenMedia(
+        widget.videoUrl,
+        widget.httpHeaders,
+        ++_mediaOpenGeneration,
+      );
     } finally {
       _retryingStream = false;
     }
@@ -1193,6 +1320,8 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
   void dispose() {
     _disposed = true;
     _lockGeneration++;
+    _mediaOpenGeneration++;
+    _prewarmDelayTimer?.cancel();
     _timeoutTimer?.cancel();
     _syncTimer?.cancel();
     _recoveryTimer?.cancel();

@@ -254,6 +254,12 @@ abstract final class AppTheme {
 
   static const Duration accentDuration = Duration(milliseconds: 2000);
   static const Duration reducedAccentDuration = Duration(milliseconds: 250);
+
+  /// Instant root `MaterialApp` theme swap so track-change palette updates
+  /// never trigger a multi-second `AnimatedTheme` full-tree `ThemeData.lerp`
+  /// rebuild storm. Ambient shaders (`ShoreBackdrop` / `ResonanceBackdrop`)
+  /// still blend palette colors smoothly over [accentDuration] on the GPU.
+  static const Duration rootThemeAnimationDuration = Duration.zero;
   static const Curve accentCurve = Curves.easeInOutCubic;
 
   static Duration effectiveAccentDuration({required bool reducedMotion}) =>

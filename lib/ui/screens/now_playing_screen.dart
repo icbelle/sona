@@ -104,29 +104,7 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
       return;
     }
     _lastPrecachedNextCoverUrl = clean;
-    final candidates = TrackArtwork.imageCandidates(clean, 560);
-    if (candidates.isEmpty) return;
-    _precacheCoverCandidates(candidates, 0);
-  }
-
-  void _precacheCoverCandidates(List<String> candidates, int index) {
-    if (!mounted || index >= candidates.length) return;
-    var failed = false;
-    unawaited(
-      precacheImage(
-            TrackArtwork.providerForUrl(candidates[index]),
-            context,
-            onError: (_, _) {
-              failed = true;
-            },
-          )
-          .then((_) {
-            if (failed && mounted) {
-              _precacheCoverCandidates(candidates, index + 1);
-            }
-          })
-          .catchError((_) {}),
-    );
+    TrackArtwork.precacheCover(context, clean, edge: 560);
   }
 
   void _capturePlaybackStructure(PlaybackSnapshot pb) {

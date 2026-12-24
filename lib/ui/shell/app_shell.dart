@@ -188,6 +188,40 @@ final class _AppShellState extends State<AppShell>
     super.didChangeDependencies();
     _disableMotion = MediaQuery.disableAnimationsOf(context);
     _syncPlayerBar();
+    _precacheActiveCovers();
+  }
+
+  void _precacheActiveCovers() {
+    if (!mounted || WidgetsBinding.instance is! WidgetsFlutterBinding) return;
+    final currentTrack =
+        widget.appState.playback.snapshot.track ??
+        widget.appState.queue.snapshot.currentItem?.track;
+    final currentUrl = currentTrack != null
+        ? pickBestThumbnailUrl(
+            currentTrack.thumbnails,
+            videoId: currentTrack.videoId,
+          )?.trim()
+        : null;
+    if (currentUrl != null &&
+        currentUrl.isNotEmpty &&
+        currentUrl != _lastPrecachedCurrentCoverUrl) {
+      _lastPrecachedCurrentCoverUrl = currentUrl;
+      TrackArtwork.precacheCover(context, currentUrl, edge: 560);
+    }
+
+    final nextTrack = widget.appState.queue.peekNextTrackForPreload();
+    final nextUrl = nextTrack != null
+        ? pickBestThumbnailUrl(
+            nextTrack.thumbnails,
+            videoId: nextTrack.videoId,
+          )?.trim()
+        : null;
+    if (nextUrl != null &&
+        nextUrl.isNotEmpty &&
+        nextUrl != _lastPrecachedNextCoverUrl) {
+      _lastPrecachedNextCoverUrl = nextUrl;
+      TrackArtwork.precacheCover(context, nextUrl, edge: 560);
+    }
   }
 
   Widget _playerSlot(Widget child) => AnimatedBuilder(
@@ -246,6 +280,8 @@ final class _AppShellState extends State<AppShell>
   int _lastSeenPinEvent = 0;
   String? _lastHandledArtistFallback;
   DateTime? _lastSeenSyncAt;
+  String? _lastPrecachedCurrentCoverUrl;
+  String? _lastPrecachedNextCoverUrl;
 
   _NavTab get _activeTab => _history[_historyIndex].tab;
   bool get _canGoBack => _historyIndex > 0;
@@ -344,7 +380,7 @@ final class _AppShellState extends State<AppShell>
     _barProgress = _barController.drive(
       CurveTween(curve: Curves.easeInOutCubic),
     );
-    widget.appState.queue.addListener(_syncPlayerBar);
+    widget.appState.queue.addListener(_onQueueChanged);
     widget.appState.settings.addListener(_syncPlayerBar);
     _curtainCtrl = AnimationController(
       vsync: this,
@@ -432,7 +468,7 @@ final class _AppShellState extends State<AppShell>
     widget.appState.library.removeListener(_onLibraryChanged);
     widget.appState.sync.removeListener(_onSyncChanged);
     HardwareKeyboard.instance.removeHandler(_onGlobalKeyEvent);
-    widget.appState.queue.removeListener(_syncPlayerBar);
+    widget.appState.queue.removeListener(_onQueueChanged);
     widget.appState.settings.removeListener(_syncPlayerBar);
     _barController.dispose();
     _curtainCtrl.dispose();
@@ -463,9 +499,15 @@ final class _AppShellState extends State<AppShell>
     });
   }
 
+  void _onQueueChanged() {
+    _syncPlayerBar();
+    _precacheActiveCovers();
+  }
+
   Object? _lastShownFailure;
   void _onLocalPlayback() {
     _syncPlayerBar();
+    _precacheActiveCovers();
     final snap = widget.appState.playback.snapshot;
     final failure = snap.phase == PlaybackPhase.error ? snap.lastFailure : null;
     if (identical(_lastShownFailure, failure)) return;
@@ -3376,6 +3418,7 @@ final class _MobileMiniPlayer extends StatelessWidget {
                               : null,
                           size: 40,
                           borderRadius: 6,
+                          keepPreviousOnChange: true,
                         ),
                       ),
                       const SizedBox(width: 10),

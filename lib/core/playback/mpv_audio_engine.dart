@@ -176,6 +176,22 @@ final class MpvAudioEngine implements AudioEngine {
     _updateDevicesSnapshot(player.state.audioDevices);
   }
 
+  Future<void> _setPropertyAsync(
+    mk.NativePlayer platform,
+    String key,
+    String value,
+  ) async {
+    if (_disposed) return;
+    // Route through mpv_command_async (`set`) instead of NativePlayer.setProperty
+    // (synchronous mpv_set_property_string) so libmpv never stalls the UI thread
+    // while acquiring its core lock during stream open or track transitions.
+    try {
+      await platform.command(['set', key, value]);
+    } catch (_) {
+      await platform.setProperty(key, value);
+    }
+  }
+
   Future<void> _configureNativeProperties(mk.Player player) async {
     if (_disposed) return;
     final platform = player.platform;
@@ -183,7 +199,7 @@ final class MpvAudioEngine implements AudioEngine {
       Future<void> safeSet(String key, String value) async {
         if (_disposed) return;
         try {
-          await platform.setProperty(key, value);
+          await _setPropertyAsync(platform, key, value);
         } catch (e) {
           _recordLog('[mpv:warn/prop] setProperty($key) failed: $e');
         }
@@ -431,7 +447,7 @@ final class MpvAudioEngine implements AudioEngine {
     final platform = player.platform;
     if (httpHeaders == null || httpHeaders.isEmpty) {
       if (touchGlobalHttpHeaders && platform is mk.NativePlayer) {
-        await platform.setProperty('http-header-fields', '');
+        await _setPropertyAsync(platform, 'http-header-fields', '');
       }
       return null;
     }
@@ -453,13 +469,13 @@ final class MpvAudioEngine implements AudioEngine {
         userAgent != _currentUserAgent) {
       _currentUserAgent = userAgent;
       if (platform is mk.NativePlayer) {
-        await platform.setProperty('user-agent', userAgent);
+        await _setPropertyAsync(platform, 'user-agent', userAgent);
       }
     }
 
     if (filtered.isEmpty) {
       if (touchGlobalHttpHeaders && platform is mk.NativePlayer) {
-        await platform.setProperty('http-header-fields', '');
+        await _setPropertyAsync(platform, 'http-header-fields', '');
       }
       return null;
     }

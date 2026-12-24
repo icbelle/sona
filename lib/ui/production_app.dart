@@ -37,15 +37,12 @@ final class ProductionApp extends StatefulWidget {
 
 final class _ProductionAppState extends State<ProductionApp> {
   late TrackPalette _palette;
-  late bool _reducedMotion;
 
   @override
   void initState() {
     super.initState();
     _palette = widget.appState.palette.palette;
-    _reducedMotion = widget.appState.settings.reducedMotion;
     widget.appState.palette.addListener(_syncRootTheme);
-    widget.appState.settings.addListener(_syncRootTheme);
   }
 
   @override
@@ -53,31 +50,25 @@ final class _ProductionAppState extends State<ProductionApp> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.appState, widget.appState)) {
       oldWidget.appState.palette.removeListener(_syncRootTheme);
-      oldWidget.appState.settings.removeListener(_syncRootTheme);
       _palette = widget.appState.palette.palette;
-      _reducedMotion = widget.appState.settings.reducedMotion;
       widget.appState.palette.addListener(_syncRootTheme);
-      widget.appState.settings.addListener(_syncRootTheme);
     }
   }
 
   @override
   void dispose() {
     widget.appState.palette.removeListener(_syncRootTheme);
-    widget.appState.settings.removeListener(_syncRootTheme);
     super.dispose();
   }
 
   void _syncRootTheme() {
     if (!mounted) return;
     final nextPalette = widget.appState.palette.palette;
-    final nextReducedMotion = widget.appState.settings.reducedMotion;
-    if (nextPalette == _palette && nextReducedMotion == _reducedMotion) {
+    if (nextPalette == _palette) {
       return;
     }
     setState(() {
       _palette = nextPalette;
-      _reducedMotion = nextReducedMotion;
     });
   }
 
@@ -88,9 +79,7 @@ final class _ProductionAppState extends State<ProductionApp> {
       debugShowCheckedModeBanner: false,
       scrollBehavior: const DesktopFriendlyScrollBehavior(),
       theme: AppTheme.buildDarkTheme(_palette),
-      themeAnimationDuration: AppTheme.effectiveAccentDuration(
-        reducedMotion: _reducedMotion,
-      ),
+      themeAnimationDuration: AppTheme.rootThemeAnimationDuration,
       themeAnimationCurve: AppTheme.accentCurve,
       home: _ProductionSplashHost(
         appState: widget.appState,

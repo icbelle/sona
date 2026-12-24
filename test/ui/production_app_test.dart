@@ -635,7 +635,7 @@ void main() {
         tester
             .widget<MaterialApp>(find.byType(MaterialApp))
             .themeAnimationDuration,
-        AppTheme.accentDuration,
+        AppTheme.rootThemeAnimationDuration,
       );
 
       final expand = viewport.width >= 900
@@ -3233,7 +3233,17 @@ void main() {
         Color.lerp(extA.lightAccent, extB.lightAccent, 0.5),
       );
 
-      // 2. MaterialApp uses 2000ms normally and 250ms in reducedMotion
+      // 2. MaterialApp uses instant root theme swaps (Duration.zero) so palette
+      // updates never trigger a multi-second AnimatedTheme full-tree rebuild storm,
+      // while effectiveAccentDuration still drives GPU shader color transitions.
+      expect(
+        AppTheme.effectiveAccentDuration(reducedMotion: false),
+        const Duration(milliseconds: 2000),
+      );
+      expect(
+        AppTheme.effectiveAccentDuration(reducedMotion: true),
+        const Duration(milliseconds: 250),
+      );
       final appState = AppState(
         uiMode: UiMode.real,
         credentialStore: InMemoryCredentialStore(),
@@ -3252,13 +3262,13 @@ void main() {
       await tester.pumpAndSettle();
 
       var matApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
-      expect(matApp.themeAnimationDuration, const Duration(milliseconds: 2000));
+      expect(matApp.themeAnimationDuration, Duration.zero);
       expect(matApp.themeAnimationCurve, Curves.easeInOutCubic);
 
       await tester.runAsync(() => appState.settings.setReducedMotion(true));
       await tester.pumpAndSettle();
       matApp = tester.widget<MaterialApp>(find.byType(MaterialApp));
-      expect(matApp.themeAnimationDuration, const Duration(milliseconds: 250));
+      expect(matApp.themeAnimationDuration, Duration.zero);
 
       // 3. Mid-transition retargeting in ShoreBackdrop & ResonanceBackdrop
       addTearDown(ShoreBackdrop.resetPersistedStateForTest);
