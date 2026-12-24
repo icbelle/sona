@@ -4,6 +4,23 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-24
+
+### Added
+- **7-language localization**: full native UI translations for **Turkish, Spanish, German, Portuguese, French, and Russian** alongside English, selectable per profile in **Settings → General**, including 140+ YouTube Music shelf/mix titles, dynamic patterns (`Similar to …`, `Because you listened to …`, `My Mix N`), and localized plural track/song/video/episode counts (with 3-form Slavic plurals in Russian).
+- **On-demand Lyrics Translation (`Original`, `Both`, `Translated`)**: added a sleek leftward-morphing translate control next to the expanded `UP NEXT / LYRICS / RELATED` tab bar (and compact top bar on narrow windows) that appears only when the detected lyrics language differs from the active app language, translates synced and plain lyrics in a single batched request with 1-to-1 timestamp preservation, and caches translations locally in SQLite (`v5` schema) for instant offline reuse.
+- **Fully-downloaded playlist badges**: playlists whose tracks are all downloaded offline now display Sona's green checkmark badge in the sidebar, Library cards, and Playlist Detail header, updating live and persisting across restarts.
+- **Track menu Like & Dislike actions**: added YouTube Music-style thumbs Like and Dislike actions directly to the track context menu.
+
+### Improved
+- **Expanded `LYRICS` typography & open-space layout**: elevated synced lyrics to `22px` bold frameless active lines (`18px` dimmed inactive lines) with a slim `3px` palette accent rail, hidden persistent scrollbar, soft top/bottom edge fade, and bilingual translation layout in `Both` mode.
+- **Staggered sidebar `Lyrics preview` animation**: toggling `Lyrics preview` from the queue header now smoothly glides the `About the artist` card down with an overlapping header/body entrance and brisk single-motion collapse, detaching listeners completely when collapsed.
+- **Cleaner collapsed sidebar & translate control**: removed the duplicate Sona emblem below the menu button when the desktop sidebar is collapsed and removed the redundant hover tooltip from the morphing translate pill.
+
+### Fixed
+- **UI micro-freezes during settings, equalizer, and reorder interactions**: memoized `ThemeData` construction to eliminate root `AnimatedTheme` rebuild storms, switched `libmpv` equalizer updates to non-blocking async commands with latest-wins coalescing, enabled SQLite `PRAGMA synchronous = NORMAL` + single-key delta writes, and stabilized drag-reorder keys.
+- **Hardcoded English `tracks` counts in user playlist subtitles**: localized `track`/`tracks`, `video`/`videos`, and `episode`/`episodes` counts consistently across Library, sidebar, Playlist Detail, Save-to-Playlist picker, Artist pages, and Search suggestions.
+
 ## [1.1.3] - 2026-12-24
 
 ### Improved
