@@ -4,6 +4,18 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.2] - 2026-12-25
+
+### Improved
+- **Instant, stutter-free startup**: moved fast local state restoration and real offscreen GPU shader warm-up (`DawnIntro` + `ShoreBackdrop`) ahead of the first frame, mounted the preloaded app shell on Frame 1 with cached Home feed and all sidebar playlists ready immediately, synchronized the opening mirror wave to GPU `FrameTiming`, deferred `libmpv` and Windows SMTC initialization until first playback, and enabled sibling cover sharing across Home card sizes.
+- **Lower GPU usage at 100% native shader resolution**: added early-out branches to `ResonanceBackdrop` and `ShoreBackdrop`, isolated foreground shadows/artwork with `RepaintBoundary`, and paused hidden desktop workspace rendering while fullscreen Now Playing is open—cutting GPU load dramatically with zero visual quality loss.
+- **Broader UI responsiveness pass**: isolated download status notifications from progress ticks, converted playlist drag-reorder lists to virtualized slivers, deduplicated palette notifications, cached local profile avatar lookups, and paused off-screen timers/animations.
+
+### Fixed
+- **Clean-Windows & WinGet packaging compatibility**: bundled all 8 app-local MSVC C++ runtime DLLs (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, etc.) inside the Windows release package, statically linked helper executables (`SonaAudioMeter.exe`, `sona_updater.exe`) with `/MT` so they launch cleanly with exit code `0` on fresh Windows machines, added `/LOG=` / `--log=` logging support to the custom installer, and updated WinGet 1.9.0 manifest switches and `ProductCode`.
+- **VISIONOS HLS playback stalls and failures**: removed incompatible FFmpeg `reconnect_streamed` flags on HLS streams, selected a single best audio-only HLS variant playlist instead of passing 18-variant master manifests to `mpv`, and automatically deprioritized failing InnerTube clients on stream open errors or buffering stalls.
+- **Artist card silhouette flash & Settings reveal threshold**: retained the previous artist portrait across track changes in `QueueDrawer` until the next artist photo resolves, and lowered `FeedEntrance` overlap threshold so tall cards at the bottom of Settings animate in immediately without requiring scroll.
+
 ## [1.2.1] - 2026-12-25
 
 ### Improved
