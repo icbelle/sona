@@ -325,6 +325,12 @@ final class QueueSource {
     _inFlight.remove(videoId);
   }
 
+  /// Demotes [clientName] to the back of `PlayerAdapter`'s fallback chain when
+  /// its stream fails to open or stalls during playback.
+  void deprioritizeClient(String? clientName) {
+    _playerAdapter.deprioritizeClient(clientName);
+  }
+
   /// Clears only the currently staged next-track pointer while keeping unexpired
   /// in-memory stream URLs warm across queue edits and reorders.
   void clearStagedNext() {
@@ -370,7 +376,8 @@ final class QueueSource {
         lower.contains('certificate');
   }
 
-  /// Heuristic matching libmpv/FFmpeg HTTP expiry errors (403/410) for one-shot re-resolve.
+  /// Heuristic matching libmpv/FFmpeg HTTP expiry (403/410) or broken HLS/stream
+  /// open errors for one-shot re-resolve on a fallback client.
   ///
   /// Explicitly excludes TLS handshake errors so certificate failures do not trigger
   /// redundant `player` re-resolutions.
@@ -386,6 +393,9 @@ final class QueueSource {
         lower.contains('403 forbidden') ||
         lower.contains('410 gone') ||
         lower.contains('forbidden') ||
-        lower.contains('expired');
+        lower.contains('expired') ||
+        lower.contains('avformat_open_input() failed') ||
+        lower.contains('failed to open an initialization section') ||
+        lower.contains('error when loading first segment');
   }
 }

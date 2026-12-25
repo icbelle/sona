@@ -253,6 +253,7 @@ final class AppState {
         queueSource.clear();
         home.clearAccountFeed();
         library.clearUserLibrary();
+        unawaited(home.restoreCachedFeed(accountId: active?.id));
         unawaited(library.restorePinnedSidebarPlaylists(accountId: active?.id));
         appState._analyticsTracker?.onAccountChanged(active?.id);
         unawaited(analytics.syncSavedAccounts());
@@ -353,7 +354,11 @@ final class AppState {
       peekUpcomingTracks: queue.peekUpcomingTracksForWarm,
     );
 
-    home = HomeState(homeAdapter: homeAdapter, queueState: queue);
+    home = HomeState(
+      homeAdapter: homeAdapter,
+      queueState: queue,
+      settingsStore: effectiveSettingsStore,
+    );
     library = LibraryState(
       browseAdapter: browseAdapter,
       onTrackDisliked: (track) => queue.handleTrackDisliked(track.videoId),
@@ -530,6 +535,7 @@ final class AppState {
       injectedPaletteService: paletteService,
       lateSettingsStore: lateSettingsStore,
       legacySettingsFallbackStore: legacySettingsFallbackStore,
+      usesMpvEngine: engine is MpvAudioEngine,
       now: clock,
       playback: playback,
       queue: queue,
@@ -590,6 +596,7 @@ final class AppState {
     required this._injectedPaletteService,
     required this._lateSettingsStore,
     required this._legacySettingsFallbackStore,
+    required this._usesMpvEngine,
     required this._now,
     required this.playback,
     required this.queue,
@@ -634,6 +641,7 @@ final class AppState {
   final PaletteService? _injectedPaletteService;
   final _LateBoundSettingsStore? _lateSettingsStore;
   final SettingsStore? _legacySettingsFallbackStore;
+  final bool _usesMpvEngine;
   final DateTime Function() _now;
   final void Function() _homeRatingsListener;
   final void Function() _queueRatingsListener;
@@ -987,41 +995,93 @@ final class AppState {
 
     Future<void> runBackgroundWarmup() async {
       if (_disposed) return;
+
+      // Stage 1: Silently refresh live Home feed, sidebar playlists, and
+      // account profile now that DawnIntro has finished (cached data was
+      // already visible on Frame 0 so zero blank screens or mid-intro stalls),
+      // alongside lightweight local restores.
+      if (settings.accounts.isNotEmpty) {
+        unawaited(home.refresh(silent: true));
+      }
+      if (settings.authStatus.isAuthenticated) {
+        unawaited(library.refreshPlaylists(silent: true));
+        unawaited(settings.refreshAccountProfile());
+      }
       await Future.wait<void>([
-        db.closeInterruptedPlayEvents(now: _now()),
-        downloadDao.reconcileOnStartup(),
-        playback.initEngine(),
         search.restoreLocalHistory(),
         analytics.restoreArtistCache(),
         analytics.restoreAccountListening(),
         feedback.restore(),
-        scrobble.reloadActiveProfile(),
         updates.restore(),
+      ]);
+      if (_disposed) return;
+
+      // Yield briefly so the freshly revealed Home screen stays 100% responsive.
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      if (_disposed) return;
+
+      // Stage 2: Startup SQLite maintenance + local analytics/downloads summary.
+      await Future.wait<void>([
+        db.closeInterruptedPlayEvents(now: _now()),
+        downloadDao.reconcileOnStartup(),
+        scrobble.reloadActiveProfile(),
         sync.restore(),
       ]);
       if (_disposed) return;
       await Future.wait<void>([analytics.refresh(), downloads.refresh()]);
+      if (_disposed) return;
+
+      // Stage 3: Hydrate remaining remote library metadata gently one at a time.
+      if (settings.authStatus.isAuthenticated) {
+        await Future<void>.delayed(const Duration(milliseconds: 160));
+        if (_disposed) return;
+        await library.hydrateLikedTracks();
+        if (_disposed) return;
+        await Future<void>.delayed(const Duration(milliseconds: 140));
+        if (_disposed) return;
+        await library.refreshListeningHistory();
+        if (_disposed) return;
+      }
+
+      // Stage 4: Pre-map libmpv-2.dll completely off the UI thread via a
+      // background worker isolate (mpv_initialize itself stays lazy until
+      // first play or opening Audio Devices in Settings — zero startup freeze).
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      if (_disposed) return;
+      if (_usesMpvEngine) {
+        unawaited(MpvAudioEngine.prewarmNativeLibrary());
+      }
       if (!_disposed && sync.autoSyncEnabled && sync.isAuthenticated) {
         unawaited(sync.syncNow());
       }
     }
 
     if (deferBackgroundWarmup) {
-      await settings.restoreAll();
+      await settings.restoreAll(deferProfileRefresh: true);
       if (_disposed) return;
-      if (settings.authStatus.isAuthenticated) {
-        unawaited(library.refreshPlaylists());
-        unawaited(library.hydrateLikedTracks());
-        unawaited(library.refreshListeningHistory());
+      final activeAccountId = settings.activeAccount?.id;
+      // Restore cached Home feed + cached sidebar playlists from local SQLite
+      // in ~2ms so Frame 0 already shows Quick Access, Listen Again, and ALL
+      // sidebar playlists without firing mid-splash network/Isolate storms.
+      await Future.wait<void>([
+        home.restoreCachedFeed(accountId: activeAccountId),
+        library.restorePinnedSidebarPlaylists(
+          accountId: activeAccountId,
+          migrateLegacy: true,
+        ),
+      ]);
+      if (_disposed) return;
+      // On a brand-new install / first sign-in with no local Home cache yet,
+      // kickstart Home immediately so the user never waits for splash end.
+      if (settings.accounts.isNotEmpty &&
+          home.snapshot.feed == null &&
+          !home.snapshot.loading) {
+        unawaited(home.refresh());
       }
-      await library.restorePinnedSidebarPlaylists(
-        accountId: settings.activeAccount?.id,
-        migrateLegacy: true,
-      );
       _initialized = true;
-      // Trigger heavy background warm-up (libmpv, analytics aggregation, sync)
-      // right after the startup splash reveal completes so the animation stays
-      // completely uncontested; fall back after 3.5s if no splash host signals.
+      // Trigger live background sync right after the startup splash reveal
+      // completes so zero network JSON isolates or widget-tree storms stutter
+      // DawnIntro; fall back after 3.5s if no host signals.
       _pendingDeferredWarmup = runBackgroundWarmup;
       _deferredWarmupFallbackTimer?.cancel();
       _deferredWarmupFallbackTimer = Timer(
@@ -1044,6 +1104,7 @@ final class AppState {
       unawaited(library.refreshListeningHistory());
     }
     await Future.wait<void>([
+      home.restoreCachedFeed(accountId: settings.activeAccount?.id),
       library.restorePinnedSidebarPlaylists(
         accountId: settings.activeAccount?.id,
         migrateLegacy: true,
@@ -1127,7 +1188,11 @@ final class AppState {
     _bindDownloads = null;
     await playback.flushAnalytics(isShutdown: true);
     await _analyticsTracker?.dispose();
-    await settings.flushPendingPersistence();
+    await Future.wait<void>([
+      settings.flushPendingPersistence(),
+      home.flushPendingCache(),
+      library.flushPendingCaches(),
+    ]);
     if (_ownsHttpClient) {
       _httpClient.close();
     }

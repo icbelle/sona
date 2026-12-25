@@ -26,11 +26,30 @@ abstract interface class DownloadBatch implements Listenable {
   void dismissBatch();
 }
 
+final class _DownloadStatusNotifier extends ChangeNotifier {
+  void emit() => notifyListeners();
+}
+
 final class DownloadsState extends ChangeNotifier implements DownloadBatch {
   DownloadDao? _dao;
   DownloadManager? _manager;
   StreamSubscription<DownloadItem>? _sub;
+  final _DownloadStatusNotifier _statusChanges = _DownloadStatusNotifier();
   bool _disposed = false;
+
+  /// Emits only when a download's status/membership or batch state changes
+  /// (never on 200 ms byte-progress ticks). Screens that only show downloaded
+  /// badges or status icons should listen to [statusChanges] instead of this
+  /// notifier so active downloads never trigger broad UI rebuild storms.
+  Listenable get statusChanges => _statusChanges;
+
+  void _emit({required bool statusChanged}) {
+    if (_disposed) return;
+    notifyListeners();
+    if (statusChanged) {
+      _statusChanges.emit();
+    }
+  }
 
   Map<String, DownloadItem> _byVideoId = const {};
   List<DownloadItem> _items = const [];
@@ -77,7 +96,7 @@ final class DownloadsState extends ChangeNotifier implements DownloadBatch {
     _skipped.clear();
     _errors.clear();
     _paused = false;
-    if (!_disposed) notifyListeners();
+    _emit(statusChanged: true);
   }
 
   /// Enqueues a batch of YouTube Music tracks (e.g. a playlist or album) using
@@ -104,7 +123,7 @@ final class DownloadsState extends ChangeNotifier implements DownloadBatch {
       _active[id] = track;
       unawaited(_downloadOne(track));
     }
-    notifyListeners();
+    _emit(statusChanged: true);
   }
 
   Future<void> _downloadOne(Track track) async {
@@ -150,7 +169,7 @@ final class DownloadsState extends ChangeNotifier implements DownloadBatch {
     if (_paused || _canceling) return;
     _paused = true;
     _batchPauses.addAll(_active.keys);
-    notifyListeners();
+    _emit(statusChanged: true);
     await Future.wait([for (final id in _active.keys.toList()) pause(id)]);
   }
 
@@ -218,19 +237,23 @@ final class DownloadsState extends ChangeNotifier implements DownloadBatch {
     _manager = manager;
     _sub?.cancel();
     _sub = manager.updates.listen(_handleUpdate);
-    notifyListeners();
+    _emit(statusChanged: true);
   }
 
   void _handleUpdate(DownloadItem updated) {
     if (_disposed || updated.deviceId != _dao?.deviceId) return;
+    final previous = _byVideoId[updated.videoId];
+    final statusChanged = previous == null || previous.status != updated.status;
     final nextMap = Map<String, DownloadItem>.from(_byVideoId);
     nextMap[updated.videoId] = updated;
     _byVideoId = Map<String, DownloadItem>.unmodifiable(nextMap);
     final list = nextMap.values.toList()
       ..sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
     _items = List<DownloadItem>.unmodifiable(list);
-    _recomputeTotalBytesLocally();
-    notifyListeners();
+    if (statusChanged || updated.isCompleted) {
+      _recomputeTotalBytesLocally();
+    }
+    _emit(statusChanged: statusChanged);
   }
 
   void _recomputeTotalBytesLocally() {
@@ -267,14 +290,14 @@ final class DownloadsState extends ChangeNotifier implements DownloadBatch {
       _totalStorageBytes = totalBytes;
       final result = CommandSuccess<int>(list.length);
       _lastResult = result;
-      notifyListeners();
+      _emit(statusChanged: true);
       return result;
     } catch (e) {
       final result = CommandFailure(
         StorageFailure('Failed to read downloads: $e'),
       );
       _lastResult = result;
-      if (!_disposed) notifyListeners();
+      _emit(statusChanged: true);
       return result;
     }
   }
@@ -328,12 +351,12 @@ final class DownloadsState extends ChangeNotifier implements DownloadBatch {
       await manager.pause(videoId);
       const result = CommandSuccess<void>();
       _lastResult = result;
-      notifyListeners();
+      _emit(statusChanged: true);
       return result;
     } catch (e) {
       final result = CommandFailure(StorageFailure('Pause failed: $e'));
       _lastResult = result;
-      notifyListeners();
+      _emit(statusChanged: true);
       return result;
     }
   }
@@ -351,12 +374,12 @@ final class DownloadsState extends ChangeNotifier implements DownloadBatch {
       }
       const result = CommandSuccess<void>();
       _lastResult = result;
-      notifyListeners();
+      _emit(statusChanged: true);
       return result;
     } catch (e) {
       final result = CommandFailure(StorageFailure('Resume failed: $e'));
       _lastResult = result;
-      notifyListeners();
+      _emit(statusChanged: true);
       return result;
     }
   }
@@ -372,12 +395,12 @@ final class DownloadsState extends ChangeNotifier implements DownloadBatch {
       await manager.cancel(videoId);
       const result = CommandSuccess<void>();
       _lastResult = result;
-      notifyListeners();
+      _emit(statusChanged: true);
       return result;
     } catch (e) {
       final result = CommandFailure(StorageFailure('Cancel failed: $e'));
       _lastResult = result;
-      notifyListeners();
+      _emit(statusChanged: true);
       return result;
     }
   }
@@ -391,12 +414,12 @@ final class DownloadsState extends ChangeNotifier implements DownloadBatch {
       await manager.retry(videoId);
       const result = CommandSuccess<void>();
       _lastResult = result;
-      notifyListeners();
+      _emit(statusChanged: true);
       return result;
     } catch (e) {
       final result = CommandFailure(StorageFailure('Retry failed: $e'));
       _lastResult = result;
-      notifyListeners();
+      _emit(statusChanged: true);
       return result;
     }
   }
@@ -440,6 +463,7 @@ final class DownloadsState extends ChangeNotifier implements DownloadBatch {
   void dispose() {
     _disposed = true;
     _sub?.cancel();
+    _statusChanges.dispose();
     super.dispose();
   }
 }

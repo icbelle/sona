@@ -33,6 +33,7 @@ final class LibraryState extends ChangeNotifier {
   }
 
   static const String _pinnedSidebarKey = 'pinnedSidebarPlaylists';
+  static const String _cachedSidebarPlaylistsKey = 'cachedSidebarPlaylists';
   static const String _legacyPinOwnerKey = 'pinnedSidebarPlaylistsLegacyOwner';
   static const String _playlistTrackIdsKey = 'playlistTrackIdsCache';
 
@@ -41,6 +42,10 @@ final class LibraryState extends ChangeNotifier {
   String get _accountPinsKey => _sidebarAccountId == null
       ? _pinnedSidebarKey
       : '$_pinnedSidebarKey.$_sidebarAccountId';
+
+  String get _accountCachedPlaylistsKey => _sidebarAccountId == null
+      ? _cachedSidebarPlaylistsKey
+      : '$_cachedSidebarPlaylistsKey.$_sidebarAccountId';
 
   String get _accountPlaylistTrackIdsKey => _sidebarAccountId == null
       ? _playlistTrackIdsKey
@@ -98,6 +103,8 @@ final class LibraryState extends ChangeNotifier {
   bool writingPlaylist(String id) => _writingPlaylists.contains(id);
   final Map<String, List<String>> _playlistTrackIds = <String, List<String>>{};
   Future<void>? _trackIdsWriteChain;
+  Future<void>? _cachedPlaylistsWriteChain;
+  bool _hasPersistedCachedPlaylists = false;
   bool _playlistsLoading = false;
   AppFailure? _playlistsError;
   final List<PinnedSidebarPlaylist> _pinnedSidebarPlaylists = [];
@@ -369,6 +376,26 @@ final class LibraryState extends ChangeNotifier {
           }
         }
       }
+      if (_playlists.isEmpty && accountId != null && accountId.isNotEmpty) {
+        final rawCached = stored[_accountCachedPlaylistsKey];
+        if (rawCached is List) {
+          final restored = <LibraryPlaylist>[];
+          final seenCached = <String>{};
+          for (final entry in rawCached) {
+            if (entry is! Map) continue;
+            final pl = _decodeCachedPlaylist(entry);
+            if (pl == null) continue;
+            final key = _canonicalPlaylistKey(pl.browseId);
+            if (key.isNotEmpty && seenCached.add(key)) {
+              restored.add(pl);
+            }
+          }
+          if (restored.isNotEmpty) {
+            _playlists = List<LibraryPlaylist>.unmodifiable(restored);
+            _hasPersistedCachedPlaylists = true;
+          }
+        }
+      }
       _notify();
       if (migrating) {
         await store.writeAll({
@@ -379,6 +406,92 @@ final class LibraryState extends ChangeNotifier {
     } catch (_) {
       // Best-effort restore; never blocks startup.
     }
+  }
+
+  static Map<String, dynamic> _encodeCachedPlaylist(LibraryPlaylist pl) {
+    String? thumbUrl;
+    if (pl.thumbnails.isNotEmpty) {
+      final sorted = List<Thumbnail>.of(pl.thumbnails)
+        ..sort((a, b) => b.width.compareTo(a.width));
+      thumbUrl = sorted.first.url;
+    }
+    return {
+      'browseId': pl.browseId,
+      'title': pl.title,
+      'subtitle': pl.subtitle,
+      if (thumbUrl != null && thumbUrl.isNotEmpty) 'thumbnailUrl': thumbUrl,
+      if (pl.isEditable != null) 'isEditable': pl.isEditable,
+    };
+  }
+
+  static LibraryPlaylist? _decodeCachedPlaylist(Map raw) {
+    final browseId = raw['browseId']?.toString().trim() ?? '';
+    final title = raw['title']?.toString().trim() ?? '';
+    if (browseId.isEmpty || title.isEmpty) return null;
+    final subtitle = raw['subtitle']?.toString() ?? '';
+    final thumbUrl = raw['thumbnailUrl']?.toString().trim() ?? '';
+    final isEditable = raw['isEditable'] is bool
+        ? raw['isEditable'] as bool
+        : null;
+    return LibraryPlaylist(
+      browseId: browseId,
+      title: title,
+      subtitle: subtitle,
+      thumbnails: thumbUrl.isNotEmpty
+          ? [Thumbnail(url: thumbUrl, width: 226, height: 226)]
+          : const [],
+      isEditable: isEditable,
+    );
+  }
+
+  Future<void> flushPendingCaches() async {
+    final writes = <Future<void>>[
+      ?_trackIdsWriteChain,
+      ?_cachedPlaylistsWriteChain,
+    ];
+    if (writes.isEmpty) return;
+    try {
+      await Future.wait<void>(writes);
+    } catch (_) {}
+  }
+
+  Future<void> _persistCachedSidebarPlaylists() {
+    final store = _settingsStore;
+    final accountId = _sidebarAccountId;
+    if (store == null || _disposed || accountId == null || accountId.isEmpty) {
+      return Future<void>.value();
+    }
+    if (_playlists.isEmpty && !_hasPersistedCachedPlaylists) {
+      return Future<void>.value();
+    }
+    _hasPersistedCachedPlaylists = _playlists.isNotEmpty;
+    final storageKey = _accountCachedPlaylistsKey;
+    final encoded = _playlists
+        .take(60)
+        .map(_encodeCachedPlaylist)
+        .toList(growable: false);
+    Future<void> write() async {
+      if (_disposed) return;
+      try {
+        await store.writeAll({storageKey: encoded});
+      } catch (_) {
+        // Best-effort offline sidebar cache.
+      }
+    }
+
+    final previous = _cachedPlaylistsWriteChain;
+    late final Future<void> next;
+    next =
+        (previous == null
+                ? write()
+                : previous.catchError((_) {}).then((_) => write()))
+            .whenComplete(() {
+              if (identical(_cachedPlaylistsWriteChain, next)) {
+                _cachedPlaylistsWriteChain = null;
+              }
+            });
+    _cachedPlaylistsWriteChain = next;
+    return next;
   }
 
   /// Toggles whether [playlist] is pinned to the left sidebar.
@@ -713,11 +826,14 @@ final class LibraryState extends ChangeNotifier {
     }
   }
 
-  Future<CommandResult> refreshPlaylists() async {
+  Future<CommandResult> refreshPlaylists({bool silent = false}) async {
     if (_disposed) return const CommandSuccess<void>();
+    final hadCached = _playlists.isNotEmpty;
     _playlistsLoading = true;
     _playlistsError = null;
-    _notify();
+    if (!silent || !hadCached) {
+      _notify();
+    }
     final generation = _accountGeneration;
     try {
       final revision = _playlistRevision;
@@ -725,11 +841,19 @@ final class LibraryState extends ChangeNotifier {
       if (_disposed || generation != _accountGeneration) {
         return const CommandSuccess<void>();
       }
-      if (revision == _playlistRevision) _playlists = list;
+      final changed = !listEquals(_playlists, list);
+      if (revision == _playlistRevision) {
+        _playlists = list;
+      }
       _playlistsLoading = false;
       final res = CommandSuccess<List<LibraryPlaylist>>(list);
       _lastResult = res;
-      _notify();
+      if (!silent || !hadCached || changed) {
+        _notify();
+      }
+      if (revision == _playlistRevision && (changed || list.isNotEmpty)) {
+        await _persistCachedSidebarPlaylists();
+      }
       return res;
     } catch (e) {
       if (_disposed || generation != _accountGeneration) {
@@ -740,7 +864,9 @@ final class LibraryState extends ChangeNotifier {
       _playlistsError = failure;
       final res = CommandFailure(failure);
       _lastResult = res;
-      _notify();
+      if (!silent || !hadCached) {
+        _notify();
+      }
       return res;
     }
   }
@@ -897,6 +1023,7 @@ final class LibraryState extends ChangeNotifier {
       }
       _pinnedSidebarPlaylists.removeWhere((p) => p.playlistId == id);
       await _persistPinnedSidebarPlaylists();
+      unawaited(_persistCachedSidebarPlaylists());
       return true;
     } catch (_) {
       return false;
@@ -956,6 +1083,7 @@ final class LibraryState extends ChangeNotifier {
         }
       }
       _playlists = List.unmodifiable(_playlists.map(updated));
+      unawaited(_persistCachedSidebarPlaylists());
       if (_activePlaylist != null) _activePlaylist = updated(_activePlaylist!);
       final index = _pinnedSidebarPlaylists.indexWhere(
         (p) => p.playlistId == pl.playlistId,
@@ -1032,6 +1160,7 @@ final class LibraryState extends ChangeNotifier {
               !isPinnedToSidebar(p.browseId) && p.browseId != created.browseId,
         ),
       ]);
+      unawaited(_persistCachedSidebarPlaylists());
       final res = CommandSuccess<String>(playlistId);
       _lastResult = res;
       _notify();

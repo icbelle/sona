@@ -1,4 +1,5 @@
 cmake_minimum_required(VERSION 3.14)
+cmake_policy(VERSION 3.14...3.25)
 project(runner LANGUAGES CXX)
 
 # Define the application target. To change its name, change BINARY_NAME in the
@@ -28,12 +29,23 @@ add_executable(SonaAudioMeter WIN32 "audio_meter_main.cpp" "audio_energy.cpp")
 apply_standard_settings(SonaAudioMeter)
 target_compile_definitions(SonaAudioMeter PRIVATE "NOMINMAX")
 target_link_libraries(SonaAudioMeter PRIVATE "ole32.lib" "mmdevapi.lib")
+if(MSVC)
+  set_property(TARGET SonaAudioMeter PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 add_dependencies(${BINARY_NAME} SonaAudioMeter)
 
 add_executable(sona_updater WIN32 "sona_updater_main.cpp")
 apply_standard_settings(sona_updater)
 target_compile_definitions(sona_updater PRIVATE "NOMINMAX")
 target_link_libraries(sona_updater PRIVATE "bcrypt.lib" "advapi32.lib" "shell32.lib")
+if(MSVC)
+  # sona_updater.exe is copied to %TEMP% during fast-patch updates, outside the
+  # app directory where app-local VC++ runtime DLLs live. Static CRT keeps it
+  # completely dependency-free on fresh Windows machines.
+  set_property(TARGET sona_updater PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 add_dependencies(${BINARY_NAME} sona_updater)
 
 # Apply the standard set of build settings. This can be removed for applications

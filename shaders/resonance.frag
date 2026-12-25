@@ -31,9 +31,11 @@ float bell(float x) {
 // A pale leading edge, saturated shoulder and a wider, warmer interior.
 // Vary the grain most at the boundary where the light meets the dark surface.
 vec3 ribbon(float depth, float span, float grain) {
-  float edge = min(depth, span - depth);
   float front = smoothstep(-0.06, 0.058, depth + 0.047 * grain);
+  if (front <= 0.0001) return vec3(0.0);
   float back = smoothstep(-0.065, 0.065, span + 0.15 - depth + 0.048 * grain);
+  if (back <= 0.0001) return vec3(0.0);
+  float edge = min(depth, span - depth);
   float shoulder = smoothstep(0.033, 0.109, edge + 0.032 * grain);
   float heart = smoothstep(0.096, 0.157, edge + 0.016 * grain);
   vec3 rim = uDeepColor * 0.573;
@@ -41,11 +43,18 @@ vec3 ribbon(float depth, float span, float grain) {
   return mix(rim, light, shoulder) * (front * back);
 }
 
-vec3 arch(vec2 p, float phase, float grain, float falloff) {
+vec3 arch(vec2 p, float pointY, float phase, float grain) {
+  // Exchange the two fronts smoothly as the phase wraps, even mid-press.
+  float life = smoothstep(0.0, 0.108, phase) * (1.0 - smoothstep(0.625, 0.768, phase));
+  if (life <= 0.0001) return vec3(0.0);
+
   // Keep the eight-second orbit, with a new front every four seconds.
   float radius = 0.04 + 1.34 * pow(phase, 0.94);
   float drift = 0.029 * sin(phase * 6.2831853);
   float d = length(vec2((p.x - drift) * 0.685, p.y)) - radius;
+  // Both diffuse haze and ribbon are strictly zero outside [-0.72, 0.72].
+  if (d > 0.72 || d < -0.72) return vec3(0.0);
+
   float energy = smoothstep(0.235, 0.43, radius)
                  * (1.0 - smoothstep(0.45, 0.80, radius));
   float young = 1.0 - smoothstep(0.22, 0.44, radius);
@@ -62,8 +71,10 @@ vec3 arch(vec2 p, float phase, float grain, float falloff) {
   diffuse *= min(1.0, haze * (1.14 + grain * 0.56 * (1.0 - inner)))
              * (1.0 + grain * 0.10 * (1.0 - inner));
 
-  // Exchange the two fronts smoothly as the phase wraps, even mid-press.
-  float life = smoothstep(0.0, 0.108, phase) * (1.0 - smoothstep(0.625, 0.768, phase));
+  if (energy <= 0.0001 || d > 0.35) {
+    return diffuse * life;
+  }
+  float falloff = 1.0 - 0.245 * pow(abs(pointY * 2.0 - 1.0), 2.15);
   vec3 bright = ribbon(0.239 - d, 0.506 + 0.07 * p.x, grain);
   return mix(diffuse, bright * falloff, energy) * life;
 }
@@ -73,17 +84,19 @@ void main() {
   vec2 uv = pixel / uResolution;
   float aspect = clamp(uResolution.x / max(1.0, uResolution.y), 1.0, 2.3);
   vec2 metric = vec2(aspect, 1.0);
-  vec2 delta = (uv - uCursor) * metric;
-  float hover = uHover * exp(-14.0 * dot(delta, delta));
-  vec2 point = uv - (delta * 0.13 / metric + uCursorDrag * 0.8) * hover;
+  float hover = 0.0;
+  vec2 point = uv;
+  if (uHover > 0.0001) {
+    vec2 delta = (uv - uCursor) * metric;
+    hover = uHover * exp(-14.0 * dot(delta, delta));
+    point = uv - (delta * 0.13 / metric + uCursorDrag * 0.8) * hover;
+  }
   vec2 p = vec2((point.x - 0.5) * aspect, 1.12 - point.y);
 
   float grain = grainAt(floor(pixel));
   float cycle = fract(uTime * 0.125);
-  float fade = pow(abs(point.y * 2.0 - 1.0), 2.15);
-  float falloff = 1.0 - 0.245 * fade;
-  vec3 light = arch(p, cycle, grain, falloff) +
-               arch(p, fract(cycle + 0.5), grain, falloff);
+  vec3 light = arch(p, point.y, cycle, grain) +
+               arch(p, point.y, fract(cycle + 0.5), grain);
 
   // Audio changes the clock in Dart. It never displaces a surface or the grain.
   float atmosphere = smoothstep(0.0, 0.95, 0.5 + 0.5 * cos(6.2831853 * (cycle * 2.0 - 0.54)));

@@ -404,12 +404,26 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
     widget.playbackState.addListener(_onPlaybackStateChanged);
 
     if (_isRealFlutterBinding) {
-      _syncTimer = Timer.periodic(_syncInterval, (_) => _runPeriodicSync());
+      _syncPeriodicTimer();
       _scheduleOrStartMedia(
         widget.videoUrl,
         widget.httpHeaders,
         immediate: widget.isPresented,
       );
+    }
+  }
+
+  void _syncPeriodicTimer() {
+    if (!_isRealFlutterBinding || _disposed) return;
+    final isPlaying =
+        widget.playbackState.snapshot.phase == PlaybackPhase.playing;
+    final needsTimer =
+        _playerStartedForCurrentUrl && (isPlaying || !_isSyncedLocked);
+    if (needsTimer) {
+      _syncTimer ??= Timer.periodic(_syncInterval, (_) => _runPeriodicSync());
+    } else {
+      _syncTimer?.cancel();
+      _syncTimer = null;
     }
   }
 
@@ -464,6 +478,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
 
     if (immediate) {
       _playerStartedForCurrentUrl = true;
+      _syncPeriodicTimer();
       unawaited(_startOrReopenMedia(url, headers, openGen));
       return;
     }
@@ -486,6 +501,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
     _errorMessage = null;
     _lastMpvDiagnostic = null;
     _notifyStatusCallbacks();
+    _syncPeriodicTimer();
     if (_player != null) {
       unawaited(_player!.stop().catchError((_) {}));
     }
@@ -494,6 +510,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
       _prewarmDelayTimer = null;
       if (_disposed || !mounted || openGen != _mediaOpenGeneration) return;
       _playerStartedForCurrentUrl = true;
+      _syncPeriodicTimer();
       unawaited(_startOrReopenMedia(url, headers, openGen));
     });
   }
@@ -608,6 +625,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
     _lastRawAudioPosForScrub = widget.playbackState.snapshot.position;
     if (!_isSyncedLocked) {
       _isSyncedLocked = true;
+      _syncPeriodicTimer();
       _notifyStatusCallbacks();
       if (mounted) {
         setState(() {});
@@ -1225,6 +1243,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
     if (player == null || !_firstFrameRendered) return;
 
     final shouldPlay = pb.phase == PlaybackPhase.playing;
+    _syncPeriodicTimer();
 
     // Immediate seek-ahead handshake on explicit user scrub (> 1.5s sudden jump).
     if (prevRaw != null &&
@@ -1286,6 +1305,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
 
     final pb = widget.playbackState.snapshot;
     final shouldPlay = pb.phase == PlaybackPhase.playing;
+    _syncPeriodicTimer();
     if (!shouldPlay) {
       _setRateIfNeeded(player, 1.0);
       return;

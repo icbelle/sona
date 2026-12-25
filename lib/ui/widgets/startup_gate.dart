@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:ui' show FrameTiming;
 
 import 'package:ytmusic_client/ui/widgets/motion/feed_entrance.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,11 +11,18 @@ class StartupGate extends StatefulWidget {
     super.key,
     this.reducedMotion,
     required this.startup,
+    this.initialRoot,
     this.minimum = Duration.zero,
     this.onRevealComplete,
   });
   final bool Function()? reducedMotion;
   final Future<Widget> startup;
+
+  /// Optional already-initialized root widget built before `runApp()` so
+  /// Frame 1 mounts and rasterizes the real app shell immediately (while the
+  /// Win32 window is still hidden) without wasting a waiting `FutureBuilder`
+  /// frame.
+  final Widget? initialRoot;
   final Duration minimum;
   final VoidCallback? onRevealComplete;
   @override
@@ -29,66 +37,159 @@ class _Startup extends State<StartupGate> {
           Future<void>.delayed(widget.minimum),
         ]).then((results) => results.first as Widget);
 
+  bool get _usePreloadedRoot =>
+      widget.initialRoot != null && widget.minimum <= Duration.zero;
+
   bool shown = true;
   bool _visible = false;
   bool _rootPainted = false;
   bool _settleScheduled = false;
+  bool _timingListenerAttached = false;
+  Timer? _timingFallbackTimer;
 
-  void _scheduleRevealAfterFirstRootFrames() {
+  void _markRootSettled() {
+    _detachTimingWait();
+    if (!mounted || _rootPainted) return;
+    setState(() => _rootPainted = true);
+  }
+
+  void _onFirstFrameTiming(List<FrameTiming> timings) {
+    if (timings.isEmpty) return;
+    _detachTimingWait();
+    // Wait one extra vsync after Frame 1's GPU rasterization & Win32
+    // ShowWindow() / WM_ACTIVATE settle so DawnIntro's opening wave starts on
+    // a completely idle frame with zero initial jump.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _markRootSettled();
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _attachTimingWait() {
+    if (!mounted || _rootPainted || _timingListenerAttached) return;
+    _timingListenerAttached = true;
+    WidgetsBinding.instance.addTimingsCallback(_onFirstFrameTiming);
+    _timingFallbackTimer = Timer(
+      const Duration(milliseconds: 220),
+      _markRootSettled,
+    );
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _detachTimingWait() {
+    _timingFallbackTimer?.cancel();
+    _timingFallbackTimer = null;
+    if (_timingListenerAttached) {
+      _timingListenerAttached = false;
+      WidgetsBinding.instance.removeTimingsCallback(_onFirstFrameTiming);
+    }
+  }
+
+  @override
+  void dispose() {
+    _detachTimingWait();
+    super.dispose();
+  }
+
+  void _scheduleRevealAfterFirstRootFrame() {
     if (_settleScheduled || _rootPainted) return;
     _settleScheduled = true;
-    // Let the newly mounted ProductionApp complete its heavy first layout,
-    // font-atlas rasterization, and shader warm-up hidden behind the splash
-    // before driving the reveal animation so every reveal frame stays smooth.
+    // On live desktop runs, wait for the GPU raster thread's actual FrameTiming
+    // confirmation that the root frame (cold AppShell layout, Inter/Phosphor
+    // font atlas upload, and DawnIntro's clock=0 D3D11 bind) has finished
+    // rasterizing before starting DawnIntro's opening wave. This prevents the
+    // animation from freezing mid-wave at ~0.06 on half-open vertical slits.
+    if (WidgetsBinding.instance is WidgetsFlutterBinding) {
+      if (_usePreloadedRoot) {
+        // Frame 1 itself mounts `initialRoot`, so there is no earlier Frame 0
+        // timing to skip — listen immediately for Frame 1's GPU completion.
+        _attachTimingWait();
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _attachTimingWait();
+        });
+        WidgetsBinding.instance.scheduleFrame();
+      }
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_rootPainted) {
-          setState(() => _rootPainted = true);
-        }
-      });
+      _markRootSettled();
     });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  Widget _buildGate({
+    required Widget? root,
+    required bool startupDone,
+    required bool hasError,
+  }) {
+    if (startupDone && root != null && !_rootPainted) {
+      _scheduleRevealAfterFirstRootFrame();
+    }
+    final rootSettled = startupDone && (root == null || _rootPainted);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (root != null)
+          Visibility(
+            // Paint root once on Frame 1 (`!_rootPainted`) to warm fonts
+            // and layout, then skip painting while DawnIntro is 100% opaque
+            // (`!_visible && shown`) so incoming cover downloads never
+            // repaint AppShell behind the splash wave.
+            visible: !_rootPainted || _visible || !shown,
+            maintainState: true,
+            maintainAnimation: true,
+            maintainSize: true,
+            child: RepaintBoundary(
+              child: TickerMode(
+                enabled: _visible || !shown,
+                child: ContentRevealGate(
+                  ready: _visible || !shown,
+                  splashActive: shown,
+                  child: root,
+                ),
+              ),
+            ),
+          )
+        else
+          const ColoredBox(color: Color(0xff110e16)),
+        if (shown)
+          DawnIntro(
+            startAnimation: rootSettled,
+            isReady: rootSettled,
+            waitForStartup: true,
+            minShowcaseDuration: const Duration(milliseconds: 420),
+            revealDuration: const Duration(milliseconds: 1150),
+            reducedMotion: widget.reducedMotion?.call() ?? false,
+            onContentVisible: () => setState(() => _visible = true),
+            onFinished: () {
+              setState(() => shown = false);
+              widget.onRevealComplete?.call();
+            },
+          ),
+        if (hasError)
+          const Center(child: Icon(Icons.error_outline, color: Colors.white)),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) => Directionality(
     textDirection: TextDirection.ltr,
-    child: FutureBuilder<Widget>(
-      future: ready,
-      builder: (context, snapshot) {
-        final root = snapshot.data;
-        final startupDone = snapshot.connectionState == ConnectionState.done;
-        if (startupDone && root != null && !_rootPainted) {
-          _scheduleRevealAfterFirstRootFrames();
-        }
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            if (root != null)
-              ContentRevealGate(ready: _visible || !shown, child: root)
-            else
-              const ColoredBox(color: Color(0xff08080a)),
-            if (shown)
-              DawnIntro(
-                isReady: startupDone && (root == null || _rootPainted),
-                waitForStartup: true,
-                minShowcaseDuration: const Duration(milliseconds: 420),
-                revealDuration: const Duration(milliseconds: 1150),
-                reducedMotion: widget.reducedMotion?.call() ?? false,
-                onContentVisible: () => setState(() => _visible = true),
-                onFinished: () {
-                  setState(() => shown = false);
-                  widget.onRevealComplete?.call();
-                },
-              ),
-            if (snapshot.hasError)
-              const Center(
-                child: Icon(Icons.error_outline, color: Colors.white),
-              ),
-          ],
-        );
-      },
-    ),
+    child: _usePreloadedRoot
+        ? _buildGate(
+            root: widget.initialRoot,
+            startupDone: true,
+            hasError: false,
+          )
+        : FutureBuilder<Widget>(
+            future: ready,
+            builder: (context, snapshot) => _buildGate(
+              root: snapshot.data,
+              startupDone: snapshot.connectionState == ConnectionState.done,
+              hasError: snapshot.hasError,
+            ),
+          ),
   );
 }
 

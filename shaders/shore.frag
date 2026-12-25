@@ -55,12 +55,22 @@ float elevation(vec2 plane, float t, vec3 ripple) {
 // Increase sample spacing with distance. Interpolate the first crossing
 // so foreground crests occlude the water behind them.
 float intersectWater(vec3 eye, vec3 ray, float time, vec3 ripple) {
+  float maxElev = (1.17 + 0.66 * ripple.z) * (.65 * (1. + .35 * energy));
+  if (ray.y >= 0.0 && eye.y > maxElev) {
+    return clamp(eye.y / max(.05, -ray.y), 1.8, 22.);
+  }
   float travel = 1.2;
   float clearance = 1.;
   for (int sampleIndex = 0; sampleIndex < 20; sampleIndex++) {
     vec3 point = eye + travel*ray;
-    float gap = point.y - elevation(point.xz, time, ripple);
     float stride = .36 + .075*travel;
+    // Skip expensive wave elevation queries while both this sample and the
+    // following sample remain strictly above the highest possible crest.
+    if (point.y + stride * ray.y > maxElev && point.y > maxElev) {
+      travel += stride;
+      continue;
+    }
+    float gap = point.y - elevation(point.xz, time, ripple);
     if (gap < 0.) {
       float part = clearance / max(.0001,clearance-gap);
       return mix(travel-stride,travel,clamp(part,0.,1.));

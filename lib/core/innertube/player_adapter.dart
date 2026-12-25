@@ -141,6 +141,30 @@ final class PlayerAdapter {
   _videoProbeInFlight = {};
   String? _preferredClientName;
   int _preferredClientSessionRevision = -1;
+  final Map<String, DateTime> _deprioritizedClients = <String, DateTime>{};
+  static const Duration _clientDeprioritizeTtl = Duration(minutes: 5);
+
+  /// Moves [clientName] to the back of the fallback chain temporarily when its
+  /// resolved stream fails to open or stalls during playback, clearing it from
+  /// `_preferredClientName` so retries try a different InnerTube client first.
+  void deprioritizeClient(String? clientName) {
+    final clean = clientName?.trim();
+    if (clean == null || clean.isEmpty) return;
+    if (_preferredClientName == clean) {
+      _preferredClientName = null;
+    }
+    _deprioritizedClients[clean] = _now().toUtc().add(_clientDeprioritizeTtl);
+  }
+
+  bool _isClientDeprioritized(String clientName, DateTime nowUtc) {
+    final until = _deprioritizedClients[clientName];
+    if (until == null) return false;
+    if (!nowUtc.isBefore(until)) {
+      _deprioritizedClients.remove(clientName);
+      return false;
+    }
+    return true;
+  }
 
   void invalidateVideoCache(String videoId) {
     final key = videoId.trim();
@@ -329,13 +353,16 @@ final class PlayerAdapter {
     // Promote the last proven working client for this session to index 0 so
     // subsequent tracks avoid repeating known-failing fallback round-trips,
     // while keeping the full fallback chain intact right behind it.
+    final nowUtcForChain = _now().toUtc();
     final preferredName =
         identity == null &&
             identities == null &&
-            _preferredClientSessionRevision == session
+            _preferredClientSessionRevision == session &&
+            _preferredClientName != null &&
+            !_isClientDeprioritized(_preferredClientName!, nowUtcForChain)
         ? _preferredClientName
         : null;
-    final chain =
+    final prioritizedChain =
         preferredName != null &&
             baseChain.any((c) => c.clientName == preferredName)
         ? [
@@ -343,6 +370,16 @@ final class PlayerAdapter {
             ...baseChain.where((c) => c.clientName != preferredName),
           ]
         : baseChain;
+    final chain = identity == null && identities == null
+        ? [
+            ...prioritizedChain.where(
+              (c) => !_isClientDeprioritized(c.clientName, nowUtcForChain),
+            ),
+            ...prioritizedChain.where(
+              (c) => _isClientDeprioritized(c.clientName, nowUtcForChain),
+            ),
+          ]
+        : prioritizedChain;
     final shouldProbe =
         verifyReachability ?? _client.config.verifyStreamReachability;
 
@@ -518,19 +555,59 @@ final class PlayerAdapter {
               );
               continue;
             }
-            final hlsStatus = await _client.probeStreamUrl(
+            // Fetch the master HLS manifest and pick ONE single audio-only
+            // sub-playlist (`#EXT-X-MEDIA:TYPE=AUDIO`) so libmpv never opens
+            // 18+ video sub-playlists or fails on a broken video init section.
+            final masterText = await _client.fetchText(
               uri,
               headers: streamHeaders,
-              rangeHeader: null,
+              timeout: hlsManifestProbeTimeout,
             );
-            if (hlsStatus == 200 || hlsStatus == 206) {
+            String? resolvedHlsUrl;
+            int hlsStatus = 0;
+            var pickedAudioSubPlaylist = false;
+            if (masterText != null) {
+              hlsStatus = 200;
+              final audioSubUrl = selectBestHlsAudioVariant(masterText);
+              if (audioSubUrl != null && audioSubUrl != fmt.url) {
+                final subUri = Uri.tryParse(audioSubUrl);
+                if (subUri != null) {
+                  final subStatus = await _client.probeStreamUrl(
+                    subUri,
+                    headers: streamHeaders,
+                    rangeHeader: null,
+                  );
+                  if (subStatus == 200 || subStatus == 206) {
+                    resolvedHlsUrl = audioSubUrl;
+                    hlsStatus = subStatus;
+                    pickedAudioSubPlaylist = true;
+                  }
+                }
+              }
+              resolvedHlsUrl ??= fmt.url;
+            } else {
+              hlsStatus = await _client.probeStreamUrl(
+                uri,
+                headers: streamHeaders,
+                rangeHeader: null,
+              );
+              if (hlsStatus == 200 || hlsStatus == 206) {
+                resolvedHlsUrl = fmt.url;
+              }
+            }
+            if (resolvedHlsUrl != null &&
+                (hlsStatus == 200 || hlsStatus == 206)) {
               _preferredClientName = candidate.clientName;
               _preferredClientSessionRevision = session;
               logs.add(
-                '[probe] ${candidate.clientName} hlsManifestUrl ($hlsMimeType) GET -> HTTP $hlsStatus (OK)',
+                '[probe] ${candidate.clientName} hlsManifestUrl ($hlsMimeType) '
+                '${pickedAudioSubPlaylist ? 'audio-only sub-playlist ' : ''}GET -> HTTP $hlsStatus (OK)',
               );
+              final selectedFmt = resolvedHlsUrl == fmt.url
+                  ? fmt
+                  : _buildHlsAudioFormat(resolvedHlsUrl);
               final reordered = <AudioFormat>[
-                fmt,
+                selectedFmt,
                 for (final other in parsed.audioFormats)
                   if (other != fmt) other,
               ];
@@ -1135,6 +1212,139 @@ final class PlayerAdapter {
       } catch (_) {
         continue;
       }
+    }
+    return null;
+  }
+
+  /// Pure parser for selecting ONE single audio-only sub-playlist from a
+  /// YouTube HLS master `.m3u8` manifest (`#EXT-X-MEDIA:TYPE=AUDIO,...,URI="..."`).
+  ///
+  /// Prevents `libmpv`/FFmpeg from opening 15–20 video sub-playlists and failing
+  /// audio playback if any unrelated video variant's init segment returns EOF/403.
+  /// Returns `null` when [masterM3u8] is already a single-level media playlist.
+  static String? selectBestHlsAudioVariant(String masterM3u8) {
+    if (!masterM3u8.contains('#EXTM3U')) return null;
+    final lines = masterM3u8
+        .split(RegExp(r'\r?\n'))
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList(growable: false);
+
+    final uriRe = RegExp(r'URI="([^"]+)"');
+    final groupRe = RegExp(r'GROUP-ID="([^"]+)"');
+    final channelsRe = RegExp(r'CHANNELS="([^"]+)"');
+    final defaultRe = RegExp(r'DEFAULT=(YES|NO)', caseSensitive: false);
+    final autoSelectRe = RegExp(r'AUTOSELECT=(YES|NO)', caseSensitive: false);
+    final nameRe = RegExp(r'NAME="([^"]+)"');
+
+    final audioTracks =
+        <
+          ({
+            String url,
+            bool isDefault,
+            bool isAutoSelect,
+            bool isStereo,
+            int qualityRank,
+            bool isDubOrDescriptive,
+          })
+        >[];
+
+    for (final line in lines) {
+      if (!line.startsWith('#EXT-X-MEDIA:')) continue;
+      if (!line.contains('TYPE=AUDIO')) continue;
+      final url = uriRe.firstMatch(line)?.group(1)?.trim();
+      if (url == null || !url.startsWith('http')) continue;
+
+      final groupId = (groupRe.firstMatch(line)?.group(1) ?? '').trim();
+      final channels = (channelsRe.firstMatch(line)?.group(1) ?? '').trim();
+      final isDefault =
+          (defaultRe.firstMatch(line)?.group(1) ?? '').toUpperCase() == 'YES';
+      final isAutoSelect =
+          (autoSelectRe.firstMatch(line)?.group(1) ?? '').toUpperCase() ==
+          'YES';
+      final name = (nameRe.firstMatch(line)?.group(1) ?? '').toLowerCase();
+      final isDubOrDescriptive =
+          name.contains('descriptive') ||
+          name.contains('dub') ||
+          name.contains('commentary');
+      final isStereo = channels.isEmpty || channels == '2';
+
+      // YouTube HLS audio groups commonly map to itags:
+      // 251 (Opus 160k), 234 / 140 (AAC 128k), 250 (Opus 70k), 233 / 139 (AAC 48k).
+      int qualityRank;
+      if (groupId == '251' || url.contains('/itag/251/')) {
+        qualityRank = 0;
+      } else if (groupId == '234' ||
+          groupId == '140' ||
+          url.contains('/itag/234/') ||
+          url.contains('/itag/140/')) {
+        qualityRank = 1;
+      } else if (groupId == '250' || url.contains('/itag/250/')) {
+        qualityRank = 2;
+      } else if (groupId == '249' || url.contains('/itag/249/')) {
+        qualityRank = 3;
+      } else if (groupId == '233' ||
+          groupId == '139' ||
+          url.contains('/itag/233/') ||
+          url.contains('/itag/139/')) {
+        qualityRank = 4;
+      } else {
+        qualityRank = 5;
+      }
+
+      audioTracks.add((
+        url: url,
+        isDefault: isDefault,
+        isAutoSelect: isAutoSelect,
+        isStereo: isStereo,
+        qualityRank: qualityRank,
+        isDubOrDescriptive: isDubOrDescriptive,
+      ));
+    }
+
+    if (audioTracks.isNotEmpty) {
+      audioTracks.sort((a, b) {
+        if (a.isDubOrDescriptive != b.isDubOrDescriptive) {
+          return a.isDubOrDescriptive ? 1 : -1;
+        }
+        if (a.isDefault != b.isDefault) {
+          return a.isDefault ? -1 : 1;
+        }
+        if (a.isStereo != b.isStereo) {
+          return a.isStereo ? -1 : 1;
+        }
+        if (a.qualityRank != b.qualityRank) {
+          return a.qualityRank.compareTo(b.qualityRank);
+        }
+        if (a.isAutoSelect != b.isAutoSelect) {
+          return a.isAutoSelect ? -1 : 1;
+        }
+        return 0;
+      });
+      return audioTracks.first.url;
+    }
+
+    // Fallback: if a master playlist only advertises muxed #EXT-X-STREAM-INF
+    // variants (no separate TYPE=AUDIO), pick the lowest-bandwidth variant.
+    final bwRe = RegExp(r'BANDWIDTH=(\d+)');
+    final muxed = <({String url, int bandwidth})>[];
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
+      String? url;
+      for (var j = i + 1; j < lines.length; j++) {
+        if (!lines[j].startsWith('#')) {
+          url = lines[j];
+          break;
+        }
+      }
+      if (url == null || !url.startsWith('http')) continue;
+      final bw = int.tryParse(bwRe.firstMatch(line)?.group(1) ?? '') ?? 1 << 30;
+      muxed.add((url: url, bandwidth: bw));
+    }
+    if (muxed.isNotEmpty) {
+      muxed.sort((a, b) => a.bandwidth.compareTo(b.bandwidth));
+      return muxed.first.url;
     }
     return null;
   }

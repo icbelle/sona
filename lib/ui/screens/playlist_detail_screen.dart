@@ -44,7 +44,7 @@ final class PlaylistDetailScreen extends StatelessWidget {
         appState.library,
         appState.settings,
         appState.playback.transport,
-        appState.downloads,
+        appState.downloads.statusChanges,
         appState.palette,
       ]),
       builder: (context, _) {
@@ -95,10 +95,154 @@ final class PlaylistDetailScreen extends StatelessWidget {
                   )
                 : null);
 
+        final trackSlivers = <Widget>[
+          if (!lib.activePlaylistLoading &&
+              lib.activePlaylistError == null &&
+              tracks.isNotEmpty)
+            if (playlist.canManage &&
+                query.isEmpty &&
+                tracks.length > 1 &&
+                tracks.every(
+                  (t) => t.setVideoId != null && t.setVideoId!.isNotEmpty,
+                ))
+              SliverTactileReorderList(
+                key: const ValueKey('yt-playlist-reorder-list'),
+                itemCount: tracks.length,
+                accentColor: palette.accent,
+                onReorder: (oldIndex, newIndex) async {
+                  final ok = await lib.reorderActivePlaylistTrack(
+                    oldIndex,
+                    newIndex,
+                  );
+                  if (!ok && context.mounted) {
+                    AppToastHost.show(context, message: strings.writeFailure);
+                  }
+                },
+                itemBuilder: (context, i) {
+                  final track = tracks[i];
+                  return RemoveGesture(
+                    key: ValueKey(
+                      'yt-row-${track.setVideoId ?? '${track.videoId}_$i'}',
+                    ),
+                    enabled: true,
+                    deleteLabel: strings.actionSwipeRemove,
+                    confirmDelete: () async {
+                      final ok = await lib.removePlaylistTrack(playlist, track);
+                      if (!ok && context.mounted) {
+                        AppToastHost.show(
+                          context,
+                          message: strings.writeFailure,
+                        );
+                      }
+                      return ok;
+                    },
+                    child: TrackTile(
+                      track: track,
+                      accentColor: palette.accent,
+                      indexLabel: i + 1,
+                      reorderIndex: i,
+                      isCurrent: pb.track?.videoId == track.videoId,
+                      isPlaying:
+                          pb.track?.videoId == track.videoId &&
+                          pb.phase == PlaybackPhase.playing,
+                      downloadStatus: appState.downloads.statusFor(
+                        track.videoId,
+                      ),
+                      onDownloadTap: () =>
+                          appState.downloads.downloadTrack(track),
+                      rating: lib.ratingFor(track.videoId),
+                      strings: strings,
+                      onLike: () => lib.toggleLike(track),
+                      onDislike: () => lib.toggleDislike(track),
+                      onMoreTap: (pos) => showTrackContextMenu(
+                        context: context,
+                        globalPosition: pos,
+                        appState: appState,
+                        strings: strings,
+                        track: track,
+                        fromPlaylist: playlist,
+                      ),
+                      onTap: () {
+                        final rotated = [
+                          ...allTracks.sublist(allTracks.indexOf(track)),
+                        ];
+                        appState.queue.loadTracks(
+                          rotated,
+                          origin: QueueOrigin.home,
+                          autoPlay: true,
+                        );
+                      },
+                    ),
+                  );
+                },
+              )
+            else
+              SliverList.builder(
+                itemCount: tracks.length,
+                itemBuilder: (context, i) {
+                  final track = tracks[i];
+                  return RemoveGesture(
+                    key: ObjectKey(track),
+                    enabled:
+                        playlist.isLikedMusic ||
+                        (playlist.canManage && track.setVideoId != null),
+                    deleteLabel: strings.actionSwipeRemove,
+                    confirmDelete: () async {
+                      final ok = await lib.removePlaylistTrack(playlist, track);
+                      if (!ok && context.mounted) {
+                        AppToastHost.show(
+                          context,
+                          message: strings.writeFailure,
+                        );
+                      }
+                      return ok;
+                    },
+                    child: TrackTile(
+                      track: track,
+                      accentColor: palette.accent,
+                      indexLabel: i + 1,
+                      isCurrent: pb.track?.videoId == track.videoId,
+                      isPlaying:
+                          pb.track?.videoId == track.videoId &&
+                          pb.phase == PlaybackPhase.playing,
+                      downloadStatus: appState.downloads.statusFor(
+                        track.videoId,
+                      ),
+                      onDownloadTap: () =>
+                          appState.downloads.downloadTrack(track),
+                      rating: lib.ratingFor(track.videoId),
+                      strings: strings,
+                      onLike: () => lib.toggleLike(track),
+                      onDislike: () => lib.toggleDislike(track),
+                      onMoreTap: (pos) => showTrackContextMenu(
+                        context: context,
+                        globalPosition: pos,
+                        appState: appState,
+                        strings: strings,
+                        track: track,
+                        fromPlaylist: playlist,
+                      ),
+                      onTap: () {
+                        final rotated = [
+                          ...allTracks.sublist(allTracks.indexOf(track)),
+                        ];
+                        appState.queue.loadTracks(
+                          rotated,
+                          origin: QueueOrigin.home,
+                          autoPlay: true,
+                        );
+                      },
+                    ),
+                  );
+                },
+              ),
+        ];
+
         return ScrollConfiguration(
           behavior: const NoMouseDragScrollBehavior(),
           child: FeedEntrance(
             padding: EdgeInsets.fromLTRB(horizontalPad, 8, horizontalPad, 40),
+            trailingSlivers: trackSlivers,
             children: [
               // Hero Header
               Wrap(
@@ -110,6 +254,7 @@ final class PlaylistDetailScreen extends StatelessWidget {
                     url: heroThumb,
                     size: isCompact ? 120 : 164,
                     borderRadius: 10,
+                    keepPreviousOnChange: true,
                   ),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 520),
@@ -461,148 +606,7 @@ final class PlaylistDetailScreen extends StatelessWidget {
                       style: const TextStyle(color: AppColors.textMuted),
                     ),
                   ),
-                )
-              else if (playlist.canManage &&
-                  query.isEmpty &&
-                  tracks.length > 1 &&
-                  tracks.every(
-                    (t) => t.setVideoId != null && t.setVideoId!.isNotEmpty,
-                  ))
-                TactileReorderList(
-                  key: const ValueKey('yt-playlist-reorder-list'),
-                  itemCount: tracks.length,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  accentColor: palette.accent,
-                  onReorder: (oldIndex, newIndex) async {
-                    final ok = await lib.reorderActivePlaylistTrack(
-                      oldIndex,
-                      newIndex,
-                    );
-                    if (!ok && context.mounted) {
-                      AppToastHost.show(context, message: strings.writeFailure);
-                    }
-                  },
-                  itemBuilder: (context, i) {
-                    final track = tracks[i];
-                    return RemoveGesture(
-                      key: ValueKey(
-                        'yt-row-${track.setVideoId ?? '${track.videoId}_$i'}',
-                      ),
-                      enabled: true,
-                      deleteLabel: strings.actionSwipeRemove,
-                      confirmDelete: () async {
-                        final ok = await lib.removePlaylistTrack(
-                          playlist,
-                          track,
-                        );
-                        if (!ok && context.mounted) {
-                          AppToastHost.show(
-                            context,
-                            message: strings.writeFailure,
-                          );
-                        }
-                        return ok;
-                      },
-                      child: TrackTile(
-                        track: track,
-                        accentColor: palette.accent,
-                        indexLabel: i + 1,
-                        reorderIndex: i,
-                        isCurrent: pb.track?.videoId == track.videoId,
-                        isPlaying:
-                            pb.track?.videoId == track.videoId &&
-                            pb.phase == PlaybackPhase.playing,
-                        downloadStatus: appState.downloads.statusFor(
-                          track.videoId,
-                        ),
-                        onDownloadTap: () =>
-                            appState.downloads.downloadTrack(track),
-                        rating: lib.ratingFor(track.videoId),
-                        strings: strings,
-                        onLike: () => lib.toggleLike(track),
-                        onDislike: () => lib.toggleDislike(track),
-                        onMoreTap: (pos) => showTrackContextMenu(
-                          context: context,
-                          globalPosition: pos,
-                          appState: appState,
-                          strings: strings,
-                          track: track,
-                          fromPlaylist: playlist,
-                        ),
-                        onTap: () {
-                          final rotated = [
-                            ...allTracks.sublist(allTracks.indexOf(track)),
-                          ];
-                          appState.queue.loadTracks(
-                            rotated,
-                            origin: QueueOrigin.home,
-                            autoPlay: true,
-                          );
-                        },
-                      ),
-                    );
-                  },
-                )
-              else
-                for (var i = 0; i < tracks.length; i++)
-                  RemoveGesture(
-                    key: ObjectKey(tracks[i]),
-                    enabled:
-                        playlist.isLikedMusic ||
-                        (playlist.canManage && tracks[i].setVideoId != null),
-                    deleteLabel: strings.actionSwipeRemove,
-
-                    confirmDelete: () async {
-                      final ok = await lib.removePlaylistTrack(
-                        playlist,
-                        tracks[i],
-                      );
-                      if (!ok && context.mounted) {
-                        AppToastHost.show(
-                          context,
-                          message: strings.writeFailure,
-                        );
-                      }
-                      return ok;
-                    },
-                    child: TrackTile(
-                      track: tracks[i],
-                      accentColor: palette.accent,
-                      indexLabel: i + 1,
-                      isCurrent: pb.track?.videoId == tracks[i].videoId,
-                      isPlaying:
-                          pb.track?.videoId == tracks[i].videoId &&
-                          pb.phase == PlaybackPhase.playing,
-                      downloadStatus: appState.downloads.statusFor(
-                        tracks[i].videoId,
-                      ),
-                      onDownloadTap: () =>
-                          appState.downloads.downloadTrack(tracks[i]),
-                      rating: lib.ratingFor(tracks[i].videoId),
-                      strings: strings,
-                      onLike: () => lib.toggleLike(tracks[i]),
-                      onDislike: () => lib.toggleDislike(tracks[i]),
-                      onMoreTap: (pos) => showTrackContextMenu(
-                        context: context,
-                        globalPosition: pos,
-                        appState: appState,
-                        strings: strings,
-                        track: tracks[i],
-                        fromPlaylist: playlist,
-                      ),
-                      onTap: () {
-                        final rotated = [
-                          ...allTracks.sublist(allTracks.indexOf(tracks[i])),
-                        ];
-                        appState.queue.loadTracks(
-                          rotated,
-                          origin: QueueOrigin.home,
-                          autoPlay: true,
-                        );
-                      },
-                    ),
-                  ),
+                ),
             ],
           ),
         );

@@ -53,7 +53,33 @@ final class TactileReorderList extends StatefulWidget {
   State<TactileReorderList> createState() => _TactileReorderListState();
 }
 
-final class _TactileReorderListState extends State<TactileReorderList> {
+/// Sliver variant of [TactileReorderList] for use directly inside a
+/// [CustomScrollView] without `shrinkWrap: true`, preserving full lazy
+/// virtualization on large playlists and queues.
+final class SliverTactileReorderList extends StatefulWidget {
+  const SliverTactileReorderList({
+    super.key,
+    required this.itemCount,
+    required this.itemBuilder,
+    required this.onReorder,
+    required this.accentColor,
+    this.dragEnabled = true,
+    this.holdDelay = kTactileReorderHoldDelay,
+  });
+
+  final int itemCount;
+  final IndexedWidgetBuilder itemBuilder;
+  final void Function(int oldIndex, int newIndex) onReorder;
+  final Color accentColor;
+  final bool dragEnabled;
+  final Duration holdDelay;
+
+  @override
+  State<SliverTactileReorderList> createState() =>
+      _SliverTactileReorderListState();
+}
+
+mixin _TactileReorderDragMixin<T extends StatefulWidget> on State<T> {
   final ValueNotifier<double> _dragDeltaX = ValueNotifier<double>(0.0);
   int? _pendingPointer;
   double _pendingAnchorX = 0.0;
@@ -114,13 +140,60 @@ final class _TactileReorderListState extends State<TactileReorderList> {
     _detachPointerRoute();
   }
 
+  Widget _buildProxyDecorator(
+    Widget child,
+    int index,
+    Animation<double> animation,
+    Color accentColor,
+  ) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([animation, _dragDeltaX]),
+      child: child,
+      builder: (context, staticChild) {
+        final t = Curves.easeOutCubic.transform(animation.value);
+        final dx = _dragging ? _dragDeltaX.value : _releaseDeltaX * t;
+        return Transform.translate(
+          offset: Offset(dx, 0),
+          child: MouseRegion(
+            cursor: _dragging
+                ? SystemMouseCursors.grabbing
+                : SystemMouseCursors.basic,
+            child: tactileProxySurface(staticChild!, t, accentColor),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _wrapReorderItem(
+    Widget built,
+    int index, {
+    required bool dragEnabled,
+    required Duration holdDelay,
+  }) {
+    final itemKey = built.key != null
+        ? ValueKey<Object?>(('tactile-drag', built.key))
+        : ValueKey<String>('tactile-reorder-$index');
+    return TactileLongPressDragListener(
+      key: itemKey,
+      index: index,
+      enabled: dragEnabled,
+      delay: holdDelay,
+      onPointerDownCallback: _recordPointerDown,
+      child: built,
+    );
+  }
+
   @override
   void dispose() {
     _detachPointerRoute();
     _dragDeltaX.dispose();
     super.dispose();
   }
+}
 
+final class _TactileReorderListState extends State<TactileReorderList>
+    with _TactileReorderDragMixin<TactileReorderList> {
   @override
   Widget build(BuildContext context) {
     return ScrollConfiguration(
@@ -134,43 +207,36 @@ final class _TactileReorderListState extends State<TactileReorderList> {
         onReorderItem: widget.onReorder,
         onReorderStart: _handleReorderStart,
         onReorderEnd: _handleReorderEnd,
-        proxyDecorator: (child, index, animation) {
-          return AnimatedBuilder(
-            animation: Listenable.merge([animation, _dragDeltaX]),
-            child: child,
-            builder: (context, staticChild) {
-              final t = Curves.easeOutCubic.transform(animation.value);
-              final dx = _dragging ? _dragDeltaX.value : _releaseDeltaX * t;
-              return Transform.translate(
-                offset: Offset(dx, 0),
-                child: MouseRegion(
-                  cursor: _dragging
-                      ? SystemMouseCursors.grabbing
-                      : SystemMouseCursors.basic,
-                  child: tactileProxySurface(
-                    staticChild!,
-                    t,
-                    widget.accentColor,
-                  ),
-                ),
-              );
-            },
-          );
-        },
-        itemBuilder: (context, index) {
-          final built = widget.itemBuilder(context, index);
-          final itemKey = built.key != null
-              ? ValueKey<Object?>(('tactile-drag', built.key))
-              : ValueKey<String>('tactile-reorder-$index');
-          return TactileLongPressDragListener(
-            key: itemKey,
-            index: index,
-            enabled: widget.dragEnabled,
-            delay: widget.holdDelay,
-            onPointerDownCallback: _recordPointerDown,
-            child: built,
-          );
-        },
+        proxyDecorator: (child, index, animation) =>
+            _buildProxyDecorator(child, index, animation, widget.accentColor),
+        itemBuilder: (context, index) => _wrapReorderItem(
+          widget.itemBuilder(context, index),
+          index,
+          dragEnabled: widget.dragEnabled,
+          holdDelay: widget.holdDelay,
+        ),
+      ),
+    );
+  }
+}
+
+final class _SliverTactileReorderListState
+    extends State<SliverTactileReorderList>
+    with _TactileReorderDragMixin<SliverTactileReorderList> {
+  @override
+  Widget build(BuildContext context) {
+    return SliverReorderableList(
+      itemCount: widget.itemCount,
+      onReorderItem: widget.onReorder,
+      onReorderStart: _handleReorderStart,
+      onReorderEnd: _handleReorderEnd,
+      proxyDecorator: (child, index, animation) =>
+          _buildProxyDecorator(child, index, animation, widget.accentColor),
+      itemBuilder: (context, index) => _wrapReorderItem(
+        widget.itemBuilder(context, index),
+        index,
+        dragEnabled: widget.dragEnabled,
+        holdDelay: widget.holdDelay,
       ),
     );
   }

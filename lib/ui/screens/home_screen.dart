@@ -76,12 +76,14 @@ final class _HomeScreenState extends State<HomeScreen> {
       SettingsState.quickAccessLimit * _quickAccessMaxPages;
 
   HomeFeed? _lastObservedFeed;
+  bool _lastFeedWasCached = false;
   int _refreshEpoch = 0;
 
   @override
   void initState() {
     super.initState();
     _lastObservedFeed = widget.appState.home.snapshot.feed;
+    _lastFeedWasCached = widget.appState.home.isShowingCachedFeed;
     widget.appState.home.addListener(_onHomeStateChanged);
     final snap = widget.appState.home.snapshot;
     if (snap.feed == null && !snap.loading && snap.error == null) {
@@ -101,10 +103,13 @@ final class _HomeScreenState extends State<HomeScreen> {
 
   void _onHomeStateChanged() {
     final nextFeed = widget.appState.home.snapshot.feed;
+    final nextCached = widget.appState.home.isShowingCachedFeed;
     if (nextFeed != null && !identical(nextFeed, _lastObservedFeed)) {
-      final hadPrevious = _lastObservedFeed != null;
+      final hadPreviousLiveFeed =
+          _lastObservedFeed != null && !_lastFeedWasCached;
       _lastObservedFeed = nextFeed;
-      if (hadPrevious) {
+      _lastFeedWasCached = nextCached;
+      if (hadPreviousLiveFeed && !nextCached) {
         _refreshEpoch++;
       }
     }
@@ -383,7 +388,7 @@ final class _HomeScreenState extends State<HomeScreen> {
         app.home,
         app.library,
         app.playback.transport,
-        app.downloads,
+        app.downloads.statusChanges,
         app.analytics,
         app.palette,
         app.settings,

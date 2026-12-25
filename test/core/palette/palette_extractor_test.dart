@@ -4,11 +4,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
-import 'package:ytmusic_client/core/innertube/models/models.dart';
 import 'package:ytmusic_client/core/palette/palette_extractor.dart';
 import 'package:ytmusic_client/core/palette/palette_service.dart';
 import 'package:ytmusic_client/core/storage/app_database.dart';
 import 'package:ytmusic_client/core/storage/palette_cache_dao.dart';
+import 'package:ytmusic_client/state/app_state.dart';
+import 'package:ytmusic_client/state/models/models.dart';
+
+import '../../helpers/fake_audio_engine.dart';
 
 Uint8List _encodeTwoTonePng({
   required (int r, int g, int b) primary,
@@ -166,5 +169,61 @@ void main() {
         expect(fetched.onDarkContrastRatio, greaterThanOrEqualTo(4.5));
       },
     );
+
+    test('PaletteState.updateFromTrack notifies listeners once after palette resolves (never double-notifies on extracting=true)', () async {
+      final db = await AppDatabase.openInMemory();
+      addTearDown(db.close);
+      final pngBytes = _encodeTwoTonePng(
+        primary: (18, 42, 120),
+        accent: (240, 120, 40),
+      );
+      final service = PaletteService(
+        cacheDao: PaletteCacheDao(db),
+        httpClient: MockClient(
+          (_) async => http.Response.bytes(
+            pngBytes,
+            200,
+            headers: const {'content-type': 'image/png'},
+          ),
+        ),
+        useIsolate: false,
+      );
+      final app = AppState(
+        uiMode: UiMode.real,
+        database: db,
+        audioEngine: FakeAudioEngine(),
+        paletteService: service,
+      );
+      await app.init();
+      addTearDown(app.dispose);
+
+      var paletteNotifications = 0;
+      final extractingEvents = <bool>[];
+      app.palette.addListener(() => paletteNotifications++);
+      app.palette.extractingListenable.addListener(
+        () => extractingEvents.add(app.palette.extractingListenable.value),
+      );
+
+      const track = Track(
+        videoId: 'vid_pal_single_notify',
+        title: 'Single Notify',
+        thumbnails: [
+          Thumbnail(
+            url: 'https://lh3.googleusercontent.com/single-notify=w544-h544',
+            width: 544,
+            height: 544,
+          ),
+        ],
+      );
+
+      await app.palette.updateFromTrack(track);
+      expect(app.palette.palette.isFallback, isFalse);
+      expect(paletteNotifications, 1);
+      expect(extractingEvents, [true, false]);
+
+      // Re-updating with the exact same cached palette emits 0 redundant notifications.
+      await app.palette.updateFromTrack(track);
+      expect(paletteNotifications, 1);
+    });
   });
 }

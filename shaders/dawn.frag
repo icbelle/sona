@@ -31,6 +31,10 @@ void main() {
   float radius = length(center) / (.5*length(extent) + pitch);
   float delay = .064 + .662*radius + .082*(b-.5);
   float leaving = smoothstep(delay,delay+.204,clearing);
+  if (leaving >= .9999) {
+    result = vec4(0.0);
+    return;
+  }
   float opening = smoothstep(.27*radius+.09*a,.29+.27*radius+.09*a,clock);
   float elapsed = press.z - length(center-press.xy)*.00112;
   float turn = smoothstep(0.,.56,elapsed);

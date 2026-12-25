@@ -68,7 +68,7 @@ final class _LibraryScreenState extends State<LibraryScreen> {
       animation: Listenable.merge([
         app.library,
         app.settings,
-        app.downloads,
+        app.downloads.statusChanges,
         app.palette,
       ]),
       builder: (context, _) {

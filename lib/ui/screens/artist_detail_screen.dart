@@ -63,7 +63,7 @@ final class ArtistDetailScreen extends StatelessWidget {
       animation: Listenable.merge([
         appState.library,
         appState.playback.transport,
-        appState.downloads,
+        appState.downloads.statusChanges,
         appState.palette,
       ]),
       builder: (context, _) {
@@ -172,6 +172,7 @@ final class ArtistDetailScreen extends StatelessWidget {
                           url: heroThumb,
                           size: 128,
                           borderRadius: 999,
+                          keepPreviousOnChange: true,
                           fallbackIcon: SonaIcons.artist,
                         ),
                         const SizedBox(height: 16),
@@ -185,6 +186,7 @@ final class ArtistDetailScreen extends StatelessWidget {
                           url: heroThumb,
                           size: 152,
                           borderRadius: 999,
+                          keepPreviousOnChange: true,
                           fallbackIcon: SonaIcons.artist,
                         ),
                         const SizedBox(width: 24),

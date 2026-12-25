@@ -492,5 +492,140 @@ void main() {
       expect(playerCalls, 1);
       expect(state.snapshot.phase, PlaybackPhase.playing);
     });
+
+    test('selectBestHlsAudioVariant picks single best audio-only sub-playlist instead of master variant', () async {
+      const masterM3u8 = '''
+#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="233",NAME="Default",DEFAULT=YES,AUTOSELECT=YES,CHANNELS="2",URI="https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/233/index.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="234",NAME="Descriptive",DEFAULT=NO,AUTOSELECT=NO,CHANNELS="2",URI="https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/234/desc.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="234",NAME="Original",DEFAULT=YES,AUTOSELECT=YES,CHANNELS="2",URI="https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/234/index.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720,AUDIO="234"
+https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/136/index.m3u8
+''';
+
+      expect(
+        PlayerAdapter.selectBestHlsAudioVariant(masterM3u8),
+        'https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/234/index.m3u8',
+      );
+
+      final mockHttp = MockClient((req) async {
+        if (req.url.path.endsWith('/player')) {
+          final payload = _playerResponseJson(
+            url: 'https://rr1---sn-test.googlevideo.com/videoplayback?itag=251',
+          );
+          (payload['streamingData'] as Map<String, dynamic>)['hlsManifestUrl'] = 'https://manifest.googlevideo.com/api/manifest/hls_variant/master.m3u8';
+          return http.Response(
+            jsonEncode(payload),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (req.url.toString().contains('hls_variant/master.m3u8')) {
+          return http.Response(masterM3u8, 200);
+        }
+        if (req.url.toString().contains('/itag/234/index.m3u8')) {
+          return http.Response('#EXTM3U\n#EXTINF:5.0,\nseg0.ts', 200);
+        }
+        return http.Response('', 403);
+      });
+
+      final store = InMemoryCredentialStore();
+      final auth = SapisidHashAuth(store: store);
+      final client = InnerTubeClient(
+        httpClient: mockHttp,
+        config: AppConfig(
+          playerIdentities: const [ClientIdentities.visionOs],
+          verifyStreamReachability: true,
+          bootstrapVisitorData: false,
+        ),
+        auth: auth,
+        credentialStore: store,
+      );
+      final adapter = PlayerAdapter(client);
+
+      final info = await adapter.resolveStream('vid_hls_audio_sub');
+      expect(
+        info.preferredFormat!.url,
+        'https://manifest.googlevideo.com/api/manifest/hls_playlist/itag/234/index.m3u8',
+      );
+      expect(
+        info.resolutionLogs.any((l) => l.contains('audio-only sub-playlist')),
+        isTrue,
+      );
+    });
+
+    test('deprioritizes failing VISIONOS client on avformat_open_input failure and retries on next healthy client', () async {
+      final requestedClients = <String>[];
+      final mockHttp = MockClient((req) async {
+        if (req.url.path.endsWith('/player')) {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          final clientName =
+              ((body['context'] as Map)['client'] as Map)['clientName']
+                  as String;
+          requestedClients.add(clientName);
+          return http.Response(
+            jsonEncode(
+              _playerResponseJson(
+                url:
+                    'https://rr1---sn-test.googlevideo.com/videoplayback?itag=251&c=$clientName',
+              ),
+            ),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('', 206);
+      });
+
+      final engine = FakeAudioEngine();
+      final store = InMemoryCredentialStore();
+      final auth = SapisidHashAuth(store: store);
+      final config = AppConfig(
+        playerIdentities: const [
+          ClientIdentities.visionOs,
+          ClientIdentities.android,
+        ],
+        verifyStreamReachability: false,
+        bootstrapVisitorData: false,
+      );
+      final client = InnerTubeClient(
+        httpClient: mockHttp,
+        config: config,
+        auth: auth,
+        credentialStore: store,
+      );
+      final queueSource = QueueSource(playerAdapter: PlayerAdapter(client));
+      final state = PlaybackState(
+        engine: engine,
+        queueSource: queueSource,
+        reporter: PlaybackReporter(
+          httpClient: mockHttp,
+          auth: auth,
+          config: config,
+          isEnabled: () => false,
+        ),
+        config: config,
+      );
+      addTearDown(state.dispose);
+
+      const track = Track(
+        videoId: 'vid_failover_hls',
+        title: 'HLS Failover Track',
+        duration: Duration(minutes: 3),
+      );
+      await state.play(track, origin: QueueOrigin.search);
+      expect(state.snapshot.resolvedByClient, 'VISIONOS');
+
+      // Simulate libmpv avformat_open_input failure -> must deprioritize VISIONOS
+      // and transparently recover via ANDROID without surfacing an error state.
+      engine.emitError(
+        'avformat_open_input() failed (Opening failed or was aborted: https://manifest.googlevideo.com/api/manifest/hls_variant/...)',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      expect(requestedClients, ['VISIONOS', 'ANDROID']);
+      expect(state.snapshot.resolvedByClient, 'ANDROID');
+      expect(state.snapshot.phase, PlaybackPhase.playing);
+    });
   });
 }

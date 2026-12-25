@@ -67,9 +67,22 @@ final class TrackArtwork extends StatefulWidget {
   static const int _maxResolvedCacheEntries = 96;
   static final LinkedHashMap<String, _ResolvedArtEntry> _resolvedCache =
       LinkedHashMap<String, _ResolvedArtEntry>();
+  static final Map<String, Set<VoidCallback>> _canonicalWaiters =
+      <String, Set<VoidCallback>>{};
 
   @visibleForTesting
-  static void clearResolvedCacheForTest() => _resolvedCache.clear();
+  static void clearResolvedCacheForTest() {
+    _resolvedCache.clear();
+    _canonicalWaiters.clear();
+  }
+
+  static void _notifyCanonicalWaiters(String canonicalKey) {
+    final waiters = _canonicalWaiters[canonicalKey];
+    if (waiters == null || waiters.isEmpty) return;
+    for (final callback in List<VoidCallback>.of(waiters)) {
+      callback();
+    }
+  }
 
   /// Normalizes size variants of the same YouTube / Google album cover to one
   /// canonical key so large covers (`NowPlayingScreen`, `QueueDrawer`) can
@@ -118,6 +131,7 @@ final class TrackArtwork extends StatefulWidget {
         // Keep the higher-resolution live cached entry and refresh LRU order.
         _resolvedCache.remove(canonicalKey);
         _resolvedCache[canonicalKey] = existing;
+        _notifyCanonicalWaiters(canonicalKey);
         return;
       }
     }
@@ -131,6 +145,7 @@ final class TrackArtwork extends StatefulWidget {
     while (_resolvedCache.length > _maxResolvedCacheEntries) {
       _resolvedCache.remove(_resolvedCache.keys.first);
     }
+    _notifyCanonicalWaiters(canonicalKey);
   }
 
   /// Proactively warms [url]'s high-resolution cover candidate chain into
@@ -142,80 +157,83 @@ final class TrackArtwork extends StatefulWidget {
     double edge = 560,
     ImageProvider<Object> Function(String url)? providerBuilder,
   }) {
+    unawaited(
+      precacheCoverAsync(
+        context,
+        url,
+        edge: edge,
+        providerBuilder: providerBuilder,
+      ),
+    );
+  }
+
+  /// Awaits warming [url]'s cover candidate chain into Flutter's `ImageCache`
+  /// (bounded by [timeout] so slow or offline networks never block UI updates)
+  /// and registers the winning provider under [canonicalArtKey].
+  ///
+  /// Returns `true` if a candidate decoded cleanly into `ImageCache`.
+  static Future<bool> precacheCoverAsync(
+    BuildContext context,
+    String? url, {
+    double edge = 560,
+    ImageProvider<Object> Function(String url)? providerBuilder,
+    Duration timeout = const Duration(milliseconds: 1800),
+  }) async {
     final clean = url?.trim();
-    if (clean == null || clean.isEmpty) return;
+    if (!context.mounted || clean == null || clean.isEmpty) return false;
     final candidates = imageCandidates(clean, edge);
-    if (candidates.isEmpty) return;
+    if (candidates.isEmpty) return false;
     final canonicalKey = canonicalArtKey(clean);
     final config = createLocalImageConfiguration(
       context,
       size: Size(edge, edge),
     );
-    _precacheCandidateAt(
-      context: context,
-      canonicalKey: canonicalKey,
-      candidates: candidates,
-      index: 0,
-      edge: edge,
-      config: config,
-      providerBuilder: providerBuilder,
-    );
-  }
 
-  static void _precacheCandidateAt({
-    required BuildContext context,
-    required String canonicalKey,
-    required List<String> candidates,
-    required int index,
-    required double edge,
-    required ImageConfiguration config,
-    ImageProvider<Object> Function(String url)? providerBuilder,
-  }) {
-    if (!context.mounted || index >= candidates.length) return;
-    final candidateUrl = candidates[index];
-    final provider = providerBuilder != null
-        ? providerBuilder(candidateUrl)
-        : providerForUrl(candidateUrl);
-    var failed = false;
-    unawaited(
-      precacheImage(
-            provider,
-            context,
-            onError: (_, _) {
-              failed = true;
-            },
-          )
-          .then((_) {
-            if (!context.mounted) return;
-            if (failed) {
-              _precacheCandidateAt(
-                context: context,
-                canonicalKey: canonicalKey,
-                candidates: candidates,
-                index: index + 1,
-                edge: edge,
-                config: config,
-                providerBuilder: providerBuilder,
-              );
-              return;
-            }
-            unawaited(
-              provider
-                  .obtainKey(config)
-                  .then((cacheKey) {
-                    _recordResolvedEntry(
-                      canonicalKey: canonicalKey,
-                      provider: provider,
-                      cacheKey: cacheKey,
-                      cacheConfig: config,
-                      edge: edge,
-                    );
-                  })
-                  .catchError((_) {}),
-            );
-          })
-          .catchError((_) {}),
-    );
+    final deadline = DateTime.now().add(timeout);
+    for (final candidateUrl in candidates) {
+      if (!context.mounted) return false;
+      final remaining = deadline.difference(DateTime.now());
+      if (remaining <= Duration.zero) return false;
+
+      final provider = providerBuilder != null
+          ? providerBuilder(candidateUrl)
+          : providerForUrl(candidateUrl);
+      var failed = false;
+      var timedOut = false;
+      try {
+        await precacheImage(
+          provider,
+          context,
+          onError: (_, _) {
+            failed = true;
+          },
+        ).timeout(
+          remaining,
+          onTimeout: () {
+            timedOut = true;
+          },
+        );
+      } catch (_) {
+        failed = true;
+      }
+      if (timedOut) return false;
+      if (failed) continue;
+
+      try {
+        final cacheKey = await provider.obtainKey(config);
+        _recordResolvedEntry(
+          canonicalKey: canonicalKey,
+          provider: provider,
+          cacheKey: cacheKey,
+          cacheConfig: config,
+          edge: edge,
+        );
+      } catch (_) {
+        // Non-fatal: Flutter's ImageCache already holds the decoded image.
+      }
+      return true;
+    }
+    return false;
   }
 
   /// Builds an [ImageProvider] for a resolved artwork candidate URL (`file:` or `https:`).
@@ -329,6 +347,7 @@ final class _TrackArtworkState extends State<TrackArtwork>
   bool _inLifecycleSync = false;
   bool _hasResolvedForCurrentUrl = false;
   bool _showingPreviewForCurrentUrl = false;
+  String? _registeredWaiterKey;
 
   static bool _isGifUrl(String url) {
     final uri = Uri.tryParse(url);
@@ -401,6 +420,7 @@ final class _TrackArtworkState extends State<TrackArtwork>
   @override
   void dispose() {
     _resolveGeneration++;
+    _unregisterCanonicalWaiter();
     _detachStream();
     _fadeController.removeStatusListener(_handleFadeStatus);
     _fadeCurve.dispose();
@@ -458,6 +478,7 @@ final class _TrackArtworkState extends State<TrackArtwork>
     _hasResolvedForCurrentUrl = false;
     _showingPreviewForCurrentUrl = false;
     _resolveGeneration++;
+    _unregisterCanonicalWaiter();
     _detachStream();
 
     if (candidates.isEmpty) {
@@ -476,6 +497,49 @@ final class _TrackArtworkState extends State<TrackArtwork>
     // opening NowPlayingScreen or switching tracks NEVER flashes a dark box.
     if (!_hasResolvedForCurrentUrl && _lastCanonicalKey != null) {
       _trySeedCachedPreview(_lastCanonicalKey!);
+      // If no sibling variant is cached yet, listen so the first sibling card
+      // (e.g. Quick Access vs Listen Again) that finishes decoding shares its
+      // bitmap immediately instead of leaving this card as a blank placeholder.
+      if (!_hasResolvedForCurrentUrl && _currentInfo == null) {
+        _registerCanonicalWaiter(_lastCanonicalKey!);
+      }
+    }
+  }
+
+  void _registerCanonicalWaiter(String canonicalKey) {
+    _unregisterCanonicalWaiter();
+    _registeredWaiterKey = canonicalKey;
+    (TrackArtwork._canonicalWaiters[canonicalKey] ??= <VoidCallback>{}).add(
+      _onCanonicalArtAvailable,
+    );
+  }
+
+  void _unregisterCanonicalWaiter() {
+    final key = _registeredWaiterKey;
+    if (key == null) return;
+    _registeredWaiterKey = null;
+    final waiters = TrackArtwork._canonicalWaiters[key];
+    if (waiters == null) return;
+    waiters.remove(_onCanonicalArtAvailable);
+    if (waiters.isEmpty) {
+      TrackArtwork._canonicalWaiters.remove(key);
+    }
+  }
+
+  void _onCanonicalArtAvailable() {
+    if (!mounted ||
+        _hasResolvedForCurrentUrl ||
+        _currentInfo != null ||
+        _lastCanonicalKey == null) {
+      _unregisterCanonicalWaiter();
+      return;
+    }
+    _trySeedCachedPreview(_lastCanonicalKey!);
+    if (_currentInfo != null) {
+      _unregisterCanonicalWaiter();
+      if (!_inLifecycleSync && mounted) {
+        setState(() {});
+      }
     }
   }
 
@@ -543,6 +607,7 @@ final class _TrackArtworkState extends State<TrackArtwork>
   void _resolveCurrentCandidate() {
     if (!mounted) return;
     if (_candidateIndex >= _candidates.length) {
+      _unregisterCanonicalWaiter();
       _detachStream();
       if (!_showingPreviewForCurrentUrl &&
           (_currentInfo != null || _previousInfo != null)) {
@@ -578,6 +643,7 @@ final class _TrackArtworkState extends State<TrackArtwork>
         final upgradingSameTrackPreview = _showingPreviewForCurrentUrl;
         _hasResolvedForCurrentUrl = true;
         _showingPreviewForCurrentUrl = false;
+        _unregisterCanonicalWaiter();
         final oldPrev = _previousInfo;
 
         if (canonicalKey != null && isFirstFrameForUrl) {

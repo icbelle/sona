@@ -297,6 +297,41 @@ void main() {
       expect(state.batchBusy, isFalse);
     });
 
+    test('DownloadsState.statusChanges ignores intermediate byte-progress ticks while emitting on status transitions', () async {
+      final bytes = List<int>.generate(6 * 1024, (i) => (i * 17) % 256);
+      final fakeHttp = _FakeRangeHttpClient(payloadBytes: bytes);
+      final manager = DownloadManager(
+        downloadDao: downloadDao,
+        trackDao: trackDao,
+        playerAdapter: makeAdapter(fakeHttp),
+        httpClient: fakeHttp,
+        downloadsDirectory: tempDir.path,
+        chunkSizeBytes: 1024,
+        progressThrottle: Duration.zero,
+      );
+      final state = DownloadsState()
+        ..attachManager(downloadDao: downloadDao, manager: manager);
+      addTearDown(manager.dispose);
+      addTearDown(state.dispose);
+
+      var allNotifications = 0;
+      var statusNotifications = 0;
+      state.addListener(() => allNotifications++);
+      state.statusChanges.addListener(() => statusNotifications++);
+
+      await state.downloadTrack(
+        const Track(videoId: 'v_prog_1', title: 'Progress Track'),
+      );
+      await manager.waitForIdle();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(state.isDownloaded('v_prog_1'), isTrue);
+      // Multiple byte chunks fired full DownloadsState progress notifications,
+      // while statusChanges fired strictly on status changes (queued -> downloading -> completed).
+      expect(allNotifications, greaterThan(statusNotifications));
+      expect(statusNotifications, lessThanOrEqualTo(4));
+    });
+
     test('downloads bounded Range chunks, verifies sha256, and atomically renames .part -> final', () async {
       final bytes = List<int>.generate(3500, (i) => (i * 31) % 256);
       final fakeHttp = _FakeRangeHttpClient(payloadBytes: bytes);

@@ -1,14 +1,13 @@
 # Project-level configuration.
 cmake_minimum_required(VERSION 3.14)
+# Explicitly opt in to modern CMake behaviors (including CMP0091 for
+# MSVC_RUNTIME_LIBRARY) BEFORE project() so target runtime properties take effect.
+cmake_policy(VERSION 3.14...3.25)
 project(ytmusic_client LANGUAGES CXX)
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
 set(BINARY_NAME "Sona")
-
-# Explicitly opt in to modern CMake behaviors to avoid warnings with recent
-# versions of CMake.
-cmake_policy(VERSION 3.14...3.25)
 
 # Define build configuration option.
 get_property(IS_MULTICONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -129,6 +128,21 @@ endif()
 install(FILES "${SONA_WEBVIEW2_DIR}/build/native/x64/WebView2Loader.dll"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
+
+# Bundle MSVC C++ runtime DLLs (vcruntime140.dll, vcruntime140_1.dll, msvcp140.dll,
+# etc.) app-locally for Profile/Release builds so Sona.exe and native plugins launch
+# on clean Windows 10/11 machines (including WinGet's --skip-dependencies validation
+# sandbox) without requiring a machine-wide VC++ Redistributable installation.
+if(MSVC)
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+  include(InstallRequiredSystemLibraries)
+  if(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+    install(FILES ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}
+      DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+      CONFIGURATIONS Profile;Release
+      COMPONENT Runtime)
+  endif()
+endif()
 
 # Copy the native assets provided by the hook/build.dart from all packages.
 set(NATIVE_ASSETS_DIR "${PROJECT_BUILD_DIR}native_assets/windows/")

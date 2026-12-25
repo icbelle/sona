@@ -1543,6 +1543,16 @@ bool LaunchDetached(const std::wstring& exe_path,
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+  int argc = 0;
+  if (LPWSTR* argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc)) {
+    ::LocalFree(argv);
+    if (argc <= 1) {
+      // Bare invocation with no arguments (e.g., manual launch or WinGet
+      // post-install executable validation): exit cleanly without logging an error.
+      return 0;
+    }
+  }
+
   UpdaterArgs args;
   if (!ParseCommandLine(&args)) {
     UpdaterLogger fallback_logger(args.log_file);

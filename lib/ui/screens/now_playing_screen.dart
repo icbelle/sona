@@ -205,7 +205,7 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
         app.lyrics,
         app.lyricsTranslation,
         app.palette,
-        app.downloads,
+        app.downloads.statusChanges,
         app.library,
         app.settings,
       ]),
@@ -616,52 +616,56 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
 
     return ScrollConfiguration(
       behavior: const NoMouseDragScrollBehavior(),
-      child: ListView(
-        padding: const EdgeInsets.only(bottom: 24),
-        children: [
+      child: CustomScrollView(
+        slivers: [
           // Top-right "+ Save" pill (YouTube Music only)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 2, 4, 10),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                PlaylistSaveButton(
-                  key: ValueKey((
-                    widget.appState.library.accountGeneration,
-                    currentTrack?.videoId,
-                  )),
-                  strings: strings,
-                  accent: palette.lightAccent,
-                  onSave: currentTrack == null
-                      ? null
-                      : () => showAddToPlaylistPicker(
-                          context: context,
-                          appState: widget.appState,
-                          strings: strings,
-                          track: currentTrack,
-                        ),
-                ),
-              ],
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(4, 2, 4, 10),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  PlaylistSaveButton(
+                    key: ValueKey((
+                      widget.appState.library.accountGeneration,
+                      currentTrack?.videoId,
+                    )),
+                    strings: strings,
+                    accent: palette.lightAccent,
+                    onSave: currentTrack == null
+                        ? null
+                        : () => showAddToPlaylistPicker(
+                            context: context,
+                            appState: widget.appState,
+                            strings: strings,
+                            track: currentTrack,
+                          ),
+                  ),
+                ],
+              ),
             ),
           ),
 
-          // Primary / Explicit Queue tracks (0..primaryCount-1) with RemoveGesture + TactileReorderList
+          // Primary / Explicit Queue tracks (0..primaryCount-1) with lazy SliverTactileReorderList
           if (q.items.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 20),
-              child: Text(
-                strings.queueEmptyHint,
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  color: AppColors.textMuted,
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 20,
+                ),
+                child: Text(
+                  strings.queueEmptyHint,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    color: AppColors.textMuted,
+                  ),
                 ),
               ),
             )
           else if (primaryCount > 0)
-            TactileReorderList(
+            SliverTactileReorderList(
               itemCount: primaryCount,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
               accentColor: palette.accent,
               onReorder: (oldIndex, newIndex) =>
                   widget.appState.queue.reorder(oldIndex, newIndex),
@@ -715,42 +719,46 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
             ),
 
           // Autoplay toggle relocated below the active/primary track section
-          const SizedBox(height: 14),
-          const Divider(height: 1, color: Color(0xFF22222A)),
-          const SizedBox(height: 12),
-          _NowPlayingAutoplayRow(
-            key: const ValueKey('ytm-np-autoplay-row'),
-            switchKey: const ValueKey('ytm-np-autoplay-switch'),
-            strings: strings,
-            value: q.autoplayEnabled,
-            onChanged: (v) => widget.appState.queue.setAutoplayEnabled(v),
+          SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(height: 14),
+                const Divider(height: 1, color: Color(0xFF22222A)),
+                const SizedBox(height: 12),
+                _NowPlayingAutoplayRow(
+                  key: const ValueKey('ytm-np-autoplay-row'),
+                  switchKey: const ValueKey('ytm-np-autoplay-switch'),
+                  strings: strings,
+                  value: q.autoplayEnabled,
+                  onChanged: (v) => widget.appState.queue.setAutoplayEnabled(v),
+                ),
+                if (q.autoplayEnabled) ...[
+                  const SizedBox(height: 10),
+                  // Mood Filter Chips (All, Deep cuts, Popular, Familiar songs, Discover...)
+                  _buildMoodChipsBar(q, strings),
+                  if (q.loadingChip || q.autoExtending)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
+                      child: LinearProgressIndicator(
+                        minHeight: 2,
+                        color: palette.accent,
+                        backgroundColor: Colors.white.withValues(alpha: 0.08),
+                      ),
+                    )
+                  else
+                    const SizedBox(height: 8),
+                ],
+              ],
+            ),
           ),
 
           // Autoplay Section
           if (q.autoplayEnabled) ...[
-            const SizedBox(height: 10),
-
-            // Mood Filter Chips (All, Deep cuts, Popular, Familiar songs, Discover...)
-            _buildMoodChipsBar(q, strings),
-
-            if (q.loadingChip || q.autoExtending)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
-                child: LinearProgressIndicator(
-                  minHeight: 2,
-                  color: palette.accent,
-                  backgroundColor: Colors.white.withValues(alpha: 0.08),
-                ),
-              )
-            else
-              const SizedBox(height: 8),
-
-            // Autoplay tracks (primaryCount..items.length-1) with RemoveGesture + TactileReorderList
+            // Autoplay tracks (primaryCount..items.length-1) with lazy SliverTactileReorderList
             if (hasAutoplayItems)
-              TactileReorderList(
+              SliverTactileReorderList(
                 itemCount: q.items.length - primaryCount,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
                 accentColor: palette.accent,
                 onReorder: (oldLocal, newLocal) => widget.appState.queue
                     .reorder(primaryCount + oldLocal, primaryCount + newLocal),
@@ -804,39 +812,46 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
                 },
               )
             else if (!q.loadingChip && !q.autoExtending && q.items.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 6,
-                  vertical: 10,
-                ),
-                child: Text(
-                  strings.queueEmpty,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: AppColors.textMuted,
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 10,
+                  ),
+                  child: Text(
+                    strings.queueEmpty,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textMuted,
+                    ),
                   ),
                 ),
               ),
 
-            if (q.hasMore && !q.loadingChip) ...[
-              const SizedBox(height: 12),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: OutlinedButton.icon(
-                  onPressed: q.autoExtending
-                      ? null
-                      : widget.appState.queue.loadMoreRadio,
-                  icon: q.autoExtending
-                      ? const BeatIndicator.compact(size: 14)
-                      : const Icon(SonaIcons.sparkle, size: 15),
-                  label: Text(strings.loadMoreRadio),
+            if (q.hasMore && !q.loadingChip)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+                  child: OutlinedButton.icon(
+                    onPressed: q.autoExtending
+                        ? null
+                        : widget.appState.queue.loadMoreRadio,
+                    icon: q.autoExtending
+                        ? const BeatIndicator.compact(size: 14)
+                        : const Icon(SonaIcons.sparkle, size: 15),
+                    label: Text(strings.loadMoreRadio),
+                  ),
                 ),
               ),
-            ],
-          ] else ...[
-            const SizedBox(height: 12),
-            _AutoplayOffHintCard(strings: strings),
-          ],
+          ] else
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: _AutoplayOffHintCard(strings: strings),
+              ),
+            ),
+
+          const SliverToBoxAdapter(child: SizedBox(height: 24)),
         ],
       ),
     );
@@ -1403,100 +1418,102 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final targetHeight = showVideo ? videoHeight : squareSize;
     final targetRadius = showVideo ? 12.0 : artBorderRadius;
 
-    return AnimatedContainer(
-      key: const Key('now_playing_media_stage'),
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
-      width: targetWidth,
-      height: targetHeight,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(targetRadius),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.65),
-            blurRadius: 56,
-            offset: const Offset(0, 24),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(targetRadius),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (mountVideoViewport)
-              Positioned.fill(
-                child: IgnorePointer(
-                  ignoring: !showVideo,
-                  child: SyncedVideoViewport(
-                    key: const ValueKey('now_playing_synced_video'),
-                    videoUrl: pb.videoStreamUrl!,
-                    httpHeaders: pb.videoHttpHeaders,
-                    playbackState: widget.appState.playback,
-                    isPresented: showVideo,
-                    borderRadius: targetRadius,
-                    errorLabel: strings.videoLoadFailed,
-                    retryLabel: strings.retry,
-                    onRetry: widget.appState.playback.refreshVideoStream,
-                    onReadyChanged: (ready) {
-                      if (!mounted || _videoViewportReady == ready) return;
-                      setState(() => _videoViewportReady = ready);
-                    },
-                    onErrorChanged: (hasError) {
-                      if (!mounted || _videoViewportError == hasError) return;
-                      setState(() => _videoViewportError = hasError);
-                    },
-                    onDebugBuild: widget.onDebugVideoViewportBuild,
-                  ),
-                ),
-              ),
-            Positioned.fill(
-              child: IgnorePointer(
-                ignoring: !showCoverOverlay || showVideo,
-                child: AnimatedOpacity(
-                  key: const ValueKey('now_playing_cover_overlay'),
-                  opacity: showCoverOverlay ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  child: LayoutBuilder(
-                    builder: (context, stageConstraints) {
-                      final w = stageConstraints.maxWidth.isFinite
-                          ? stageConstraints.maxWidth
-                          : targetWidth;
-                      final h = stageConstraints.maxHeight.isFinite
-                          ? stageConstraints.maxHeight
-                          : targetHeight;
-                      return Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          TrackArtwork(
-                            key: const ValueKey('now_playing_song_art'),
-                            url: coverUrl,
-                            size: squareSize,
-                            width: w,
-                            height: h,
-                            borderRadius: targetRadius,
-                            keepPreviousOnChange: true,
-                          ),
-                          if (showWarmingScrim)
-                            ColoredBox(
-                              color: Colors.black.withValues(alpha: 0.42),
-                              child: Center(
-                                child:
-                                    WidgetsBinding.instance
-                                        is WidgetsFlutterBinding
-                                    ? const BeatIndicator(color: Colors.white)
-                                    : const SizedBox.shrink(),
-                              ),
-                            ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-              ),
+    return RepaintBoundary(
+      child: AnimatedContainer(
+        key: const Key('now_playing_media_stage'),
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+        width: targetWidth,
+        height: targetHeight,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(targetRadius),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.65),
+              blurRadius: 56,
+              offset: const Offset(0, 24),
             ),
           ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(targetRadius),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (mountVideoViewport)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    ignoring: !showVideo,
+                    child: SyncedVideoViewport(
+                      key: const ValueKey('now_playing_synced_video'),
+                      videoUrl: pb.videoStreamUrl!,
+                      httpHeaders: pb.videoHttpHeaders,
+                      playbackState: widget.appState.playback,
+                      isPresented: showVideo,
+                      borderRadius: targetRadius,
+                      errorLabel: strings.videoLoadFailed,
+                      retryLabel: strings.retry,
+                      onRetry: widget.appState.playback.refreshVideoStream,
+                      onReadyChanged: (ready) {
+                        if (!mounted || _videoViewportReady == ready) return;
+                        setState(() => _videoViewportReady = ready);
+                      },
+                      onErrorChanged: (hasError) {
+                        if (!mounted || _videoViewportError == hasError) return;
+                        setState(() => _videoViewportError = hasError);
+                      },
+                      onDebugBuild: widget.onDebugVideoViewportBuild,
+                    ),
+                  ),
+                ),
+              Positioned.fill(
+                child: IgnorePointer(
+                  ignoring: !showCoverOverlay || showVideo,
+                  child: AnimatedOpacity(
+                    key: const ValueKey('now_playing_cover_overlay'),
+                    opacity: showCoverOverlay ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    child: LayoutBuilder(
+                      builder: (context, stageConstraints) {
+                        final w = stageConstraints.maxWidth.isFinite
+                            ? stageConstraints.maxWidth
+                            : targetWidth;
+                        final h = stageConstraints.maxHeight.isFinite
+                            ? stageConstraints.maxHeight
+                            : targetHeight;
+                        return Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            TrackArtwork(
+                              key: const ValueKey('now_playing_song_art'),
+                              url: coverUrl,
+                              size: squareSize,
+                              width: w,
+                              height: h,
+                              borderRadius: targetRadius,
+                              keepPreviousOnChange: true,
+                            ),
+                            if (showWarmingScrim)
+                              ColoredBox(
+                                color: Colors.black.withValues(alpha: 0.42),
+                                child: Center(
+                                  child:
+                                      WidgetsBinding.instance
+                                          is WidgetsFlutterBinding
+                                      ? const BeatIndicator(color: Colors.white)
+                                      : const SizedBox.shrink(),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

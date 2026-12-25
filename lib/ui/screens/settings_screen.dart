@@ -68,6 +68,13 @@ final class _SettingsScreenState extends State<SettingsScreen> {
     _syncProfileControllers(force: true);
     widget.appState.settings.addListener(_onSettingsAccountChanged);
     unawaited(widget.appState.discordRpc.refreshConnectionStatus());
+    if (widget.appState.playback.currentAudioDevices.length <= 1) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(widget.appState.playback.initEngine());
+        }
+      });
+    }
   }
 
   @override

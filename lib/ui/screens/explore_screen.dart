@@ -148,7 +148,7 @@ final class _ExploreScreenState extends State<ExploreScreen> {
       animation: Listenable.merge([
         app.library,
         app.playback.transport,
-        app.downloads,
+        app.downloads.statusChanges,
         app.palette,
       ]),
       builder: (context, _) {

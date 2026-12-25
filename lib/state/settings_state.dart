@@ -651,8 +651,8 @@ final class SettingsState extends ChangeNotifier {
       'Phase 1-2 (Cookie auth, 10-band EQ, loudness trim, watchtime dev gate)';
   CommandResult? get lastResult => _lastResult;
 
-  Future<void> restoreAll() async {
-    await restoreAuth();
+  Future<void> restoreAll({bool deferProfileRefresh = false}) async {
+    await restoreAuth(deferProfileRefresh: deferProfileRefresh);
     await reloadFromStore();
   }
 
@@ -829,7 +829,7 @@ final class SettingsState extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> restoreAuth() async {
+  Future<void> restoreAuth({bool deferProfileRefresh = false}) async {
     try {
       await _auth.restoreAccounts();
     } catch (_) {
@@ -840,7 +840,9 @@ final class SettingsState extends ChangeNotifier {
     if (_disposed) return;
     _authStatus = _auth.status;
     notifyListeners();
-    if (_authStatus.isAuthenticated && _googleProfile == null) {
+    if (!deferProfileRefresh &&
+        _authStatus.isAuthenticated &&
+        _googleProfile == null) {
       unawaited(refreshAccountProfile());
     }
   }

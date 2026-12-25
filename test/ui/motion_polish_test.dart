@@ -865,4 +865,82 @@ void main() {
     await tester.pumpAndSettle();
     expect(x(), switched);
   });
+
+  testWidgets(
+    'ResonanceBackdrop renders at full native 1440x900 resolution with RepaintBoundary isolation',
+    (tester) async {
+      const desktopSize = Size(1440, 900);
+      tester.view.physicalSize = desktopSize;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      ResonanceBackdrop.resetPersistedStateForTest();
+      addTearDown(ResonanceBackdrop.resetPersistedStateForTest);
+      ResonanceBackdrop.seedPersistedStateForTest(simTime: 2.15);
+
+      await tester.runAsync(
+        () => ui.FragmentProgram.fromAsset('shaders/resonance.frag'),
+      );
+      const warmPalette = TrackPalette(
+        dominantArgb: 0xff9b2c3a,
+        vibrantArgb: 0xfff19b3f,
+        lightAccentArgb: 0xfff5ba7a,
+        mutedArgb: 0xff5a3340,
+        darkSurfaceArgb: 0xff160d12,
+        onDarkSurfaceArgb: 0xffffffff,
+        onDarkContrastRatio: 11,
+      );
+      final key = GlobalKey();
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(size: desktopSize),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: RepaintBoundary(
+              key: key,
+              child: const ResonanceBackdrop(
+                palette: warmPalette,
+                isPlaying: true,
+                child: SizedBox.expand(),
+              ),
+            ),
+          ),
+        ),
+      );
+      final dynamic state = tester.state(find.byType(ResonanceBackdrop));
+      await state.prepareShader();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 34));
+      await tester.pump(const Duration(milliseconds: 34));
+
+      // Verify both the shader layer and foreground child sit in separate RepaintBoundaries.
+      expect(
+        find.descendant(
+          of: find.byType(ResonanceBackdrop),
+          matching: find.byType(RepaintBoundary),
+        ),
+        findsNWidgets(2),
+      );
+
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(key),
+      );
+      await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        try {
+          final bytes = (await image.toByteData())!.buffer.asUint8List();
+          var maxRed = 0;
+          for (var i = 0; i < bytes.length; i += 4) {
+            if (bytes[i] > maxRed) maxRed = bytes[i];
+          }
+          expect(maxRed, greaterThan(40));
+        } finally {
+          image.dispose();
+        }
+      });
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

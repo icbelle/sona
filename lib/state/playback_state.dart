@@ -1637,9 +1637,10 @@ final class PlaybackState extends ChangeNotifier {
         (QueueSource.isLikelyExpiredUrlError(errorMessage) ||
             tailLogs.any(QueueSource.isLikelyExpiredUrlError));
 
-    // 1. Single automatic re-resolve on expired/403 googlevideo URL.
+    // 1. Single automatic re-resolve on expired/403 googlevideo URL or broken HLS open.
     if (!_retriedExpiredUrl && expiredHint) {
       _retriedExpiredUrl = true;
+      _queueSource.deprioritizeClient(_lastResolvedStream?.resolvedByClient);
       final resumePos = _snapshot.position > Duration.zero
           ? _snapshot.position
           : _lastNonZeroPosition;
@@ -1998,6 +1999,7 @@ final class PlaybackState extends ChangeNotifier {
           ? _snapshot.position
           : _lastNonZeroPosition;
       try {
+        _queueSource.deprioritizeClient(_lastResolvedStream?.resolvedByClient);
         _queueSource.invalidate(track.videoId);
         final refreshed = await _queueSource.resolveForPlay(
           track,

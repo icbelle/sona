@@ -25,6 +25,7 @@ final class SqliteSettingsStore implements SettingsStore {
   final DateTime Function() _now;
   bool _migrationChecked = false;
   Future<Map<String, dynamic>>? _inFlightRead;
+  Future<void>? _writeChain;
 
   @override
   Future<Map<String, dynamic>> readAll() {
@@ -80,26 +81,45 @@ final class SqliteSettingsStore implements SettingsStore {
   }
 
   @override
-  Future<void> writeAll(Map<String, dynamic> values) async {
-    if (values.isEmpty) {
-      return;
+  Future<void> writeAll(Map<String, dynamic> values) {
+    if (values.isEmpty || !_db.isOpen) {
+      return Future<void>.value();
     }
     _inFlightRead = null;
-    final nowMs = _now().toUtc().millisecondsSinceEpoch;
-    final deviceId = _db.deviceId;
-    await _db.transaction((txn) async {
-      final batch = txn.batch();
-      for (final entry in values.entries) {
-        batch.insert('settings', {
-          'key': entry.key,
-          'value_json': jsonEncode(entry.value),
-          'updated_at_ms': nowMs,
-          'deleted': 0,
-          'device_id': deviceId,
-        }, conflictAlgorithm: ConflictAlgorithm.replace);
-      }
-      await batch.commit(noResult: true);
-    });
-    _migrationChecked = true;
+    final snapshot = Map<String, dynamic>.from(values);
+
+    Future<void> runWrite() async {
+      if (!_db.isOpen) return;
+      final nowMs = _now().toUtc().millisecondsSinceEpoch;
+      final deviceId = _db.deviceId;
+      await _db.transaction((txn) async {
+        final batch = txn.batch();
+        for (final entry in snapshot.entries) {
+          batch.insert('settings', {
+            'key': entry.key,
+            'value_json': jsonEncode(entry.value),
+            'updated_at_ms': nowMs,
+            'deleted': 0,
+            'device_id': deviceId,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        await batch.commit(noResult: true);
+      });
+      _migrationChecked = true;
+    }
+
+    final previous = _writeChain;
+    late final Future<void> next;
+    next =
+        (previous == null
+                ? runWrite()
+                : previous.catchError((_) {}).then((_) => runWrite()))
+            .whenComplete(() {
+              if (identical(_writeChain, next)) {
+                _writeChain = null;
+              }
+            });
+    _writeChain = next;
+    return next;
   }
 }

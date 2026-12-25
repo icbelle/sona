@@ -8,6 +8,8 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:ytmusic_client/ui/widgets/dawn_intro.dart';
+import 'package:ytmusic_client/ui/widgets/sound_canvas.dart';
 import 'package:ytmusic_client/ui/widgets/startup_gate.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -55,9 +57,27 @@ void _runPostSplashWarmup() {
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   bool simple = false;
+  // Run fast local startup (SQLite + settings + cached Home & sidebar playlists)
+  // in parallel with offscreen GPU shader warm-up (DawnIntro + ShoreBackdrop)
+  // BEFORE showing the first Win32 frame so zero DB, credential, or cold HLSL
+  // compilation interrupts DawnIntro.
+  Widget? preloadedRoot;
+  Future<Widget> rootFuture;
+  try {
+    final results = await Future.wait<Object?>([
+      DawnIntro.warmUpShader(),
+      SoundCanvas.warmUpShoreShader(),
+      _initialize((value) => simple = value, launchArgs: args),
+    ]);
+    preloadedRoot = results[2]! as Widget;
+    rootFuture = Future<Widget>.value(preloadedRoot);
+  } catch (error, stackTrace) {
+    rootFuture = Future<Widget>.error(error, stackTrace);
+  }
   runApp(
     StartupGate(
-      startup: _initialize((value) => simple = value, launchArgs: args),
+      startup: rootFuture,
+      initialRoot: preloadedRoot,
       reducedMotion: () => simple,
       onRevealComplete: _runPostSplashWarmup,
     ),
@@ -127,12 +147,22 @@ Future<Widget> _initialize(
       ? AndroidAudioServiceBridge(appState: appState)
       : const NoopMediaControlsBridge();
   _activeMediaControls = mediaControls;
-  // Defer WinRT SMTC COM setup and heavy libmpv/analytics warm-up until the
-  // startup splash reveal finishes so zero native stalls interrupt the wave.
+
+  // Defer live background sync and update checks until the startup splash
+  // reveal finishes (cached Home feed + cached sidebar playlists are already
+  // rendered on Frame 0). Windows SMTC stays lazy until first track playback
+  // so neither smtc_windows.dll nor libmpv-2.dll ever freezes the UI thread.
   _pendingPostSplashWarmup = () {
     appState.triggerDeferredWarmup();
     if (identical(_activeMediaControls, mediaControls)) {
-      unawaited(mediaControls.initialize());
+      if (mediaControls is WindowsSmtcBridge) {
+        mediaControls.attachLazy();
+      } else {
+        unawaited(mediaControls.initialize());
+      }
+    }
+    if (Platform.isWindows && uiMode == UiMode.real && kUpdateRepo.isNotEmpty) {
+      appState.updates.scheduleStartupCheck();
     }
   };
   if (_postSplashWarmupTriggered) {
@@ -147,9 +177,6 @@ Future<Widget> _initialize(
     );
   }
 
-  if (Platform.isWindows && uiMode == UiMode.real && kUpdateRepo.isNotEmpty) {
-    appState.updates.scheduleStartupCheck();
-  }
   loaded(appState.settings.reduceVisualMotion);
   return uiMode == UiMode.real
       ? ProductionApp(appState: appState, enableStartupSplash: false)

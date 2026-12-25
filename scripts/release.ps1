@@ -807,7 +807,7 @@ function Build-HybridPatchArtifacts {
       throw "Required patch file missing from release bundle: $requiredPatch"
     }
   }
-  foreach ($requiredRuntime in @('flutter_windows.dll', 'libmpv-2.dll', 'data/icudtl.dat')) {
+  foreach ($requiredRuntime in @('flutter_windows.dll', 'libmpv-2.dll', 'data/icudtl.dat', 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll')) {
     if (-not $runtimeFilesMap.Contains($requiredRuntime)) {
       Remove-Item -LiteralPath $tempZipPath -Force -ErrorAction SilentlyContinue
       throw "Required runtime file missing from release bundle: $requiredRuntime"
@@ -858,7 +858,8 @@ function Build-WinGetManifests {
     [PSCustomObject]$Target,
     [string]$DistDir,
     [string]$InstallerName,
-    [string]$Sha256Upper
+    [string]$Sha256Upper,
+    [switch]$LegacyInno
   )
 
   $schemaVersion = '1.9.0'
@@ -880,6 +881,27 @@ ManifestType: version
 ManifestVersion: $schemaVersion
 "@
 
+  $installerType = if ($LegacyInno) { 'inno' } else { 'exe' }
+  $productCodeYaml = if ($LegacyInno) { "'{8B58AFD3-2BD8-4B03-AEB7-16EF5B4C5B54}_is1'" } else { 'Sona' }
+  $switchesYaml = if ($LegacyInno) {
+    @"
+InstallerSwitches:
+  Silent: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS
+  SilentWithProgress: /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS
+  Upgrade: /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS
+  Log: /LOG="<LOGPATH>"
+"@
+  }
+  else {
+    @"
+InstallerSwitches:
+  Silent: /VERYSILENT /CLOSEAPPLICATIONS
+  SilentWithProgress: /SILENT /CLOSEAPPLICATIONS
+  Upgrade: /VERYSILENT /CLOSEAPPLICATIONS
+  Log: /LOG="<LOGPATH>"
+"@
+  }
+
   $installerYaml = @"
 # Created using scripts/release.ps1
 # yaml-language-server: `$schema=https://aka.ms/winget-manifest.installer.$schemaVersion.schema.json
@@ -889,21 +911,20 @@ PackageVersion: $($Target.Version)
 Platform:
 - Windows.Desktop
 MinimumOSVersion: 10.0.19041.0
-InstallerType: exe
+InstallerType: $installerType
 Scope: user
 InstallModes:
 - interactive
 - silent
-InstallerSwitches:
-  Silent: /VERYSILENT /CLOSEAPPLICATIONS
-  SilentWithProgress: /SILENT /CLOSEAPPLICATIONS
-  Upgrade: /VERYSILENT /CLOSEAPPLICATIONS
+- silentWithProgress
+$switchesYaml
 UpgradeBehavior: install
 AppsAndFeaturesEntries:
 - DisplayName: Sona
   Publisher: Sona
   DisplayVersion: $($Target.Version)
-  InstallerType: exe
+  ProductCode: $productCodeYaml
+  InstallerType: $installerType
 Installers:
 - Architecture: x64
   InstallerUrl: $installerUrl
@@ -1232,7 +1253,8 @@ try {
       -Target $target `
       -DistDir $distDir `
       -InstallerName $installerName `
-      -Sha256Upper $dryWingetSha
+      -Sha256Upper $dryWingetSha `
+      -LegacyInno:$LegacyInno
     Write-CheckLine -Status 'PASS' -Label 'WinGet manifests' -Detail "$($dryWinget.ManifestDir) (schema $($dryWinget.SchemaVersion))"
     $null = Invoke-WinGetManifestValidation -ManifestDir $dryWinget.ManifestDir -FatalOnError
 
@@ -1394,7 +1416,8 @@ try {
     -Target $target `
     -DistDir $distDir `
     -InstallerName $installerName `
-    -Sha256Upper $sha256Upper
+    -Sha256Upper $sha256Upper `
+    -LegacyInno:$LegacyInno
   Write-Host "  WinGet Dir: $($wingetResult.ManifestDir)"
   $null = Invoke-WinGetManifestValidation -ManifestDir $wingetResult.ManifestDir -FatalOnError
 

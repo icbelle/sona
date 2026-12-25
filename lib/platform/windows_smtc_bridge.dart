@@ -29,6 +29,8 @@ final class WindowsSmtcBridge implements MediaControlsBridge {
   String? _lastMetadataSignature;
   PlaybackPhase? _lastPhase;
   DateTime _lastTimelinePush = DateTime.fromMillisecondsSinceEpoch(0);
+  Future<void>? _initFuture;
+  bool _lazyTriggerAttached = false;
   bool _initialized = false;
   bool _disposed = false;
 
@@ -38,8 +40,59 @@ final class WindowsSmtcBridge implements MediaControlsBridge {
     _appState.playback.recordDiagnosticLog(line);
   }
 
+  /// Defers loading `smtc_windows.dll` and initializing WinRT COM until the
+  /// first track loads or playback begins so app launch incurs zero native
+  /// SMTC overhead on the UI thread.
+  void attachLazy() {
+    if (_initialized || _disposed || _lazyTriggerAttached) return;
+    final snap = _appState.playback.snapshot;
+    if (snap.track != null || snap.phase != PlaybackPhase.idle) {
+      unawaited(initialize());
+      return;
+    }
+    _lazyTriggerAttached = true;
+    _appState.playback.transport.addListener(_onPlaybackForLazyInit);
+  }
+
+  void _onPlaybackForLazyInit() {
+    if (_disposed || _initialized) {
+      _detachLazyTrigger();
+      return;
+    }
+    final snap = _appState.playback.snapshot;
+    if (snap.track != null || snap.phase != PlaybackPhase.idle) {
+      _detachLazyTrigger();
+      unawaited(initialize());
+    }
+  }
+
+  void _detachLazyTrigger() {
+    if (!_lazyTriggerAttached) return;
+    _lazyTriggerAttached = false;
+    _appState.playback.transport.removeListener(_onPlaybackForLazyInit);
+  }
+
   @override
   Future<void> initialize() async {
+    if (_initialized || _disposed) return;
+    _detachLazyTrigger();
+    final pending = _initFuture;
+    if (pending != null) {
+      await pending;
+      return;
+    }
+    final future = _initializeOnce();
+    _initFuture = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_initFuture, future)) {
+        _initFuture = null;
+      }
+    }
+  }
+
+  Future<void> _initializeOnce() async {
     if (_initialized || _disposed) return;
     try {
       const config = SMTCConfig(
@@ -224,6 +277,7 @@ final class WindowsSmtcBridge implements MediaControlsBridge {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _detachLazyTrigger();
     _appState.playback.removeListener(_syncFromPlayback);
     _appState.settings.removeListener(_syncFromPlayback);
     await _buttonSub?.cancel();

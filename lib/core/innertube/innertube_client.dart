@@ -7,12 +7,27 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:ytmusic_client/core/config/app_config.dart';
 import 'package:ytmusic_client/core/config/client_identity.dart';
 import 'package:ytmusic_client/core/innertube/auth.dart';
+
+const int _kIsolateJsonDecodeThresholdBytes = 48 * 1024;
+
+Map<String, dynamic> _decodeUtf8JsonMapSync(Uint8List bytes) {
+  final body = utf8.decode(bytes, allowMalformed: true);
+  final decoded = jsonDecode(body);
+  if (decoded is Map<String, dynamic>) {
+    return decoded;
+  }
+  throw const InnerTubeShapeException(
+    'InnerTube response root is not a JSON object.',
+  );
+}
 
 sealed class InnerTubeException implements Exception {
   const InnerTubeException(this.message);
@@ -292,8 +307,7 @@ final class InnerTubeClient {
           );
         }
 
-        final bodyText = utf8.decode(response.bodyBytes, allowMalformed: true);
-        final decoded = _decodeJsonMap(bodyText);
+        final decoded = await _decodeJsonBytes(response.bodyBytes);
         _throwIfApiErrorPayload(decoded);
         requireCurrentSession();
         if (account == null) {
@@ -567,15 +581,12 @@ final class InnerTubeClient {
     }
   }
 
-  Map<String, dynamic> _decodeJsonMap(String body) {
+  Future<Map<String, dynamic>> _decodeJsonBytes(Uint8List bytes) async {
     try {
-      final decoded = jsonDecode(body);
-      if (decoded is Map<String, dynamic>) {
-        return decoded;
+      if (bytes.length >= _kIsolateJsonDecodeThresholdBytes) {
+        return await Isolate.run(() => _decodeUtf8JsonMapSync(bytes));
       }
-      throw const InnerTubeShapeException(
-        'InnerTube response root is not a JSON object.',
-      );
+      return _decodeUtf8JsonMapSync(bytes);
     } on FormatException catch (e) {
       throw InnerTubeShapeException(
         'Invalid JSON in InnerTube response: ${e.message}',

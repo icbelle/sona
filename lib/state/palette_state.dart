@@ -19,6 +19,7 @@ final class PaletteState extends ChangeNotifier {
   TrackPalette _dynamicPalette = TrackPalette.fallback;
   TrackPalette? _staticOverride;
   bool _extracting = false;
+  final ValueNotifier<bool> _extractingNotifier = ValueNotifier<bool>(false);
   String? _currentVideoId;
   String? _currentThumbnailUrl;
   String? _lastObservedVideoId;
@@ -29,20 +30,37 @@ final class PaletteState extends ChangeNotifier {
   TrackPalette get dynamicPalette => _dynamicPalette;
   bool get isStaticOverrideActive => _staticOverride != null;
   bool get extracting => _extracting;
+  ValueListenable<bool> get extractingListenable => _extractingNotifier;
   String? get currentVideoId => _currentVideoId;
   String? get currentThumbnailUrl => _currentThumbnailUrl;
   String get phaseLabel =>
       'Phase 6 (Pure-Dart cover-art palette extraction & SQLite cache)';
   CommandResult? get lastResult => _lastResult;
 
+  static bool _sameVisualColors(TrackPalette a, TrackPalette b) =>
+      a.dominantArgb == b.dominantArgb &&
+      a.vibrantArgb == b.vibrantArgb &&
+      a.mutedArgb == b.mutedArgb &&
+      a.darkSurfaceArgb == b.darkSurfaceArgb &&
+      a.lightAccentArgb == b.lightAccentArgb &&
+      a.onDarkSurfaceArgb == b.onDarkSurfaceArgb &&
+      a.isFallback == b.isFallback;
+
+  void _setExtracting(bool value) {
+    _extracting = value;
+    if (!_disposed && _extractingNotifier.value != value) {
+      _extractingNotifier.value = value;
+    }
+  }
+
   void attach({
     required PaletteService service,
     required PlaybackState playback,
   }) {
-    _playback?.removeListener(_onPlaybackChanged);
+    _playback?.transport.removeListener(_onPlaybackChanged);
     _service = service;
     _playback = playback;
-    _playback?.addListener(_onPlaybackChanged);
+    _playback?.transport.addListener(_onPlaybackChanged);
   }
 
   void _onPlaybackChanged() {
@@ -78,8 +96,10 @@ final class PaletteState extends ChangeNotifier {
     final gen = ++_generation;
     _currentVideoId = track.videoId;
     _currentThumbnailUrl = PaletteService.selectPreferredThumbnailUrl(track);
-    _extracting = true;
-    _notify();
+    _setExtracting(true);
+    // Do NOT broadcast broad UI notifyListeners() before extraction completes:
+    // the active palette has not changed yet, so emitting here would force
+    // every screen listening to PaletteState to rebuild twice per track change.
 
     try {
       final extracted = await service.getPaletteForTrack(
@@ -89,24 +109,30 @@ final class PaletteState extends ChangeNotifier {
       if (_disposed || gen != _generation) {
         return CommandSuccess<TrackPalette>(extracted);
       }
+      final prevEffective = palette;
       _dynamicPalette = extracted;
       _currentThumbnailUrl = extracted.sourceUrl ?? _currentThumbnailUrl;
-      _extracting = false;
+      _setExtracting(false);
       final result = CommandSuccess<TrackPalette>(extracted);
       _lastResult = result;
-      _notify();
+      if (!_sameVisualColors(palette, prevEffective) || forceRefresh) {
+        _notify();
+      }
       return result;
     } catch (e) {
       if (_disposed || gen != _generation) {
         return CommandFailure(InvalidState('$e'));
       }
-      _extracting = false;
+      final prevEffective = palette;
+      _setExtracting(false);
       _dynamicPalette = TrackPalette.fallback;
       final result = CommandFailure(
         InvalidState('Palette extraction failed: $e'),
       );
       _lastResult = result;
-      _notify();
+      if (!_sameVisualColors(palette, prevEffective) || forceRefresh) {
+        _notify();
+      }
       return result;
     }
   }
@@ -138,7 +164,7 @@ final class PaletteState extends ChangeNotifier {
     final gen = ++_generation;
     _currentVideoId = null;
     _currentThumbnailUrl = trimmed;
-    _extracting = true;
+    _setExtracting(true);
     _notify();
 
     try {
@@ -150,7 +176,7 @@ final class PaletteState extends ChangeNotifier {
         return CommandSuccess<TrackPalette>(extracted);
       }
       _dynamicPalette = extracted;
-      _extracting = false;
+      _setExtracting(false);
       final result = CommandSuccess<TrackPalette>(extracted);
       _lastResult = result;
       _notify();
@@ -159,7 +185,7 @@ final class PaletteState extends ChangeNotifier {
       if (_disposed || gen != _generation) {
         return CommandFailure(InvalidState('$e'));
       }
-      _extracting = false;
+      _setExtracting(false);
       _dynamicPalette = TrackPalette.fallback;
       final result = CommandFailure(
         InvalidState('Palette extraction failed: $e'),
@@ -180,7 +206,7 @@ final class PaletteState extends ChangeNotifier {
 
   void resetDefault() {
     _generation++;
-    _extracting = false;
+    _setExtracting(false);
     _currentVideoId = null;
     _currentThumbnailUrl = null;
     _dynamicPalette = TrackPalette.fallback;
@@ -197,7 +223,8 @@ final class PaletteState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _playback?.removeListener(_onPlaybackChanged);
+    _playback?.transport.removeListener(_onPlaybackChanged);
+    _extractingNotifier.dispose();
     super.dispose();
   }
 }

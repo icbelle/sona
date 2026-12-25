@@ -90,7 +90,7 @@ final class SearchScreen extends StatelessWidget {
         appState.search,
         appState.playback.transport,
         appState.library,
-        appState.downloads,
+        appState.downloads.statusChanges,
         appState.palette,
       ]),
       builder: (context, _) {

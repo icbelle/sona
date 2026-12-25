@@ -9,12 +9,25 @@ class ContentRevealGate extends InheritedWidget {
   const ContentRevealGate({
     super.key,
     required this.ready,
+    this.splashActive = false,
     required super.child,
   });
   final bool ready;
+
+  /// True while the full-screen startup [DawnIntro] shader is still mounted
+  /// above the app shell so background shaders (such as `ShoreBackdrop`) pause
+  /// and avoid running two full-screen GLSL shaders simultaneously.
+  final bool splashActive;
+
+  static bool isSplashActive(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<ContentRevealGate>()
+          ?.splashActive ??
+      false;
+
   @override
   bool updateShouldNotify(ContentRevealGate oldWidget) =>
-      ready != oldWidget.ready;
+      ready != oldWidget.ready || splashActive != oldWidget.splashActive;
 }
 
 class FeedEntrance extends StatefulWidget {
@@ -22,9 +35,16 @@ class FeedEntrance extends StatefulWidget {
     super.key,
     required this.padding,
     required this.children,
+    this.trailingSlivers = const [],
   });
   final EdgeInsetsGeometry padding;
   final List<Widget> children;
+
+  /// Optional lazy sliver sections (e.g. `SliverList.builder` or
+  /// `SliverTactileReorderList`) rendered directly after [children] inside a
+  /// single [CustomScrollView] so large track lists virtualize cleanly instead
+  /// of eagerly allocating hundreds of rows or `AnimationController`s.
+  final List<Widget> trailingSlivers;
 
   @override
   State<FeedEntrance> createState() => _ContentListState();
@@ -52,6 +72,20 @@ class _ContentListState extends State<FeedEntrance> {
     });
   }
 
+  Widget _buildEntranceItem(int index, Widget child, {required bool reduced}) {
+    if (child is SizedBox && child.child == null) {
+      return child;
+    }
+    return _Entrance(
+      key: ValueKey(child.key ?? (index, child.runtimeType)),
+      owner: this,
+      id: child.key ?? (index, child.runtimeType),
+      index: index,
+      reduced: reduced,
+      child: child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final reduced = MediaQuery.disableAnimationsOf(context);
@@ -59,6 +93,50 @@ class _ContentListState extends State<FeedEntrance> {
         .dependOnInheritedWidgetOfExactType<ContentRevealGate>();
     ready = (gate?.ready ?? true) && TickerMode.valuesOf(context).enabled;
     checkVisibility();
+
+    final Widget scrollView;
+    if (widget.trailingSlivers.isEmpty) {
+      scrollView = ListView.builder(
+        padding: widget.padding,
+        itemCount: widget.children.length,
+        itemBuilder: (context, index) =>
+            _buildEntranceItem(index, widget.children[index], reduced: reduced),
+      );
+    } else {
+      final resolved = widget.padding.resolve(Directionality.of(context));
+      final topPad = EdgeInsets.fromLTRB(
+        resolved.left,
+        resolved.top,
+        resolved.right,
+        0,
+      );
+      final trailingHorizontalPad = EdgeInsets.fromLTRB(
+        resolved.left,
+        0,
+        resolved.right,
+        0,
+      );
+      scrollView = CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: topPad,
+            sliver: SliverList.builder(
+              itemCount: widget.children.length,
+              itemBuilder: (context, index) => _buildEntranceItem(
+                index,
+                widget.children[index],
+                reduced: reduced,
+              ),
+            ),
+          ),
+          for (final sliver in widget.trailingSlivers)
+            SliverPadding(padding: trailingHorizontalPad, sliver: sliver),
+          if (resolved.bottom > 0)
+            SliverToBoxAdapter(child: SizedBox(height: resolved.bottom)),
+        ],
+      );
+    }
+
     return NotificationListener<Notification>(
       onNotification: (notice) {
         if (notice is ScrollMetricsNotification ||
@@ -67,23 +145,7 @@ class _ContentListState extends State<FeedEntrance> {
         }
         return false;
       },
-      child: ListView(
-        padding: widget.padding,
-        children: [
-          for (final (index, child) in widget.children.indexed)
-            if (child is SizedBox && child.child == null)
-              child
-            else
-              _Entrance(
-                key: ValueKey(child.key ?? (index, child.runtimeType)),
-                owner: this,
-                id: child.key ?? (index, child.runtimeType),
-                index: index,
-                reduced: reduced,
-                child: child,
-              ),
-        ],
-      ),
+      child: scrollView,
     );
   }
 }
@@ -153,7 +215,11 @@ class _EntranceState extends State<_Entrance>
     final height = box.size.height;
     final limit = viewport.size.height;
     final overlap = math.min(top + height, limit) - math.max(top, 0.0);
-    return limit > 0 && overlap >= math.min(height, limit) * .12;
+    // Cap the trigger overlap at 12 logical px so tall cards (such as Settings'
+    // General card) peeking into the bottom of the viewport animate in right
+    // away instead of leaving an empty black gap until the user scrolls.
+    final threshold = math.min(math.min(height, limit) * .12, 12.0);
+    return limit > 0 && overlap >= threshold;
   }
 
   void start(int order) {
@@ -179,11 +245,15 @@ class _EntranceState extends State<_Entrance>
 
   @override
   Widget build(BuildContext context) {
+    if (done) return widget.child;
+    // Cache the sliding section in a temporary RepaintBoundary while animating
+    // so Fade + Translate composites 1 GPU texture instead of re-rasterizing
+    // dozens of cards every frame; dropped immediately once `done == true`.
     return AnimatedBuilder(
       animation: _progress,
-      child: widget.child,
+      child: RepaintBoundary(child: widget.child),
       builder: (context, child) {
-        final value = done ? 1.0 : _motion?.value ?? 0.0;
+        final value = _motion?.value ?? 0.0;
         return IgnorePointer(
           ignoring: value == 0,
           child: Opacity(

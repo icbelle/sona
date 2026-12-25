@@ -224,23 +224,25 @@ final class _AppShellState extends State<AppShell>
     }
   }
 
-  Widget _playerSlot(Widget child) => AnimatedBuilder(
-    animation: _barProgress,
-    child: child,
-    builder: (context, bar) {
-      final t = _barProgress.value;
-      if (t == 0) return const SizedBox.shrink();
-      // Clip the full-height bar from the bottom. Its top edge and the
-      // adjacent Expanded content move together without squeezing controls.
-      return ClipRect(
-        key: const ValueKey('bottom-player-slot'),
-        child: Align(
-          alignment: Alignment.topCenter,
-          heightFactor: t,
-          child: IgnorePointer(ignoring: !_barVisible, child: bar),
-        ),
-      );
-    },
+  Widget _playerSlot(Widget child) => RepaintBoundary(
+    child: AnimatedBuilder(
+      animation: _barProgress,
+      child: child,
+      builder: (context, bar) {
+        final t = _barProgress.value;
+        if (t == 0) return const SizedBox.shrink();
+        // Clip the full-height bar from the bottom. Its top edge and the
+        // adjacent Expanded content move together without squeezing controls.
+        return ClipRect(
+          key: const ValueKey('bottom-player-slot'),
+          child: Align(
+            alignment: Alignment.topCenter,
+            heightFactor: t,
+            child: IgnorePointer(ignoring: !_barVisible, child: bar),
+          ),
+        );
+      },
+    ),
   );
 
   late final AnimationController _curtainCtrl;
@@ -1350,10 +1352,7 @@ final class _AppShellState extends State<AppShell>
           app.playback.transport,
           app.queue,
           app.library,
-          app.downloads,
           app.settings,
-          app.sync,
-          app.links,
         ]),
         builder: (context, _) {
           final strings = AppStrings.ofCode(app.settings.localeCode);
@@ -1458,14 +1457,12 @@ final class _AppShellState extends State<AppShell>
                         ),
                         child: AnimatedBuilder(
                           animation: _curtainCtrl,
-                          child: RepaintBoundary(
-                            child: NowPlayingScreen(
-                              appState: app,
-                              strings: strings,
-                              initialTab: _nowPlayingInitialTab,
-                              isTransitioning: _nowPlayingTransitioning,
-                              onClose: _closeNowPlaying,
-                            ),
+                          child: NowPlayingScreen(
+                            appState: app,
+                            strings: strings,
+                            initialTab: _nowPlayingInitialTab,
+                            isTransitioning: _nowPlayingTransitioning,
+                            onClose: _closeNowPlaying,
                           ),
                           builder: (context, child) {
                             final t = _curtainCtrl.value.clamp(0.0, 1.0);
@@ -1610,92 +1607,100 @@ final class _AppShellState extends State<AppShell>
     return Column(
       children: [
         Expanded(
-          child: TickerMode(
-            enabled: !_isNowPlayingFullyOpen,
-            child: _buildDesktopWorkspaceBackdrop(
-              context: context,
-              palette: palette,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-                child: Row(
-                  children: [
-                    // 1. Collapsible Left Sidebar (236px expanded <-> 72px compact rail) on refined obsidian panel
-                    AnimatedContainer(
-                      duration: widget.appState.settings.reduceVisualMotion
-                          ? Duration.zero
-                          : const Duration(milliseconds: 240),
-                      curve: Curves.easeOutCubic,
-                      width: _sidebarExpanded ? 236 : 72,
-                      child: _FloatingPanel(
-                        color: AppColors.panel,
-                        child: _DesktopSidebar(
-                          key: const ValueKey('desktop-sidebar'),
-                          appState: widget.appState,
-                          strings: strings,
-                          selected: _activeTab,
-                          expanded: _sidebarExpanded,
-                          accentColor: palette.accent,
-                          onToggleExpand: () => setState(
-                            () => _sidebarExpanded = !_sidebarExpanded,
-                          ),
-                          onSelect: _selectTab,
-                          onOpenPlaylist: _openPlaylist,
-                          onCreatePlaylist: () =>
-                              _showCreatePlaylistDialog(strings),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-
-                    // 2. Center Main Panel (transparent on Home so shared backdrop spans continuously)
-                    Expanded(
-                      child: _FloatingPanel(
-                        color: _activeTab == _NavTab.home
-                            ? Colors.transparent
-                            : AppColors.bg,
-                        child: Column(
-                          children: [
-                            _buildTopBar(
-                              context,
-                              strings,
-                              palette,
-                              compact: false,
-                            ),
-                            AppUpdateBanner(
-                              updates: widget.appState.updates,
+          child: RepaintBoundary(
+            child: Visibility(
+              visible: !_isNowPlayingFullyOpen,
+              maintainState: true,
+              maintainAnimation: true,
+              maintainSize: true,
+              child: TickerMode(
+                enabled: !_isNowPlayingFullyOpen,
+                child: _buildDesktopWorkspaceBackdrop(
+                  context: context,
+                  palette: palette,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                    child: Row(
+                      children: [
+                        // 1. Collapsible Left Sidebar (236px expanded <-> 72px compact rail) on refined obsidian panel
+                        AnimatedContainer(
+                          duration: widget.appState.settings.reduceVisualMotion
+                              ? Duration.zero
+                              : const Duration(milliseconds: 240),
+                          curve: Curves.easeOutCubic,
+                          width: _sidebarExpanded ? 236 : 72,
+                          child: _FloatingPanel(
+                            color: AppColors.panel,
+                            child: _DesktopSidebar(
+                              key: const ValueKey('desktop-sidebar'),
+                              appState: widget.appState,
                               strings: strings,
+                              selected: _activeTab,
+                              expanded: _sidebarExpanded,
+                              accentColor: palette.accent,
+                              onToggleExpand: () => setState(
+                                () => _sidebarExpanded = !_sidebarExpanded,
+                              ),
+                              onSelect: _selectTab,
+                              onOpenPlaylist: _openPlaylist,
+                              onCreatePlaylist: () =>
+                                  _showCreatePlaylistDialog(strings),
                             ),
-                            Expanded(child: _buildActiveScreen(strings)),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    // 3. Right Sidebar (transparent container so app background shows through Lyrics preview)
-                    QueueCurtain(
-                      open: showQueue,
-                      accent: palette.accent,
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 8),
-                        child: _FloatingPanel(
-                          key: const ValueKey('desktop-queue-panel'),
-                          width: 340,
-                          color: Colors.transparent,
-                          child: QueueDrawerContent(
-                            onLyrics: () =>
-                                _openNowPlaying(NowPlayingTab.lyrics),
-                            appState: widget.appState,
-                            strings: strings,
-                            accentColor: palette.accent,
-                            onClose: () =>
-                                setState(() => _queueDrawerOpen = false),
-                            onOpenNowPlaying: () =>
-                                _openNowPlaying(NowPlayingTab.upNext),
                           ),
                         ),
-                      ),
+                        const SizedBox(width: 8),
+
+                        // 2. Center Main Panel (transparent on Home so shared backdrop spans continuously)
+                        Expanded(
+                          child: _FloatingPanel(
+                            color: _activeTab == _NavTab.home
+                                ? Colors.transparent
+                                : AppColors.bg,
+                            child: Column(
+                              children: [
+                                _buildTopBar(
+                                  context,
+                                  strings,
+                                  palette,
+                                  compact: false,
+                                ),
+                                AppUpdateBanner(
+                                  updates: widget.appState.updates,
+                                  strings: strings,
+                                ),
+                                Expanded(child: _buildActiveScreen(strings)),
+                              ],
+                            ),
+                          ),
+                        ),
+
+                        // 3. Right Sidebar (transparent container so app background shows through Lyrics preview)
+                        QueueCurtain(
+                          open: showQueue,
+                          accent: palette.accent,
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: _FloatingPanel(
+                              key: const ValueKey('desktop-queue-panel'),
+                              width: 340,
+                              color: Colors.transparent,
+                              child: QueueDrawerContent(
+                                onLyrics: () =>
+                                    _openNowPlaying(NowPlayingTab.lyrics),
+                                appState: widget.appState,
+                                strings: strings,
+                                accentColor: palette.accent,
+                                onClose: () =>
+                                    setState(() => _queueDrawerOpen = false),
+                                onOpenNowPlaying: () =>
+                                    _openNowPlaying(NowPlayingTab.upNext),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -1792,7 +1797,6 @@ final class _AppShellState extends State<AppShell>
   }) {
     final settings = widget.appState.settings;
     final auth = settings.authStatus;
-    final resolving = widget.appState.links.resolving;
     final account = settings.activeAccount;
     final effectiveName =
         settings.effectiveDisplayName ??
@@ -1914,13 +1918,17 @@ final class _AppShellState extends State<AppShell>
                                 size: 17,
                                 color: AppColors.iconMuted,
                               ),
-                              suffixIcon: resolving
-                                  ? const Padding(
+                              suffixIcon: ListenableBuilder(
+                                listenable: widget.appState.links,
+                                builder: (context, _) {
+                                  if (widget.appState.links.resolving) {
+                                    return const Padding(
                                       padding: EdgeInsets.all(12),
                                       child: BeatIndicator.compact(size: 16),
-                                    )
-                                  : _searchController.text.isNotEmpty
-                                  ? IconButton(
+                                    );
+                                  }
+                                  if (_searchController.text.isNotEmpty) {
+                                    return IconButton(
                                       tooltip: strings.clear,
                                       onPressed: () {
                                         _searchController.clear();
@@ -1938,39 +1946,39 @@ final class _AppShellState extends State<AppShell>
                                         size: 16,
                                         color: AppColors.iconMuted,
                                       ),
-                                    )
-                                  : (compact
-                                        ? null
-                                        : Padding(
-                                            padding: const EdgeInsets.only(
-                                              right: 12,
-                                            ),
-                                            child: Center(
-                                              widthFactor: 1.0,
-                                              child: Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      horizontal: 6,
-                                                      vertical: 2,
-                                                    ),
-                                                decoration: BoxDecoration(
-                                                  borderRadius:
-                                                      BorderRadius.circular(5),
-                                                  border: Border.all(
-                                                    color: AppColors.border,
-                                                  ),
-                                                ),
-                                                child: const Text(
-                                                  'Ctrl K',
-                                                  style: TextStyle(
-                                                    fontFamily: 'monospace',
-                                                    fontSize: 11,
-                                                    color: AppColors.textDim,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          )),
+                                    );
+                                  }
+                                  if (compact) return const SizedBox.shrink();
+                                  return Padding(
+                                    padding: const EdgeInsets.only(right: 12),
+                                    child: Center(
+                                      widthFactor: 1.0,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(
+                                            5,
+                                          ),
+                                          border: Border.all(
+                                            color: AppColors.border,
+                                          ),
+                                        ),
+                                        child: const Text(
+                                          'Ctrl K',
+                                          style: TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 11,
+                                            color: AppColors.textDim,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
                               contentPadding: const EdgeInsets.symmetric(
                                 horizontal: 14,
                                 vertical: 0,
@@ -2424,8 +2432,9 @@ final class _DesktopSidebar extends StatelessWidget {
                     )
                   : lib.playlistsLoading && lib.orderedSidebarPlaylists.isEmpty
                   ? const Center(child: BeatIndicator.compact(size: 18))
-                  : Builder(
-                      builder: (context) {
+                  : ListenableBuilder(
+                      listenable: appState.downloads.statusChanges,
+                      builder: (context, _) {
                         final sidebarPlaylists = ytCollections(appState);
                         return TactileReorderList(
                           accentColor: accentColor,

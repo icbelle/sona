@@ -45,7 +45,7 @@ final class QueueDrawerContent extends StatelessWidget {
       animation: Listenable.merge([
         appState.queue,
         appState.playback.transport,
-        appState.downloads,
+        appState.downloads.statusChanges,
         appState.library,
         appState.settings,
       ]),
@@ -101,224 +101,239 @@ final class QueueDrawerContent extends StatelessWidget {
             Expanded(
               child: ScrollConfiguration(
                 behavior: const NoMouseDragScrollBehavior(),
-                child: ListView(
+                child: CustomScrollView(
                   scrollCacheExtent: const ScrollCacheExtent.pixels(800),
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 20),
-                  children: [
-                    // NOW PLAYING
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                      child: Text(
-                        strings.nowPlayingSection,
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 1.0,
-                          color: AppColors.textMuted,
-                        ),
-                      ),
-                    ),
-
-                    if (currentTrack != null)
-                      Cascade(
-                        1,
-                        child: _NowPlayingQueueCard(
-                          track: currentTrack,
-                          strings: strings,
-                          accentColor: accentColor,
-                          rating: appState.library.ratingFor(
-                            currentTrack.videoId,
-                          ),
-                          onLike: () =>
-                              appState.library.toggleLike(currentTrack),
-                          onDislike: () =>
-                              appState.library.toggleDislike(currentTrack),
-                          onTap: onOpenNowPlaying,
-                        ),
-                      )
-                    else
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: AppColors.card,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AppColors.border),
-                        ),
+                  slivers: [
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                      sliver: SliverToBoxAdapter(
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Text(
-                              strings.nothingPlaying,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textPrimary,
+                            // NOW PLAYING
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                              child: Text(
+                                strings.nowPlayingSection,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 1.0,
+                                  color: AppColors.textMuted,
+                                ),
                               ),
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              strings.queueEmptyHint,
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppColors.textMuted,
+
+                            if (currentTrack != null)
+                              Cascade(
+                                1,
+                                child: _NowPlayingQueueCard(
+                                  track: currentTrack,
+                                  strings: strings,
+                                  accentColor: accentColor,
+                                  rating: appState.library.ratingFor(
+                                    currentTrack.videoId,
+                                  ),
+                                  onLike: () =>
+                                      appState.library.toggleLike(currentTrack),
+                                  onDislike: () => appState.library
+                                      .toggleDislike(currentTrack),
+                                  onTap: onOpenNowPlaying,
+                                ),
+                              )
+                            else
+                              Container(
+                                padding: const EdgeInsets.all(16),
+                                decoration: BoxDecoration(
+                                  color: AppColors.card,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: AppColors.border),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      strings.nothingPlaying,
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.textPrimary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      strings.queueEmptyHint,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: AppColors.textMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            if (currentTrack != null)
+                              _ContextCards(
+                                key: ValueKey(appState.settings.libraryScope),
+                                track: currentTrack,
+                                app: appState,
+                                strings: strings,
+                                accent: accentColor,
+                                onLyrics: onLyrics ?? onOpenNowPlaying,
+                              ),
+
+                            const SizedBox(height: 16),
+
+                            // Autoplay toggle card
+                            _autoplayCard(),
+
+                            const SizedBox(height: 16),
+
+                            // UP NEXT + Clear
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                              child: Row(
+                                children: [
+                                  Text(
+                                    strings.upNextSection,
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 1.0,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  if (q.items.isNotEmpty)
+                                    InkWell(
+                                      onTap: appState.queue.clear,
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 3,
+                                        ),
+                                        child: Text(
+                                          strings.clear,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.textMuted,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                    if (currentTrack != null)
-                      _ContextCards(
-                        key: ValueKey((
-                          appState.settings.libraryScope,
-                          currentTrack.videoId,
-                        )),
-                        app: appState,
-                        strings: strings,
-                        accent: accentColor,
-                        onLyrics: onLyrics ?? onOpenNowPlaying,
-                      ),
 
-                    const SizedBox(height: 16),
-
-                    // Autoplay toggle card
-                    _autoplayCard(),
-
-                    const SizedBox(height: 16),
-
-                    // UP NEXT + Clear
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-                      child: Row(
-                        children: [
-                          Text(
-                            strings.upNextSection,
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1.0,
-                              color: AppColors.textMuted,
-                            ),
-                          ),
-                          const Spacer(),
-                          if (q.items.isNotEmpty)
-                            InkWell(
-                              onTap: appState.queue.clear,
-                              borderRadius: BorderRadius.circular(6),
-                              child: Padding(
+                            if (upNextIndices.isEmpty)
+                              Padding(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 3,
+                                  horizontal: 8,
+                                  vertical: 8,
                                 ),
                                 child: Text(
-                                  strings.clear,
+                                  strings.queueEmpty,
                                   style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
                                     color: AppColors.textMuted,
                                   ),
                                 ),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
 
-                    if (upNextIndices.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 8,
-                        ),
-                        child: Text(
-                          strings.queueEmpty,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: AppColors.textMuted,
-                          ),
-                        ),
-                      )
-                    else
-                      TactileReorderList(
-                        itemCount: upNextIndices.length,
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        accentColor: accentColor,
-                        onReorder: (oldLocal, newLocal) {
-                          if (oldLocal < 0 ||
-                              oldLocal >= upNextIndices.length ||
-                              newLocal < 0 ||
-                              newLocal >= upNextIndices.length) {
-                            return;
-                          }
-                          appState.queue.reorder(
-                            upNextIndices[oldLocal],
-                            upNextIndices[newLocal],
-                          );
-                        },
-                        itemBuilder: (context, localIdx) {
-                          final idx = upNextIndices[localIdx];
-                          final queueItem = q.items[idx];
-                          return RemoveGesture(
-                            key: ValueKey<Object>((
-                              'drawer_q',
-                              ObjectKey(queueItem),
-                            )),
-                            deleteLabel: strings.actionSwipeRemove,
-                            onDelete: () async {
-                              final items = appState.queue.snapshot.items;
-                              if (idx >= items.length ||
-                                  !identical(items[idx], queueItem)) {
-                                return;
-                              }
-                              final removal = appState.queue.removeAt(idx);
-                              AppToastHost.show(
-                                context,
-                                duration: appState.settings.queueNoticeDuration,
-                                message: strings.toastQueueRemoved(
-                                  queueItem.track.title,
-                                ),
-                                actionLabel: strings.actionUndo,
-                                onAction: () =>
-                                    appState.queue.insertAt(idx, queueItem),
-                                stripeColor: accentColor,
-                                icon: SonaIcons.trash,
-                              );
-                              await removal;
-                            },
-                            child: Cascade(
-                              4 + localIdx,
-                              child: _QueueItemRow(
-                                reorderIndex: localIdx,
-                                track: queueItem.track,
-                                strings: strings,
-                                onTap: () => appState.queue.jumpTo(idx),
-                                onMoreTap: (pos) => showTrackContextMenu(
-                                  context: context,
-                                  globalPosition: pos,
-                                  appState: appState,
-                                  strings: strings,
+                    if (upNextIndices.isNotEmpty)
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        sliver: SliverTactileReorderList(
+                          itemCount: upNextIndices.length,
+                          accentColor: accentColor,
+                          onReorder: (oldLocal, newLocal) {
+                            if (oldLocal < 0 ||
+                                oldLocal >= upNextIndices.length ||
+                                newLocal < 0 ||
+                                newLocal >= upNextIndices.length) {
+                              return;
+                            }
+                            appState.queue.reorder(
+                              upNextIndices[oldLocal],
+                              upNextIndices[newLocal],
+                            );
+                          },
+                          itemBuilder: (context, localIdx) {
+                            final idx = upNextIndices[localIdx];
+                            final queueItem = q.items[idx];
+                            return RemoveGesture(
+                              key: ValueKey<Object>((
+                                'drawer_q',
+                                ObjectKey(queueItem),
+                              )),
+                              deleteLabel: strings.actionSwipeRemove,
+                              onDelete: () async {
+                                final items = appState.queue.snapshot.items;
+                                if (idx >= items.length ||
+                                    !identical(items[idx], queueItem)) {
+                                  return;
+                                }
+                                final removal = appState.queue.removeAt(idx);
+                                AppToastHost.show(
+                                  context,
+                                  duration:
+                                      appState.settings.queueNoticeDuration,
+                                  message: strings.toastQueueRemoved(
+                                    queueItem.track.title,
+                                  ),
+                                  actionLabel: strings.actionUndo,
+                                  onAction: () =>
+                                      appState.queue.insertAt(idx, queueItem),
+                                  stripeColor: accentColor,
+                                  icon: SonaIcons.trash,
+                                );
+                                await removal;
+                              },
+                              child: Cascade(
+                                4 + localIdx,
+                                child: _QueueItemRow(
+                                  reorderIndex: localIdx,
                                   track: queueItem.track,
-                                  queueIndex: idx,
-                                  onCloseQueue: onClose,
+                                  strings: strings,
+                                  onTap: () => appState.queue.jumpTo(idx),
+                                  onMoreTap: (pos) => showTrackContextMenu(
+                                    context: context,
+                                    globalPosition: pos,
+                                    appState: appState,
+                                    strings: strings,
+                                    track: queueItem.track,
+                                    queueIndex: idx,
+                                    onCloseQueue: onClose,
+                                  ),
                                 ),
                               ),
-                            ),
-                          );
-                        },
+                            );
+                          },
+                        ),
                       ),
 
-                    if (q.autoplayEnabled && q.hasMore) ...[
-                      const SizedBox(height: 12),
-                      OutlinedButton.icon(
-                        onPressed: q.autoExtending
-                            ? null
-                            : appState.queue.loadMoreRadio,
-                        icon: q.autoExtending
-                            ? const BeatIndicator.compact(size: 14)
-                            : const Icon(SonaIcons.sparkle, size: 15),
-                        label: Text(strings.loadMoreRadio),
+                    if (q.autoplayEnabled && q.hasMore)
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                        sliver: SliverToBoxAdapter(
+                          child: OutlinedButton.icon(
+                            onPressed: q.autoExtending
+                                ? null
+                                : appState.queue.loadMoreRadio,
+                            icon: q.autoExtending
+                                ? const BeatIndicator.compact(size: 14)
+                                : const Icon(SonaIcons.sparkle, size: 15),
+                            label: Text(strings.loadMoreRadio),
+                          ),
+                        ),
                       ),
-                    ],
+
+                    const SliverToBoxAdapter(child: SizedBox(height: 20)),
                   ],
                 ),
               ),
@@ -680,11 +695,13 @@ final class _QueueItemRowState extends State<_QueueItemRow> {
 class _ContextCards extends StatefulWidget {
   const _ContextCards({
     super.key,
+    required this.track,
     required this.app,
     required this.strings,
     required this.accent,
     required this.onLyrics,
   });
+  final Track track;
   final AppState app;
   final AppStrings strings;
   final Color accent;
@@ -696,8 +713,9 @@ class _ContextCards extends StatefulWidget {
 class _Cards extends State<_ContextCards> {
   ArtistPage? yt;
   bool? following;
+  bool _bannerAvailable = true;
   bool busy = false, requested = false;
-  bool _artistLoading = false;
+  int _artistLoadGeneration = 0;
   bool _wasPreviewEnabled = false;
   bool _userReopenedPreview = false;
 
@@ -707,7 +725,7 @@ class _Cards extends State<_ContextCards> {
     _wasPreviewEnabled = widget.app.settings.lyricsPreview;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        loadArtist();
+        unawaited(loadArtist(widget.track));
         loadLyrics();
       }
     });
@@ -716,6 +734,7 @@ class _Cards extends State<_ContextCards> {
   @override
   void didUpdateWidget(_ContextCards old) {
     super.didUpdateWidget(old);
+    final trackChanged = old.track.videoId != widget.track.videoId;
     final previewEnabled = widget.app.settings.lyricsPreview;
     final reopened = !_wasPreviewEnabled && previewEnabled;
     _wasPreviewEnabled = previewEnabled;
@@ -724,7 +743,14 @@ class _Cards extends State<_ContextCards> {
     } else if (reopened) {
       _userReopenedPreview = true;
     }
-    if (reopened || (!requested && previewEnabled)) {
+    if (trackChanged) {
+      requested = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(loadArtist(widget.track));
+        loadLyrics();
+      });
+    } else if (reopened || (!requested && previewEnabled)) {
       if (reopened) requested = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) loadLyrics(forceIfEmpty: reopened);
@@ -743,21 +769,41 @@ class _Cards extends State<_ContextCards> {
     );
   }
 
-  Future<void> loadArtist() async {
-    if (_artistLoading) return;
-    _artistLoading = true;
+  Future<void> loadArtist(Track track) async {
+    final gen = ++_artistLoadGeneration;
     final app = widget.app;
     try {
-      final track =
-          app.playback.snapshot.track ?? app.queue.snapshot.currentItem?.track;
-      if (track == null) return;
-      yt = await app.library.previewArtist(track);
-      following = yt == null ? null : app.library.subscriptionStatus(yt!);
-      if (mounted) setState(() {});
+      final nextArtist = await app.library.previewArtist(track);
+      if (!mounted || gen != _artistLoadGeneration) return;
+
+      // Pre-decode the new artist banner into Flutter's ImageCache BEFORE
+      // swapping the card so TrackArtwork renders the real photo on Frame 0
+      // (or crossfades directly from the previous artist) with zero dark
+      // silhouette placeholder flash.
+      final nextImage = nextArtist == null
+          ? null
+          : pickBestThumbnailUrl(nextArtist.thumbnails);
+      var bannerReady = nextImage != null && nextImage.trim().isNotEmpty;
+      if (bannerReady && WidgetsBinding.instance is WidgetsFlutterBinding) {
+        bannerReady = await TrackArtwork.precacheCoverAsync(
+          context,
+          nextImage,
+          edge: 316,
+          timeout: const Duration(milliseconds: 2500),
+        );
+        if (!mounted || gen != _artistLoadGeneration) return;
+      }
+
+      final nextFollowing = nextArtist == null
+          ? null
+          : app.library.subscriptionStatus(nextArtist);
+      setState(() {
+        yt = nextArtist;
+        following = nextFollowing;
+        _bannerAvailable = bannerReady;
+      });
     } catch (_) {
       /* Optional metadata may be unavailable offline. */
-    } finally {
-      _artistLoading = false;
     }
   }
 
@@ -836,7 +882,7 @@ class _Cards extends State<_ContextCards> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (image != null && image.isNotEmpty)
+                      if (image != null && image.isNotEmpty && _bannerAvailable)
                         SizedBox(
                           height: 136,
                           child: LayoutBuilder(
@@ -847,12 +893,16 @@ class _Cards extends State<_ContextCards> {
                                   ? constraints.maxWidth
                                   : 316.0;
                               return TrackArtwork(
+                                key: const ValueKey(
+                                  'queue-about-artist-banner',
+                                ),
                                 url: image,
                                 size: w,
                                 width: w,
                                 height: 136,
                                 borderRadius: 0,
                                 showBorder: false,
+                                keepPreviousOnChange: true,
                                 fallbackIcon: SonaIcons.artist,
                               );
                             },
@@ -1443,6 +1493,7 @@ final class _LyricsPreviewScrollerState extends State<_LyricsPreviewScroller> {
 
   Timer? _interpolatedSyncTimer;
   int _lastScrolledLine = -1;
+  bool _tickerEnabled = true;
 
   bool get _isRealFlutterBinding =>
       WidgetsBinding.instance is WidgetsFlutterBinding;
@@ -1462,6 +1513,16 @@ final class _LyricsPreviewScrollerState extends State<_LyricsPreviewScroller> {
         _scrollToLine(widget.activeIndex, animate: false);
       }
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    if (enabled != _tickerEnabled) {
+      _tickerEnabled = enabled;
+      _syncInterpolatedTimer();
+    }
   }
 
   @override
@@ -1521,7 +1582,8 @@ final class _LyricsPreviewScrollerState extends State<_LyricsPreviewScroller> {
   void _syncInterpolatedTimer() {
     if (!_isRealFlutterBinding) return;
     final tick = widget.onInterpolateTick;
-    if (tick != null &&
+    if (_tickerEnabled &&
+        tick != null &&
         widget.isSynced &&
         widget.isPlaying &&
         widget.lines.isNotEmpty) {

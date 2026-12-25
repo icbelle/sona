@@ -39,7 +39,7 @@ String computeProfileInitials({
   return authenticated ? 'YT' : 'SO';
 }
 
-final class ProfileAvatar extends StatelessWidget {
+final class ProfileAvatar extends StatefulWidget {
   const ProfileAvatar({
     super.key,
     required this.initials,
@@ -55,65 +55,110 @@ final class ProfileAvatar extends StatelessWidget {
   final Color? borderColor;
 
   @override
+  State<ProfileAvatar> createState() => _ProfileAvatarState();
+}
+
+final class _ProfileAvatarState extends State<ProfileAvatar> {
+  String _cleanSource = '';
+  bool _isRemote = false;
+  File? _localFile;
+  bool _localFileExists = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveSource(widget.source);
+  }
+
+  @override
+  void didUpdateWidget(covariant ProfileAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.source != widget.source) {
+      _resolveSource(widget.source);
+    }
+  }
+
+  void _resolveSource(String? raw) {
+    final clean = raw?.trim() ?? '';
+    _cleanSource = clean;
+    if (clean.isEmpty) {
+      _isRemote = false;
+      _localFile = null;
+      _localFileExists = false;
+      return;
+    }
+    _isRemote = clean.startsWith('http://') || clean.startsWith('https://');
+    if (_isRemote) {
+      _localFile = null;
+      _localFileExists = false;
+      return;
+    }
+    final file = File(clean);
+    _localFile = file;
+    // Evaluated once per source change (never on every build() repaint).
+    _localFileExists = file.existsSync();
+  }
+
+  Widget _buildFallback() => Container(
+    width: widget.size,
+    height: widget.size,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: AppColors.card,
+      border: widget.borderColor != null
+          ? Border.all(color: widget.borderColor!, width: 1)
+          : null,
+    ),
+    alignment: Alignment.center,
+    child: Text(
+      widget.initials,
+      style: TextStyle(
+        fontSize: (widget.size * 0.38).clamp(10.0, 20.0),
+        fontWeight: FontWeight.w700,
+        color: AppColors.textPrimary,
+      ),
+    ),
+  );
+
+  @override
   Widget build(BuildContext context) {
-    final cleanSource = source?.trim() ?? '';
-    Widget fallback() => Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: AppColors.card,
-        border: borderColor != null
-            ? Border.all(color: borderColor!, width: 1)
-            : null,
-      ),
-      alignment: Alignment.center,
-      child: Text(
-        initials,
-        style: TextStyle(
-          fontSize: (size * 0.38).clamp(10.0, 20.0),
-          fontWeight: FontWeight.w700,
-          color: AppColors.textPrimary,
-        ),
-      ),
-    );
-
-    if (cleanSource.isEmpty) {
-      return fallback();
+    if (_cleanSource.isEmpty || (!_isRemote && !_localFileExists)) {
+      return _buildFallback();
     }
 
-    Widget image;
-    if (cleanSource.startsWith('http://') ||
-        cleanSource.startsWith('https://')) {
-      image = Image.network(
-        cleanSource,
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => fallback(),
-      );
-    } else {
-      final file = File(cleanSource);
-      if (!file.existsSync()) {
-        return fallback();
-      }
-      image = Image.file(
-        file,
-        width: size,
-        height: size,
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => fallback(),
-      );
-    }
+    final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 4.0);
+    final decodePx = (widget.size * dpr).round().clamp(48, 256);
+
+    final Widget image = _isRemote
+        ? Image.network(
+            _cleanSource,
+            width: widget.size,
+            height: widget.size,
+            cacheWidth: decodePx,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.medium,
+            errorBuilder: (_, _, _) => _buildFallback(),
+          )
+        : Image.file(
+            _localFile!,
+            width: widget.size,
+            height: widget.size,
+            cacheWidth: decodePx,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.medium,
+            errorBuilder: (_, _, _) => _buildFallback(),
+          );
 
     return Container(
-      width: size,
-      height: size,
+      width: widget.size,
+      height: widget.size,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: AppColors.card,
-        border: borderColor != null
-            ? Border.all(color: borderColor!, width: 1)
+        border: widget.borderColor != null
+            ? Border.all(color: widget.borderColor!, width: 1)
             : null,
       ),
       child: ClipOval(child: image),

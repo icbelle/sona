@@ -8,14 +8,42 @@
 library;
 
 import 'dart:async';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:isolate';
 
 import 'package:media_kit/media_kit.dart' as mk;
 import 'package:ytmusic_client/core/playback/audio_engine.dart';
 import 'package:ytmusic_client/core/playback/diagnostics_formatter.dart';
 import 'package:ytmusic_client/core/playback/loudness.dart';
 
+void _prewarmLibmpvDllOnWorker() {
+  for (final name in const ['libmpv-2.dll', 'mpv-2.dll', 'mpv-1.dll']) {
+    try {
+      DynamicLibrary.open(name);
+      return;
+    } catch (_) {}
+  }
+}
+
 final class MpvAudioEngine implements AudioEngine {
   MpvAudioEngine({this.maxRecentLogs = 80, this.tlsCaFile});
+
+  static bool _nativeLibraryPrewarmed = false;
+
+  /// Pre-maps `libmpv-2.dll` into the process address space on a background
+  /// worker isolate so Windows DLL disk I/O, Defender scanning, and `DllMain`
+  /// run completely off the UI thread. Subsequent `MediaKit.ensureInitialized()`
+  /// calls on the main isolate resolve the already-loaded module instantly.
+  static Future<void> prewarmNativeLibrary() async {
+    if (_nativeLibraryPrewarmed || !Platform.isWindows) return;
+    _nativeLibraryPrewarmed = true;
+    try {
+      await Isolate.run(_prewarmLibmpvDllOnWorker);
+    } catch (_) {
+      // Non-fatal: `MediaKit.ensureInitialized()` still loads normally on demand.
+    }
+  }
 
   final int maxRecentLogs;
 
@@ -69,6 +97,7 @@ final class MpvAudioEngine implements AudioEngine {
   Uri? _currentUri;
   Map<String, String>? _currentHeaders;
   String? _currentUserAgent;
+  String? _currentStreamLavfOptions;
   Uri? _preloadedUri;
   int _activePlaylistIndex = -1;
   bool _isPlaying = false;
@@ -217,10 +246,10 @@ final class MpvAudioEngine implements AudioEngine {
         safeSet('demuxer-max-bytes', '16MiB'),
         safeSet('demuxer-max-back-bytes', '4MiB'),
         safeSet('network-timeout', '12'),
-        safeSet(
-          'stream-lavf-o',
-          'reconnect=1,reconnect_streamed=1,reconnect_delay_max=3',
-        ),
+        // Omit `reconnect_streamed=1`: FFmpeg treats normal YouTube HLS segment
+        // EOF as a broken live stream and loops `Will reconnect at 712 -> 0`,
+        // corrupting HLS init sections and stalling playback.
+        safeSet('stream-lavf-o', 'reconnect=1,reconnect_delay_max=3'),
         if (caFile != null && caFile.isNotEmpty) ...[
           safeSet('tls-ca-file', caFile),
           safeSet('tls-verify', 'yes'),
@@ -482,6 +511,27 @@ final class MpvAudioEngine implements AudioEngine {
     return filtered;
   }
 
+  static bool _isHlsUri(Uri uri) {
+    final lower = uri.toString().toLowerCase();
+    return lower.contains('.m3u8') ||
+        lower.contains('/api/manifest/hls_') ||
+        lower.contains('hls_variant') ||
+        lower.contains('hls_playlist');
+  }
+
+  Future<void> _syncStreamLavfOptionsForUri(mk.Player player, Uri uri) async {
+    final platform = player.platform;
+    if (platform is! mk.NativePlayer) return;
+    // Direct seekable HTTP streams benefit from `reconnect=1`; HLS playlists
+    // manage segment fetches natively and break under reconnect overrides.
+    final desired = (uri.isScheme('file') || _isHlsUri(uri))
+        ? ''
+        : 'reconnect=1,reconnect_delay_max=3';
+    if (desired == _currentStreamLavfOptions) return;
+    _currentStreamLavfOptions = desired;
+    await _setPropertyAsync(platform, 'stream-lavf-o', desired);
+  }
+
   static String _resourceFromUri(Uri uri) =>
       uri.isScheme('file') ? uri.toFilePath() : uri.toString();
 
@@ -505,6 +555,7 @@ final class MpvAudioEngine implements AudioEngine {
       _currentHeaders = streamUri.isScheme('file') ? null : httpHeaders;
       _preloadedUri = null;
       _lastPosition = effectiveStart ?? Duration.zero;
+      await _syncStreamLavfOptionsForUri(player, streamUri);
       final remainingHeaders = streamUri.isScheme('file')
           ? await _applyHeadersForNative(player, null)
           : await _applyHeadersForNative(player, httpHeaders);
@@ -765,6 +816,7 @@ final class MpvAudioEngine implements AudioEngine {
 
   Future<void> _teardownPlayerOnly() async {
     _queuedAudioFilter = null;
+    _currentStreamLavfOptions = null;
     for (final sub in _subs) {
       await sub.cancel();
     }

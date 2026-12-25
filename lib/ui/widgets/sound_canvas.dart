@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ytmusic_client/state/models/models.dart';
+import 'package:ytmusic_client/ui/widgets/motion/feed_entrance.dart';
 
 import 'visual_effects_preferences.dart';
 import 'visual_frame_clock.dart';
@@ -53,6 +54,12 @@ abstract class SoundCanvas extends StatefulWidget {
   static const double playerSpeedBoost = 0.20;
   static const double playerBreathScale = 0.45;
 
+  /// Pre-loads `shaders/shore.frag` and warms its GPU shader pipeline with a
+  /// tiny 16x16 offscreen rasterization pass before `runApp()` so ShoreBackdrop
+  /// renders its static first frame cleanly beneath DawnIntro (still paused at
+  /// 0 FPS while splashActive is true) with zero post-splash compile hitch.
+  static Future<void> warmUpShoreShader() => _CanvasState.warmUpShoreShader();
+
   @override
   State<SoundCanvas> createState() => _CanvasState();
 }
@@ -60,6 +67,70 @@ abstract class SoundCanvas extends StatefulWidget {
 class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
   static const channel = MethodChannel('ytmusic_client/audio_meter');
   static final _programs = <SoundScene, ui.FragmentProgram>{};
+  static bool _shoreGpuWarmed = false;
+
+  static Future<void> warmUpShoreShader() async {
+    try {
+      final program = _programs[SoundScene.shore] ??=
+          await ui.FragmentProgram.fromAsset('shaders/shore.frag');
+      if (!_shoreGpuWarmed &&
+          WidgetsBinding.instance is WidgetsFlutterBinding) {
+        _shoreGpuWarmed = true;
+        final shader = program.fragmentShader();
+        final recorder = ui.PictureRecorder();
+        try {
+          var i = 0;
+          for (final v in const [
+            16.0,
+            16.0,
+            0.0,
+            0.0,
+            0.08,
+            0.08,
+            0.12,
+            0.22,
+            0.24,
+            0.34,
+            0.90,
+            0.92,
+            0.96,
+            0.5,
+            0.68,
+            0.5,
+            0.5,
+            10.0,
+            0.0,
+          ]) {
+            shader.setFloat(i++, v);
+          }
+          ui.Canvas(recorder).drawRect(
+            const ui.Rect.fromLTWH(0, 0, 16, 16),
+            ui.Paint()..shader = shader,
+          );
+          final picture = recorder.endRecording();
+          final imageFuture = picture.toImage(16, 16);
+          picture.dispose();
+          try {
+            final image = await imageFuture.timeout(
+              const Duration(milliseconds: 250),
+            );
+            image.dispose();
+          } on TimeoutException {
+            unawaited(
+              imageFuture.then((img) => img.dispose(), onError: (_) {}),
+            );
+          }
+        } catch (_) {
+          // Non-fatal: GPU pipeline compiles lazily on first real paint.
+        } finally {
+          shader.dispose();
+        }
+      }
+    } on Exception {
+      _programs.remove(SoundScene.shore);
+    }
+  }
+
   late final _clock = VisualFrameClock(
     _player ? _advancePlayer : _advanceShore,
   );
@@ -146,8 +217,13 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
     end = readPalette();
     start = widget.scene.memory ?? end;
     inks = List.of(start);
-    if (widget.enabled && WidgetsBinding.instance is WidgetsFlutterBinding) {
-      unawaited(prepareShader());
+    if (widget.enabled &&
+        !widget.reducedMotion &&
+        WidgetsBinding.instance is WidgetsFlutterBinding) {
+      final cached = _programs[widget.scene];
+      if (cached != null) {
+        shader = cached.fragmentShader();
+      }
     }
   }
 
@@ -173,11 +249,22 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final prefs = VisualEffectsPreferences.maybeOf(context);
+    final splashActive = ContentRevealGate.isSplashActive(context);
     _pause = prefs?.pauseAnimationsWhenUnfocused ?? true;
     _enabled =
         TickerMode.valuesOf(context).enabled &&
+        !splashActive &&
         !MediaQuery.disableAnimationsOf(context) &&
         !(prefs?.performanceMode ?? false);
+    // Defer Shore/Resonance GLSL shader compilation until the startup DawnIntro
+    // splash finishes so two fragment shaders never compile or compete together.
+    if (widget.enabled &&
+        !splashActive &&
+        shader == null &&
+        !_loading &&
+        WidgetsBinding.instance is WidgetsFlutterBinding) {
+      unawaited(prepareShader());
+    }
     _sync();
   }
 
@@ -192,6 +279,7 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
     super.didUpdateWidget(old);
     if (!old.enabled &&
         widget.enabled &&
+        !ContentRevealGate.isSplashActive(context) &&
         WidgetsBinding.instance is WidgetsFlutterBinding) {
       unawaited(prepareShader());
     }
@@ -438,7 +526,10 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
-              Positioned.fill(child: widget.child),
+              // Isolate foreground widgets (heavy shadows, TrackArtwork, lists)
+              // into their own cached GPU layer so 30 FPS ambient shader ticks
+              // never re-rasterize foreground blurs or controls.
+              Positioned.fill(child: RepaintBoundary(child: widget.child)),
             ],
           ),
         ),
@@ -451,14 +542,11 @@ class _ScenePainter extends CustomPainter {
   _ScenePainter(this.s) : super(repaint: s.frame);
   final _CanvasState s;
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final shader = s.shader!;
+  void _applyUniforms(ui.FragmentShader shader, double width, double height) {
     var n = 0;
     void put(double value) => shader.setFloat(n++, value);
-    put(size.width);
-    put(size.height);
+    put(width);
+    put(height);
     put(s.widget.scene.seconds);
     put(
       s._player
@@ -487,6 +575,13 @@ class _ScenePainter extends CustomPainter {
       put(s._age);
     }
     put(s._presence);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final shader = s.shader!;
+    _applyUniforms(shader, size.width, size.height);
     canvas.drawRect(Offset.zero & size, Paint()..shader = shader);
   }
 

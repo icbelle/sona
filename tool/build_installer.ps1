@@ -99,7 +99,7 @@ try {
       }
       $bundle = [IO.Compression.ZipFile]::OpenRead($zip)
       try {
-        foreach ($asset in @('Sona.exe', 'data/app.so', 'data/licenses/LICENSE', 'data/licenses/OFL.txt', 'data/licenses/NOTICE.md') + @($appShaders | ForEach-Object { "data/flutter_assets/$_" })) {
+        foreach ($asset in @('Sona.exe', 'data/app.so', 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'data/licenses/LICENSE', 'data/licenses/OFL.txt', 'data/licenses/NOTICE.md') + @($appShaders | ForEach-Object { "data/flutter_assets/$_" })) {
           $required = $bundle.GetEntry($asset)
           if (-not $required -or $required.Length -eq 0) { throw "Missing or empty release asset: $asset" }
         }

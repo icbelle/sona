@@ -124,9 +124,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   const HANDLE mapping = GetStdHandle(STD_INPUT_HANDLE);
   const HANDLE cancel = GetStdHandle(STD_OUTPUT_HANDLE);
   const HANDLE owner = GetStdHandle(STD_ERROR_HANDLE);
+  if (!mapping || mapping == INVALID_HANDLE_VALUE) return 0;
   auto* page = static_cast<AudioMeterPage*>(
       MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, sizeof(AudioMeterPage)));
-  if (!page) return 1;
+  // Exit cleanly when launched directly without Sona's shared-memory IPC
+  // handles (e.g., user launch or WinGet post-install executable validation).
+  if (!page) return 0;
   if (page->process_id && WaitForSingleObject(cancel, 0) == WAIT_TIMEOUT &&
       WaitForSingleObject(owner, 0) == WAIT_TIMEOUT &&
       SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
