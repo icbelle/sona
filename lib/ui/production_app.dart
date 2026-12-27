@@ -120,7 +120,7 @@ final class _ProductionSplashHostState extends State<_ProductionSplashHost>
   void initState() {
     super.initState();
     final settings = widget.appState.settings;
-    _splashMounted = widget.showSplash;
+    _splashMounted = widget.showSplash && settings.startupAnimationEnabled;
     _hasAccount = settings.hasSignedInSession;
     _performanceMode = settings.performanceMode;
     _pauseAnimationsWhenUnfocused = settings.pauseAnimationsWhenUnfocused;
@@ -326,7 +326,9 @@ final class _ProductionSplashHostState extends State<_ProductionSplashHost>
 
                 return DawnIntro(
                   isReady: ready,
-                  reducedMotion: settings.reduceVisualMotion,
+                  reducedMotion:
+                      !settings.startupAnimationEnabled ||
+                      settings.reducedMotion,
                   onFinished: _onSplashFinished,
                 );
               },

@@ -17,6 +17,8 @@ add_executable(${BINARY_NAME} WIN32
   "discord_ipc.h"
   "global_hotkeys.cpp"
   "global_hotkeys.h"
+  "taskbar_controls.cpp"
+  "taskbar_controls.h"
   "main.cpp"
   "utils.cpp"
   "win32_window.cpp"

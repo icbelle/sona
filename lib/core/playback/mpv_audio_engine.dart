@@ -45,6 +45,40 @@ final class MpvAudioEngine implements AudioEngine {
     }
   }
 
+  static const Duration positionMinEmitInterval = Duration(milliseconds: 200);
+  static const Duration positionJumpThreshold = Duration(milliseconds: 500);
+  static const Duration bufferedMinEmitInterval = Duration(milliseconds: 500);
+  static const Duration bufferedJumpThreshold = Duration(seconds: 2);
+
+  /// Pure throttle predicate for `libmpv`'s high-frequency `time-pos` stream
+  /// (which otherwise fires 30–60+ times/sec on every audio buffer callback).
+  /// Always passes through initial ticks, resets to zero, and seeks/jumps.
+  static bool shouldEmitPositionUpdate({
+    required Duration next,
+    required Duration? lastEmitted,
+    required DateTime? lastEmittedAt,
+    required DateTime now,
+  }) {
+    if (lastEmitted == null || lastEmittedAt == null) return true;
+    if (next == Duration.zero && lastEmitted != Duration.zero) return true;
+    if ((next - lastEmitted).abs() >= positionJumpThreshold) return true;
+    return now.difference(lastEmittedAt) >= positionMinEmitInterval;
+  }
+
+  /// Pure throttle predicate for `libmpv`'s `demuxer-cache-time` buffer stream.
+  static bool shouldEmitBufferedUpdate({
+    required Duration next,
+    required Duration? lastEmitted,
+    required DateTime? lastEmittedAt,
+    required DateTime now,
+  }) {
+    if (lastEmitted == null || lastEmittedAt == null) return true;
+    if (next == lastEmitted) return false;
+    if (next == Duration.zero && lastEmitted != Duration.zero) return true;
+    if ((next - lastEmitted).abs() >= bufferedJumpThreshold) return true;
+    return now.difference(lastEmittedAt) >= bufferedMinEmitInterval;
+  }
+
   final int maxRecentLogs;
 
   /// Optional CA bundle path for mpv's mbedTLS layer.
@@ -102,6 +136,10 @@ final class MpvAudioEngine implements AudioEngine {
   int _activePlaylistIndex = -1;
   bool _isPlaying = false;
   Duration _lastPosition = Duration.zero;
+  Duration? _lastEmittedPosition;
+  DateTime? _lastPositionEmitAt;
+  Duration? _lastEmittedBuffered;
+  DateTime? _lastBufferedEmitAt;
   bool _openingFresh = false;
   bool _advancingManually = false;
   String? _lastFatalOpenLog;
@@ -292,6 +330,17 @@ final class MpvAudioEngine implements AudioEngine {
       }),
       player.stream.position.listen((position) {
         _lastPosition = position;
+        final now = DateTime.now();
+        if (!shouldEmitPositionUpdate(
+          next: position,
+          lastEmitted: _lastEmittedPosition,
+          lastEmittedAt: _lastPositionEmitAt,
+          now: now,
+        )) {
+          return;
+        }
+        _lastEmittedPosition = position;
+        _lastPositionEmitAt = now;
         if (!_positionController.isClosed) {
           _positionController.add(position);
         }
@@ -302,6 +351,17 @@ final class MpvAudioEngine implements AudioEngine {
         }
       }),
       player.stream.buffer.listen((buffered) {
+        final now = DateTime.now();
+        if (!shouldEmitBufferedUpdate(
+          next: buffered,
+          lastEmitted: _lastEmittedBuffered,
+          lastEmittedAt: _lastBufferedEmitAt,
+          now: now,
+        )) {
+          return;
+        }
+        _lastEmittedBuffered = buffered;
+        _lastBufferedEmitAt = now;
         if (!_bufferedController.isClosed) {
           _bufferedController.add(buffered);
         }
@@ -322,6 +382,7 @@ final class MpvAudioEngine implements AudioEngine {
           _currentHeaders = nextMedia.httpHeaders;
           _preloadedUri = null;
           _lastPosition = Duration.zero;
+          _resetStreamThrottles();
           if (!_trackChangedController.isClosed) {
             _trackChangedController.add(
               AudioTrackTransition(
@@ -532,6 +593,13 @@ final class MpvAudioEngine implements AudioEngine {
     await _setPropertyAsync(platform, 'stream-lavf-o', desired);
   }
 
+  void _resetStreamThrottles() {
+    _lastEmittedPosition = null;
+    _lastPositionEmitAt = null;
+    _lastEmittedBuffered = null;
+    _lastBufferedEmitAt = null;
+  }
+
   static String _resourceFromUri(Uri uri) =>
       uri.isScheme('file') ? uri.toFilePath() : uri.toString();
 
@@ -546,6 +614,7 @@ final class MpvAudioEngine implements AudioEngine {
     _openingFresh = true;
     _lastFatalOpenLog = null;
     _emittedOpenError = false;
+    _resetStreamThrottles();
     try {
       final effectiveStart =
           (startPosition != null && startPosition > Duration.zero)
@@ -635,6 +704,7 @@ final class MpvAudioEngine implements AudioEngine {
       _currentHeaders = nextMedia.httpHeaders;
       _preloadedUri = null;
       _lastPosition = Duration.zero;
+      _resetStreamThrottles();
       await player.next();
       if (_activePlaylistIndex >= 8) {
         final toTrim = _activePlaylistIndex - 1;
@@ -686,6 +756,7 @@ final class MpvAudioEngine implements AudioEngine {
     _preloadedUri = null;
     _activePlaylistIndex = -1;
     _lastPosition = Duration.zero;
+    _resetStreamThrottles();
     if (player != null) {
       await player.stop();
     }
@@ -699,6 +770,7 @@ final class MpvAudioEngine implements AudioEngine {
     }
     final safePos = position.isNegative ? Duration.zero : position;
     _lastPosition = safePos;
+    _resetStreamThrottles();
     await player.seek(safePos);
   }
 

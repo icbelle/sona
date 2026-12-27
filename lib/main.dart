@@ -27,6 +27,7 @@ import 'package:ytmusic_client/platform/windows_discord_rpc_transport.dart';
 import 'package:ytmusic_client/platform/windows_global_hotkeys_bridge.dart';
 import 'package:ytmusic_client/platform/windows_google_sign_in_launcher.dart';
 import 'package:ytmusic_client/platform/windows_smtc_bridge.dart';
+import 'package:ytmusic_client/platform/windows_taskbar_controls_bridge.dart';
 import 'package:ytmusic_client/state/app_state.dart';
 import 'package:ytmusic_client/state/models/models.dart';
 import 'package:ytmusic_client/ui/production_app.dart';
@@ -42,6 +43,7 @@ const String _watchtimeDefine = String.fromEnvironment(
 );
 
 MediaControlsBridge? _activeMediaControls;
+WindowsTaskbarControlsBridge? _activeTaskbarControls;
 VoidCallback? _pendingPostSplashWarmup;
 bool _postSplashWarmupTriggered = false;
 
@@ -57,6 +59,7 @@ void _runPostSplashWarmup() {
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   bool simple = false;
+  bool startupAnimationEnabled = true;
   // Run fast local startup (SQLite + settings + cached Home & sidebar playlists)
   // in parallel with offscreen GPU shader warm-up (DawnIntro + ShoreBackdrop)
   // BEFORE showing the first Win32 frame so zero DB, credential, or cold HLSL
@@ -67,7 +70,12 @@ Future<void> main(List<String> args) async {
     final results = await Future.wait<Object?>([
       DawnIntro.warmUpShader(),
       SoundCanvas.warmUpShoreShader(),
-      _initialize((value) => simple = value, launchArgs: args),
+      _initialize(
+        (value) => simple = value,
+        onStartupAnimationLoaded: (enabled) =>
+            startupAnimationEnabled = enabled,
+        launchArgs: args,
+      ),
     ]);
     preloadedRoot = results[2]! as Widget;
     rootFuture = Future<Widget>.value(preloadedRoot);
@@ -78,7 +86,8 @@ Future<void> main(List<String> args) async {
     StartupGate(
       startup: rootFuture,
       initialRoot: preloadedRoot,
-      reducedMotion: () => simple,
+      skipIntro: !startupAnimationEnabled,
+      reducedMotion: () => simple || !startupAnimationEnabled,
       onRevealComplete: _runPostSplashWarmup,
     ),
   );
@@ -86,6 +95,7 @@ Future<void> main(List<String> args) async {
 
 Future<Widget> _initialize(
   ValueChanged<bool> loaded, {
+  ValueChanged<bool>? onStartupAnimationLoaded,
   List<String> launchArgs = const [],
 }) async {
   // Resolve paths in parallel before loading native DLLs so the Win32 window
@@ -128,6 +138,8 @@ Future<Widget> _initialize(
     audioEngine: MpvAudioEngine(),
     launchArgs: launchArgs,
     beforeUpdateExit: () async {
+      _activeTaskbarControls?.dispose();
+      _activeTaskbarControls = null;
       try {
         await _activeMediaControls?.dispose();
       } finally {
@@ -147,6 +159,12 @@ Future<Widget> _initialize(
       ? AndroidAudioServiceBridge(appState: appState)
       : const NoopMediaControlsBridge();
   _activeMediaControls = mediaControls;
+
+  final WindowsTaskbarControlsBridge? taskbarControls = Platform.isWindows
+      ? WindowsTaskbarControlsBridge(appState: appState)
+      : null;
+  _activeTaskbarControls = taskbarControls;
+  taskbarControls?.attach();
 
   // Defer live background sync and update checks until the startup splash
   // reveal finishes (cached Home feed + cached sidebar playlists are already
@@ -177,7 +195,9 @@ Future<Widget> _initialize(
     );
   }
 
-  loaded(appState.settings.reduceVisualMotion);
+  // Keep Startup animation independent from Performance Mode.
+  onStartupAnimationLoaded?.call(appState.settings.startupAnimationEnabled);
+  loaded(appState.settings.reducedMotion);
   return uiMode == UiMode.real
       ? ProductionApp(appState: appState, enableStartupSplash: false)
       : buildRootApp(appState);

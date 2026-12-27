@@ -12,6 +12,7 @@ class StartupGate extends StatefulWidget {
     this.reducedMotion,
     required this.startup,
     this.initialRoot,
+    this.skipIntro = false,
     this.minimum = Duration.zero,
     this.onRevealComplete,
   });
@@ -23,6 +24,10 @@ class StartupGate extends StatefulWidget {
   /// Win32 window is still hidden) without wasting a waiting `FutureBuilder`
   /// frame.
   final Widget? initialRoot;
+
+  /// When `true` (user disabled the Startup animation setting), skips mounting
+  /// [DawnIntro] completely and reveals [initialRoot] directly on Frame 1.
+  final bool skipIntro;
   final Duration minimum;
   final VoidCallback? onRevealComplete;
   @override
@@ -40,12 +45,22 @@ class _Startup extends State<StartupGate> {
   bool get _usePreloadedRoot =>
       widget.initialRoot != null && widget.minimum <= Duration.zero;
 
-  bool shown = true;
-  bool _visible = false;
-  bool _rootPainted = false;
+  late bool shown = !(widget.skipIntro && _usePreloadedRoot);
+  late bool _visible = widget.skipIntro && _usePreloadedRoot;
+  late bool _rootPainted = widget.skipIntro && _usePreloadedRoot;
   bool _settleScheduled = false;
   bool _timingListenerAttached = false;
   Timer? _timingFallbackTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!shown) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onRevealComplete?.call();
+      });
+    }
+  }
 
   void _markRootSettled() {
     _detachTimingWait();

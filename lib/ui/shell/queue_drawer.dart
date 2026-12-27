@@ -20,6 +20,7 @@ import 'package:ytmusic_client/ui/widgets/motion/notice_stack.dart';
 import 'package:ytmusic_client/ui/widgets/motion/tactile_reorder_list.dart';
 import 'package:ytmusic_client/ui/widgets/track_actions.dart';
 import 'package:ytmusic_client/ui/widgets/track_artwork.dart';
+import 'package:ytmusic_client/ui/widgets/visual_effects_preferences.dart';
 
 final class QueueDrawerContent extends StatelessWidget {
   const QueueDrawerContent({
@@ -1481,17 +1482,23 @@ final class _LyricsPreviewScroller extends StatefulWidget {
   State<_LyricsPreviewScroller> createState() => _LyricsPreviewScrollerState();
 }
 
-final class _LyricsPreviewScrollerState extends State<_LyricsPreviewScroller> {
+final class _LyricsPreviewScrollerState extends State<_LyricsPreviewScroller>
+    with WidgetsBindingObserver {
   static const double _viewportHeight = 172.0;
   static const double _topPadding = 22.0;
   static const Duration _scrollAnimDuration = Duration(milliseconds: 460);
   static const Duration _interpolatedTickInterval = Duration(milliseconds: 100);
+  static const Duration _perfTickInterval = Duration(milliseconds: 250);
 
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _viewportKey = GlobalKey();
   late List<GlobalKey> _lineKeys;
 
   Timer? _interpolatedSyncTimer;
+  Duration? _activeTickInterval;
+  AppLifecycleState? _lifecycleState;
+  bool _performanceMode = false;
+  bool _pauseWhenUnfocused = true;
   int _lastScrolledLine = -1;
   bool _tickerEnabled = true;
 
@@ -1501,6 +1508,8 @@ final class _LyricsPreviewScrollerState extends State<_LyricsPreviewScroller> {
   @override
   void initState() {
     super.initState();
+    _lifecycleState = WidgetsBinding.instance.lifecycleState;
+    WidgetsBinding.instance.addObserver(this);
     _lineKeys = List<GlobalKey>.generate(
       widget.lines.length,
       (_) => GlobalKey(),
@@ -1518,10 +1527,27 @@ final class _LyricsPreviewScrollerState extends State<_LyricsPreviewScroller> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final prefs = VisualEffectsPreferences.maybeOf(context);
+    final nextPerf = prefs?.performanceMode ?? false;
+    final nextPauseUnfocused = prefs?.pauseAnimationsWhenUnfocused ?? true;
     final enabled = TickerMode.valuesOf(context).enabled;
-    if (enabled != _tickerEnabled) {
+    if (enabled != _tickerEnabled ||
+        nextPerf != _performanceMode ||
+        nextPauseUnfocused != _pauseWhenUnfocused) {
       _tickerEnabled = enabled;
+      _performanceMode = nextPerf;
+      _pauseWhenUnfocused = nextPauseUnfocused;
       _syncInterpolatedTimer();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final prev = _lifecycleState;
+    _lifecycleState = state;
+    _syncInterpolatedTimer();
+    if (state == AppLifecycleState.resumed && prev != state && mounted) {
+      widget.onInterpolateTick?.call();
     }
   }
 
@@ -1582,18 +1608,33 @@ final class _LyricsPreviewScrollerState extends State<_LyricsPreviewScroller> {
   void _syncInterpolatedTimer() {
     if (!_isRealFlutterBinding) return;
     final tick = widget.onInterpolateTick;
-    if (_tickerEnabled &&
+    final allowed =
+        _tickerEnabled &&
+        lifecycleAllowsAnimation(
+          _lifecycleState,
+          pauseWhenUnfocused: _performanceMode || _pauseWhenUnfocused,
+        );
+    final desiredInterval = _performanceMode
+        ? _perfTickInterval
+        : _interpolatedTickInterval;
+    if (allowed &&
         tick != null &&
         widget.isSynced &&
         widget.isPlaying &&
         widget.lines.isNotEmpty) {
-      _interpolatedSyncTimer ??= Timer.periodic(_interpolatedTickInterval, (_) {
-        if (!mounted) return;
-        widget.onInterpolateTick?.call();
-      });
+      if (_interpolatedSyncTimer == null ||
+          _activeTickInterval != desiredInterval) {
+        _interpolatedSyncTimer?.cancel();
+        _activeTickInterval = desiredInterval;
+        _interpolatedSyncTimer = Timer.periodic(desiredInterval, (_) {
+          if (!mounted) return;
+          widget.onInterpolateTick?.call();
+        });
+      }
     } else {
       _interpolatedSyncTimer?.cancel();
       _interpolatedSyncTimer = null;
+      _activeTickInterval = null;
     }
   }
 
@@ -1644,6 +1685,7 @@ final class _LyricsPreviewScrollerState extends State<_LyricsPreviewScroller> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _interpolatedSyncTimer?.cancel();
     _scrollController.dispose();
     super.dispose();

@@ -208,7 +208,7 @@ final class _FrStrings extends AppStrings {
 
   @override
   String get searchBarHint =>
-      'Rechercher titres, artistes ou coller un lien YouTube...';
+      'Rechercher titres, artistes ou coller un lien...';
   @override
   String get searchBarHintCompact => 'Rechercher ou coller un lien...';
   @override
@@ -1114,6 +1114,11 @@ final class _FrStrings extends AppStrings {
   @override
   String get pauseUnfocusedAnimationsSubtitle =>
       'Réduit la charge GPU lorsque la fenêtre n’est pas active. Désactivez pour un second écran.';
+  @override
+  String get startupAnimationTitle => 'Animation de démarrage';
+  @override
+  String get startupAnimationSubtitle =>
+      'Affiche l’animation d’ouverture au lancement de Sona.';
 
   // Artist Page
   @override
@@ -1469,4 +1474,75 @@ final class _FrStrings extends AppStrings {
     'toggleWindow' => 'Afficher / masquer Sona',
     _ => storageKey,
   };
+
+  @override
+  String linkResolvingProvider(String provider) =>
+      'Recherche sur YouTube Music ($provider)...';
+  @override
+  String linkOpened(String label) => 'Ouvert : $label';
+  @override
+  String get importPlaylistCardTitle => 'Importer une playlist';
+  @override
+  String get importPlaylistCardSubtitle => 'Spotify · Apple Music';
+  @override
+  String get importPlaylistDialogTitle => 'Importer une playlist';
+  @override
+  String get importPlaylistDialogSubtitle =>
+      'Collez un lien public Spotify ou Apple Music. La playlist est créée dans votre compte YouTube Music et la pochette reste locale à Sona.';
+  @override
+  String get importPlaylistUrlLabel =>
+      'Lien de playlist Spotify ou Apple Music';
+  @override
+  String get importPlaylistUrlHint =>
+      'https://open.spotify.com/playlist/... ou https://music.apple.com/...';
+  @override
+  String get importPlaylistPasteAction => 'Coller';
+  @override
+  String get importPlaylistFetchAction => 'Continuer';
+  @override
+  String get importPlaylistFetching => 'Chargement de la playlist...';
+  @override
+  String get importPlaylistOriginalCoverHint =>
+      'Pochette d’origine conservée uniquement dans Sona (glissez ou choisissez une image)';
+  @override
+  String get importPlaylistCustomCoverHint =>
+      'Pochette personnalisée choisie (visible uniquement dans Sona)';
+  @override
+  String get importPlaylistDefaultCoverHint =>
+      'La pochette par défaut de YouTube Music sera utilisée';
+  @override
+  String get importPlaylistUseOriginalCover => 'Pochette d’origine';
+  @override
+  String get importPlaylistTracksPreviewTitle => 'Titres';
+  @override
+  String importPlaylistTruncatedNotice(int loaded, int total) =>
+      'L’aperçu public Spotify inclut les $loaded premiers titres sur $total.';
+  @override
+  String get importPlaylistStartAction => 'Importer';
+  @override
+  String get importPlaylistBackAction => 'Changer le lien';
+  @override
+  String importPlaylistMatchingStatus(int processed, int total, int matched) =>
+      'Recherche des titres ($processed / $total) · $matched trouvés';
+  @override
+  String get importPlaylistCreatingStatus =>
+      'Création de la playlist et ajout des titres...';
+  @override
+  String importPlaylistDoneTitle(int matched, int total) =>
+      '$matched titres sur $total importés';
+  @override
+  String get importPlaylistDoneCoverFallback =>
+      'Pochette d’origine indisponible ; pochette par défaut utilisée.';
+  @override
+  String importPlaylistUnmatchedTitle(int count) =>
+      count == 1 ? '1 titre introuvable' : '$count titres introuvables';
+  @override
+  String get importPlaylistOpenAction => 'Ouvrir la playlist';
+  @override
+  String get importPlaylistCloseAction => 'Fermer';
+  @override
+  String get importPlaylistCancelled => 'Importation annulée.';
+  @override
+  String get importPlaylistSignInRequired =>
+      'Connectez-vous d’abord à YouTube Music pour importer des playlists.';
 }

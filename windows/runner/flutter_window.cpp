@@ -842,6 +842,7 @@ bool FlutterWindow::OnCreate() {
   SetupGoogleAuthChannel();
   SetupDiscordRpcChannel();
   SetupGlobalHotkeysChannel();
+  SetupTaskbarControlsChannel();
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
   SetupFileDropTarget();
 
@@ -1121,6 +1122,61 @@ void FlutterWindow::SetupGlobalHotkeysChannel() {
       });
 }
 
+void FlutterWindow::SetupTaskbarControlsChannel() {
+  taskbar_controls_.Attach(GetHandle());
+  taskbar_controls_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "sona/taskbar_controls",
+          &flutter::StandardMethodCodec::GetInstance());
+
+  taskbar_controls_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        if (call.method_name() == "updateState") {
+          const auto* args =
+              std::get_if<flutter::EncodableMap>(call.arguments());
+          if (!args) {
+            result->Error("INVALID_ARGS", "Expected map arguments");
+            return;
+          }
+          auto read_bool = [](const flutter::EncodableMap& map, const char* key,
+                              bool fallback) -> bool {
+            const auto it = map.find(flutter::EncodableValue(key));
+            if (it == map.end()) return fallback;
+            const auto* flag = std::get_if<bool>(&it->second);
+            return flag ? *flag : fallback;
+          };
+          auto read_wide = [](const flutter::EncodableMap& map, const char* key,
+                              const wchar_t* fallback) -> std::wstring {
+            const auto it = map.find(flutter::EncodableValue(key));
+            if (it == map.end()) return fallback;
+            const auto* str = std::get_if<std::string>(&it->second);
+            if (!str || str->empty()) return fallback;
+            const std::wstring wide = Utf8ToWide(*str);
+            return wide.empty() ? std::wstring(fallback) : wide;
+          };
+
+          TaskbarMediaState next;
+          next.is_playing = read_bool(*args, "isPlaying", false);
+          next.can_previous = read_bool(*args, "canPrevious", false);
+          next.can_play_pause = read_bool(*args, "canPlayPause", true);
+          next.can_next = read_bool(*args, "canNext", false);
+          next.previous_tooltip = read_wide(*args, "prevTooltip", L"Previous");
+          next.play_pause_tooltip =
+              read_wide(*args, "playPauseTooltip",
+                        next.is_playing ? L"Pause" : L"Play");
+          next.next_tooltip = read_wide(*args, "nextTooltip", L"Next");
+          next.thumbnail_tooltip =
+              read_wide(*args, "thumbnailTooltip", L"Sona");
+          taskbar_controls_.UpdateState(next);
+          result->Success();
+        } else {
+          result->NotImplemented();
+        }
+      });
+}
+
 void FlutterWindow::SetupFileDropTarget() {
   if (!flutter_controller_ || !flutter_controller_->view() || !window_channel_) {
     return;
@@ -1332,6 +1388,8 @@ std::optional<std::string> FlutterWindow::PickImageFile() {
 
 void FlutterWindow::OnDestroy() {
   TeardownFileDropTarget();
+  taskbar_controls_.Destroy();
+  taskbar_controls_channel_ = nullptr;
   global_hotkeys_.UnregisterAll();
   global_hotkeys_channel_ = nullptr;
   discord_ipc_.Shutdown();
@@ -1365,7 +1423,31 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     }
   }
 
+  if (taskbar_controls_.IsTaskbarButtonCreatedMessage(message)) {
+    taskbar_controls_.OnTaskbarButtonCreated();
+    return 0;
+  }
+
   switch (message) {
+    case WM_COMMAND: {
+      if (HIWORD(wparam) == THBN_CLICKED) {
+        const auto action =
+            taskbar_controls_.ActionForButtonId(LOWORD(wparam));
+        if (action.has_value() && taskbar_controls_channel_) {
+          taskbar_controls_channel_->InvokeMethod(
+              "onTaskbarAction",
+              std::make_unique<flutter::EncodableValue>(*action));
+          return 0;
+        }
+      }
+      break;
+    }
+    case WM_DPICHANGED: {
+      const LRESULT res =
+          Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+      taskbar_controls_.OnDpiChanged();
+      return res;
+    }
     case WM_HOTKEY: {
       const auto action = global_hotkeys_.ActionForId(static_cast<int>(wparam));
       if (action.has_value() && global_hotkeys_channel_) {

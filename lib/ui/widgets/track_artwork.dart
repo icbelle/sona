@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:ytmusic_client/ui/theme/app_theme.dart';
 import 'package:ytmusic_client/ui/theme/sona_icons.dart';
+import 'package:ytmusic_client/ui/widgets/visual_effects_preferences.dart';
 
 final class _ResolvedArtEntry {
   const _ResolvedArtEntry({
@@ -330,7 +331,7 @@ final class TrackArtwork extends StatefulWidget {
 }
 
 final class _TrackArtworkState extends State<TrackArtwork>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _fadeController;
   late final CurvedAnimation _fadeCurve;
 
@@ -348,6 +349,25 @@ final class _TrackArtworkState extends State<TrackArtwork>
   bool _hasResolvedForCurrentUrl = false;
   bool _showingPreviewForCurrentUrl = false;
   String? _registeredWaiterKey;
+  AppLifecycleState? _lifecycleState;
+  bool _performanceMode = false;
+  bool _pauseWhenUnfocused = true;
+  bool _tickerEnabled = true;
+  bool _isActiveCandidateGif = false;
+
+  @visibleForTesting
+  bool get debugHasActiveImageStream => _activeStream != null;
+
+  /// Keep animated GIFs playing while Sona is focused (including in Performance
+  /// Mode), and when unfocused if Performance Mode is off and "Pause animations
+  /// when unfocused" is disabled (e.g. second monitor). Always freeze when
+  /// hidden/minimized or offstage.
+  bool get _shouldFreezeGif =>
+      !_tickerEnabled ||
+      !lifecycleAllowsAnimation(
+        _lifecycleState,
+        pauseWhenUnfocused: _performanceMode || _pauseWhenUnfocused,
+      );
 
   static bool _isGifUrl(String url) {
     final uri = Uri.tryParse(url);
@@ -363,6 +383,8 @@ final class _TrackArtworkState extends State<TrackArtwork>
   @override
   void initState() {
     super.initState();
+    _lifecycleState = WidgetsBinding.instance.lifecycleState;
+    WidgetsBinding.instance.addObserver(this);
     _fadeController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 180),
@@ -396,11 +418,35 @@ final class _TrackArtworkState extends State<TrackArtwork>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final prefs = VisualEffectsPreferences.maybeOf(context);
+    _performanceMode = prefs?.performanceMode ?? false;
+    _pauseWhenUnfocused = prefs?.pauseAnimationsWhenUnfocused ?? true;
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
     _inLifecycleSync = true;
     try {
       _syncImageIfNeeded();
+      _syncGifAnimationState();
     } finally {
       _inLifecycleSync = false;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycleState = state;
+    _syncGifAnimationState();
+  }
+
+  void _syncGifAnimationState() {
+    if (!mounted || !_isActiveCandidateGif || _candidates.isEmpty) return;
+    if (_shouldFreezeGif) {
+      // Once frame 1 is decoded and displayed, detach the ImageStream so
+      // MultiFrameImageStreamCompleter stops ticking GIF frames on CPU/GPU.
+      if (_currentInfo != null && _activeStream != null) {
+        _detachStream();
+      }
+    } else if (_activeStream == null && _candidateIndex < _candidates.length) {
+      _resolveCurrentCandidate();
     }
   }
 
@@ -412,6 +458,7 @@ final class _TrackArtworkState extends State<TrackArtwork>
       _syncImageIfNeeded(
         force: oldWidget.imageProviderOverride != widget.imageProviderOverride,
       );
+      _syncGifAnimationState();
     } finally {
       _inLifecycleSync = false;
     }
@@ -419,6 +466,7 @@ final class _TrackArtworkState extends State<TrackArtwork>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _resolveGeneration++;
     _unregisterCanonicalWaiter();
     _detachStream();
@@ -475,6 +523,7 @@ final class _TrackArtworkState extends State<TrackArtwork>
     _lastDecodeWidth = decodeWidth;
     _candidates = candidates;
     _candidateIndex = 0;
+    _isActiveCandidateGif = false;
     _hasResolvedForCurrentUrl = false;
     _showingPreviewForCurrentUrl = false;
     _resolveGeneration++;
@@ -620,11 +669,13 @@ final class _TrackArtworkState extends State<TrackArtwork>
     }
 
     final url = _candidates[_candidateIndex];
+    final isGif = _isGifUrl(url);
+    _isActiveCandidateGif = isGif;
     final baseProvider = widget.imageProviderOverride != null
         ? widget.imageProviderOverride!(url)
         : TrackArtwork.providerForUrl(url);
     // Avoid resizing animated GIFs per frame so native multi-frame playback stays smooth.
-    final effectiveProvider = _isGifUrl(url)
+    final effectiveProvider = isGif
         ? baseProvider
         : ResizeImage.resizeIfNeeded(_lastDecodeWidth, null, baseProvider);
 
@@ -633,6 +684,7 @@ final class _TrackArtworkState extends State<TrackArtwork>
     final resolvedEdge = _w > _h ? _w : _h;
     final config = createLocalImageConfiguration(context, size: Size(_w, _h));
     final stream = effectiveProvider.resolve(config);
+    var detachAfterSyncSubscribe = false;
     final listener = ImageStreamListener(
       (ImageInfo info, bool synchronousCall) {
         if (!mounted || gen != _resolveGeneration) return;
@@ -688,6 +740,14 @@ final class _TrackArtworkState extends State<TrackArtwork>
           _disposeImageInfoSafely(oldCurr);
         }
 
+        if (isGif && _shouldFreezeGif) {
+          if (synchronousCall) {
+            detachAfterSyncSubscribe = true;
+          } else {
+            _detachStream();
+          }
+        }
+
         if (!synchronousCall && !_inLifecycleSync && mounted) {
           setState(() {});
         }
@@ -706,6 +766,9 @@ final class _TrackArtworkState extends State<TrackArtwork>
     _activeStream = stream;
     _activeListener = listener;
     stream.addListener(listener);
+    if (detachAfterSyncSubscribe && mounted && gen == _resolveGeneration) {
+      _detachStream();
+    }
   }
 
   @override

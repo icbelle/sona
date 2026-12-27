@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:ytmusic_client/ui/theme/app_theme.dart';
+import 'package:ytmusic_client/ui/widgets/track_artwork.dart';
 
 /// Computes 1–2 uppercase initials from a display name or email address.
 String computeProfileInitials({
@@ -120,6 +121,12 @@ final class _ProfileAvatarState extends State<ProfileAvatar> {
     ),
   );
 
+  static bool _isGifSource(String source) {
+    final uri = Uri.tryParse(source);
+    final path = (uri?.path ?? source).toLowerCase();
+    return path.endsWith('.gif');
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_cleanSource.isEmpty || (!_isRemote && !_localFileExists)) {
@@ -129,7 +136,14 @@ final class _ProfileAvatarState extends State<ProfileAvatar> {
     final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 4.0);
     final decodePx = (widget.size * dpr).round().clamp(48, 256);
 
-    final Widget image = _isRemote
+    final Widget image = _isGifSource(_cleanSource)
+        ? TrackArtwork(
+            url: _isRemote ? _cleanSource : _localFile!.uri.toString(),
+            size: widget.size,
+            borderRadius: widget.size / 2,
+            showBorder: false,
+          )
+        : _isRemote
         ? Image.network(
             _cleanSource,
             width: widget.size,

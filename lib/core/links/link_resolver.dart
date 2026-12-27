@@ -1,6 +1,8 @@
-/// Link resolver turning parsed YouTube / YouTube Music URLs into hydrated playable targets.
+/// Link resolver turning parsed YouTube, YouTube Music, Spotify, and Apple Music
+/// URLs into hydrated playable targets, albums, or artists.
 ///
-/// Ownership: `lib/core/links/`. Confines InnerTube adapter & oEmbed calls cleanly inside core.
+/// Ownership: `lib/core/links/`. Confines InnerTube adapter & external metadata
+/// calls cleanly inside core.
 library;
 
 import 'dart:convert';
@@ -10,6 +12,8 @@ import 'package:ytmusic_client/core/innertube/browse_adapter.dart';
 import 'package:ytmusic_client/core/innertube/models/models.dart';
 import 'package:ytmusic_client/core/innertube/player_adapter.dart';
 import 'package:ytmusic_client/core/innertube/radio_adapter.dart';
+import 'package:ytmusic_client/core/innertube/search_adapter.dart';
+import 'package:ytmusic_client/core/links/external_music_service.dart';
 import 'package:ytmusic_client/core/links/link_parser.dart';
 import 'package:ytmusic_client/core/storage/track_dao.dart';
 
@@ -20,7 +24,14 @@ final class ResolvedLinkTarget {
     List<Track> playlistTracks = const [],
     this.continuation,
     this.radioPage,
-  }) : playlistTracks = List<Track>.unmodifiable(playlistTracks);
+    this.artistBrowseId,
+    this.artistName,
+    this.albumBrowseId,
+    this.albumTitle,
+    List<Thumbnail> albumThumbnails = const [],
+    this.displayTitle,
+  }) : playlistTracks = List<Track>.unmodifiable(playlistTracks),
+       albumThumbnails = List<Thumbnail>.unmodifiable(albumThumbnails);
 
   final ParsedLink parsed;
   final Track? track;
@@ -32,9 +43,27 @@ final class ResolvedLinkTarget {
   /// duplicate `/next` round-trips.
   final RadioPage? radioPage;
 
+  /// Resolved YouTube Music artist channel (`UC...` / `MPLA...`) for external
+  /// Spotify / Apple Music artist links.
+  final String? artistBrowseId;
+  final String? artistName;
+
+  /// Resolved YouTube Music album browse ID (`MPREb_...`) for external
+  /// Spotify / Apple Music album links.
+  final String? albumBrowseId;
+  final String? albumTitle;
+  final List<Thumbnail> albumThumbnails;
+
+  /// Optional human-readable label for banners (e.g. playlist/album/artist name).
+  final String? displayTitle;
+
+  bool get isArtist => artistBrowseId != null && artistBrowseId!.isNotEmpty;
+  bool get isAlbum => albumBrowseId != null && albumBrowseId!.isNotEmpty;
+
   bool get isPlaylist =>
       (parsed.kind == ParsedLinkKind.playlist ||
-          parsed.kind == ParsedLinkKind.browse) &&
+          parsed.kind == ParsedLinkKind.browse ||
+          parsed.kind == ParsedLinkKind.album) &&
       playlistTracks.isNotEmpty;
 }
 
@@ -44,7 +73,9 @@ final class LinkResolver {
     this.trackDao,
     this.radioAdapter,
     this.playerAdapter,
+    this.searchAdapter,
     this.httpClient,
+    this.externalMusicService,
   });
 
   static const Duration _oEmbedTimeout = Duration(seconds: 4);
@@ -53,7 +84,20 @@ final class LinkResolver {
   final TrackDao? trackDao;
   final RadioAdapter? radioAdapter;
   final PlayerAdapter? playerAdapter;
+  final SearchAdapter? searchAdapter;
   final http.Client? httpClient;
+  final ExternalMusicService? externalMusicService;
+
+  ExternalMusicService? get _effectiveExternalService {
+    if (externalMusicService != null) return externalMusicService;
+    if (httpClient != null) {
+      return ExternalMusicService(
+        httpClient: httpClient!,
+        searchAdapter: searchAdapter,
+      );
+    }
+    return null;
+  }
 
   /// Returns `true` when [track] looks like an unhydrated placeholder stub
   /// (e.g. `'Video <id>'` or missing artist/duration/thumbnails).
@@ -74,6 +118,10 @@ final class LinkResolver {
       track.thumbnails.isEmpty;
 
   Future<ResolvedLinkTarget> resolve(ParsedLink parsed) async {
+    if (parsed.isExternal) {
+      return _resolveExternalLink(parsed);
+    }
+
     switch (parsed.kind) {
       case ParsedLinkKind.track:
         final videoId = parsed.videoId;
@@ -103,6 +151,14 @@ final class LinkResolver {
         );
 
       case ParsedLinkKind.channel:
+        final browseId = parsed.browseId?.trim() ?? '';
+        if (browseId.isNotEmpty) {
+          return ResolvedLinkTarget(
+            parsed: parsed,
+            artistBrowseId: browseId,
+            artistName: browseId,
+          );
+        }
         throw FormatException(
           'Channel links (${parsed.browseId}) are not directly playable as tracks/playlists.',
         );
@@ -134,9 +190,140 @@ final class LinkResolver {
           'Browse links (${parsed.browseId}) are not directly playable as tracks/playlists.',
         );
 
+      case ParsedLinkKind.album:
+      case ParsedLinkKind.artist:
+      case ParsedLinkKind.shortLink:
       case ParsedLinkKind.unsupported:
         throw FormatException(
           parsed.errorReason ?? 'Unsupported URL: ${parsed.rawInput}',
+        );
+    }
+  }
+
+  Future<ResolvedLinkTarget> _resolveExternalLink(ParsedLink parsed) async {
+    final ext = _effectiveExternalService;
+    if (ext == null || ext.searchAdapter == null) {
+      throw const FormatException(
+        'External music link resolution is not configured.',
+      );
+    }
+
+    final effective = parsed.kind == ParsedLinkKind.shortLink
+        ? await ext.expandShortLink(parsed)
+        : parsed;
+
+    switch (effective.kind) {
+      case ParsedLinkKind.track:
+        final info = await ext.fetchTrack(effective);
+        final matched = await ext.matchTrack(info);
+        if (matched == null) {
+          throw FormatException(
+            'Could not find "${info.title}" on YouTube Music.',
+          );
+        }
+        return _resolveTrackLink(effective, matched.videoId);
+
+      case ParsedLinkKind.album:
+        final albumInfo = await ext.fetchAlbum(effective);
+        final matchedAlbum = await ext.matchAlbum(albumInfo);
+        if (matchedAlbum != null && matchedAlbum.browseId.isNotEmpty) {
+          RadioPage? page;
+          try {
+            page = await browseAdapter.fetchPlaylist(matchedAlbum.browseId);
+          } catch (_) {
+            page = null;
+          }
+          return ResolvedLinkTarget(
+            parsed: effective,
+            track: page != null && page.tracks.isNotEmpty
+                ? page.tracks.first
+                : null,
+            playlistTracks: page?.tracks ?? const [],
+            continuation: page?.continuation,
+            albumBrowseId: matchedAlbum.browseId,
+            albumTitle: matchedAlbum.album.name,
+            albumThumbnails: matchedAlbum.thumbnails,
+            displayTitle: matchedAlbum.album.name,
+          );
+        }
+        // Fallback: match the album's tracks individually if album entity search missed.
+        if (albumInfo.tracks.isNotEmpty) {
+          final matches = await ext.matchTracksBatch(albumInfo.tracks);
+          final resolved = matches
+              .map((m) => m.matchedTrack)
+              .whereType<Track>()
+              .toList(growable: false);
+          if (resolved.isNotEmpty) {
+            return ResolvedLinkTarget(
+              parsed: effective,
+              track: resolved.first,
+              playlistTracks: resolved,
+              displayTitle: albumInfo.title,
+            );
+          }
+        }
+        throw FormatException(
+          'Could not find album "${albumInfo.title}" on YouTube Music.',
+        );
+
+      case ParsedLinkKind.artist:
+        final artistInfo = await ext.fetchArtist(effective);
+        final matchedArtist = await ext.matchArtist(artistInfo);
+        if (matchedArtist != null && matchedArtist.browseId.isNotEmpty) {
+          return ResolvedLinkTarget(
+            parsed: effective,
+            artistBrowseId: matchedArtist.browseId,
+            artistName: matchedArtist.name,
+            displayTitle: matchedArtist.name,
+          );
+        }
+        // Fallback: play top tracks if artist channel couldn't be resolved.
+        if (artistInfo.topTracks.isNotEmpty) {
+          final matches = await ext.matchTracksBatch(
+            artistInfo.topTracks.take(10).toList(growable: false),
+          );
+          final resolved = matches
+              .map((m) => m.matchedTrack)
+              .whereType<Track>()
+              .toList(growable: false);
+          if (resolved.isNotEmpty) {
+            return ResolvedLinkTarget(
+              parsed: effective,
+              track: resolved.first,
+              playlistTracks: resolved,
+              displayTitle: artistInfo.name,
+            );
+          }
+        }
+        throw FormatException(
+          'Could not find artist "${artistInfo.name}" on YouTube Music.',
+        );
+
+      case ParsedLinkKind.playlist:
+        final playlistInfo = await ext.fetchPlaylist(effective);
+        final matches = await ext.matchTracksBatch(playlistInfo.tracks);
+        final resolved = matches
+            .map((m) => m.matchedTrack)
+            .whereType<Track>()
+            .toList(growable: false);
+        if (resolved.isEmpty) {
+          throw FormatException(
+            'Could not find matching tracks for "${playlistInfo.title}" on YouTube Music.',
+          );
+        }
+        return ResolvedLinkTarget(
+          parsed: effective,
+          track: resolved.first,
+          playlistTracks: resolved,
+          displayTitle: playlistInfo.title,
+        );
+
+      case ParsedLinkKind.channel:
+      case ParsedLinkKind.browse:
+      case ParsedLinkKind.shortLink:
+      case ParsedLinkKind.unsupported:
+        throw FormatException(
+          effective.errorReason ?? 'Unsupported external link.',
         );
     }
   }
@@ -222,6 +409,7 @@ final class LinkResolver {
       parsed: parsed,
       track: resolvedTrack,
       radioPage: radioPage,
+      displayTitle: resolvedTrack.title,
     );
   }
 

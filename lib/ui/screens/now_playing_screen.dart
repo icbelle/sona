@@ -29,6 +29,7 @@ import 'package:ytmusic_client/ui/widgets/motion/tactile_reorder_list.dart';
 import 'package:ytmusic_client/ui/widgets/synced_video_viewport.dart';
 import 'package:ytmusic_client/ui/widgets/track_actions.dart';
 import 'package:ytmusic_client/ui/widgets/track_artwork.dart';
+import 'package:ytmusic_client/ui/widgets/visual_effects_preferences.dart';
 
 enum NowPlayingTab { player, upNext, lyrics, related }
 
@@ -83,7 +84,9 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
         ? NowPlayingTab.player
         : widget.initialTab;
     _capturePlaybackStructure(widget.appState.playback.snapshot);
-    widget.appState.playback.addListener(_onPlaybackStructuralChanged);
+    widget.appState.playback.transport.addListener(
+      _onPlaybackStructuralChanged,
+    );
     widget.appState.queue.addListener(_onQueueChanged);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -182,7 +185,9 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
 
   @override
   void dispose() {
-    widget.appState.playback.removeListener(_onPlaybackStructuralChanged);
+    widget.appState.playback.transport.removeListener(
+      _onPlaybackStructuralChanged,
+    );
     widget.appState.queue.removeListener(_onQueueChanged);
     _chipsScrollController.dispose();
     super.dispose();
@@ -1265,10 +1270,9 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
           ),
         ),
         const SizedBox(height: 20),
-        AnimatedBuilder(
-          animation: widget.appState.playback,
-          builder: (context, _) {
-            final livePb = widget.appState.playback.snapshot;
+        LivePlaybackProgressBuilder(
+          playback: widget.appState.playback,
+          builder: (context, livePb) {
             return InteractiveSeekBar(
               position: livePb.position,
               duration: livePb.duration,
@@ -2075,10 +2079,12 @@ final class _SyncedLyricsView extends StatefulWidget {
   State<_SyncedLyricsView> createState() => _SyncedLyricsViewState();
 }
 
-final class _SyncedLyricsViewState extends State<_SyncedLyricsView> {
+final class _SyncedLyricsViewState extends State<_SyncedLyricsView>
+    with WidgetsBindingObserver {
   static const Duration _manualPauseDuration = Duration(milliseconds: 3500);
   static const Duration _scrollAnimDuration = Duration(milliseconds: 320);
   static const Duration _interpolatedTickInterval = Duration(milliseconds: 100);
+  static const Duration _perfTickInterval = Duration(milliseconds: 250);
 
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _viewportKey = GlobalKey();
@@ -2086,6 +2092,11 @@ final class _SyncedLyricsViewState extends State<_SyncedLyricsView> {
 
   Timer? _resumeAutoScrollTimer;
   Timer? _interpolatedSyncTimer;
+  Duration? _activeTickInterval;
+  AppLifecycleState? _lifecycleState;
+  bool _performanceMode = false;
+  bool _pauseWhenUnfocused = true;
+  bool _tickerEnabled = true;
   bool _userPausedAutoScroll = false;
   int _lastCenteredLine = -1;
   Duration? _lastAudioPosition;
@@ -2098,6 +2109,8 @@ final class _SyncedLyricsViewState extends State<_SyncedLyricsView> {
   @override
   void initState() {
     super.initState();
+    _lifecycleState = WidgetsBinding.instance.lifecycleState;
+    WidgetsBinding.instance.addObserver(this);
     _lineKeys = List<GlobalKey>.generate(_lines.length, (_) => GlobalKey());
     _lastAudioPosition = widget.appState.playback.snapshot.position;
     widget.appState.playback.addListener(_onPlaybackTickForLyrics);
@@ -2111,6 +2124,26 @@ final class _SyncedLyricsViewState extends State<_SyncedLyricsView> {
         _scrollToLine(idx, animate: false);
       }
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final prefs = VisualEffectsPreferences.maybeOf(context);
+    _performanceMode = prefs?.performanceMode ?? false;
+    _pauseWhenUnfocused = prefs?.pauseAnimationsWhenUnfocused ?? true;
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    _syncInterpolatedTimer();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final prev = _lifecycleState;
+    _lifecycleState = state;
+    _syncInterpolatedTimer();
+    if (state == AppLifecycleState.resumed && prev != state && mounted) {
+      widget.appState.lyrics.refreshActiveLineInterpolated();
+    }
   }
 
   @override
@@ -2174,14 +2207,29 @@ final class _SyncedLyricsViewState extends State<_SyncedLyricsView> {
     if (!_isRealFlutterBinding) return;
     final isPlaying =
         widget.appState.playback.snapshot.phase == PlaybackPhase.playing;
-    if (isPlaying && _lines.isNotEmpty) {
-      _interpolatedSyncTimer ??= Timer.periodic(_interpolatedTickInterval, (_) {
-        if (!mounted) return;
-        widget.appState.lyrics.refreshActiveLineInterpolated();
-      });
+    final allowed =
+        _tickerEnabled &&
+        lifecycleAllowsAnimation(
+          _lifecycleState,
+          pauseWhenUnfocused: _performanceMode || _pauseWhenUnfocused,
+        );
+    final desiredInterval = _performanceMode
+        ? _perfTickInterval
+        : _interpolatedTickInterval;
+    if (allowed && isPlaying && _lines.isNotEmpty) {
+      if (_interpolatedSyncTimer == null ||
+          _activeTickInterval != desiredInterval) {
+        _interpolatedSyncTimer?.cancel();
+        _activeTickInterval = desiredInterval;
+        _interpolatedSyncTimer = Timer.periodic(desiredInterval, (_) {
+          if (!mounted) return;
+          widget.appState.lyrics.refreshActiveLineInterpolated();
+        });
+      }
     } else {
       _interpolatedSyncTimer?.cancel();
       _interpolatedSyncTimer = null;
+      _activeTickInterval = null;
     }
   }
 
@@ -2259,6 +2307,7 @@ final class _SyncedLyricsViewState extends State<_SyncedLyricsView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.appState.playback.removeListener(_onPlaybackTickForLyrics);
     _resumeAutoScrollTimer?.cancel();
     _interpolatedSyncTimer?.cancel();

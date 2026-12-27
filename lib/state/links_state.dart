@@ -1,4 +1,4 @@
-/// YouTube / YouTube Music URL link parser & resolver state (`CONTRACTS.md` §6.8).
+/// YouTube, YouTube Music, Spotify, and Apple Music link parser & resolver state (`CONTRACTS.md` §6.8).
 ///
 /// Ownership: `lib/state/`. Foundation-only reactivity (`ChangeNotifier`).
 library;
@@ -8,6 +8,7 @@ import 'package:ytmusic_client/core/links/link_parser.dart';
 import 'package:ytmusic_client/core/links/link_resolver.dart';
 import 'package:ytmusic_client/state/commands.dart';
 import 'package:ytmusic_client/state/downloads_state.dart';
+import 'package:ytmusic_client/state/library_state.dart';
 import 'package:ytmusic_client/state/models/models.dart';
 import 'package:ytmusic_client/state/playback_state.dart';
 import 'package:ytmusic_client/state/queue_state.dart';
@@ -19,6 +20,7 @@ final class LinksState extends ChangeNotifier {
   PlaybackState? _playback;
   QueueState? _queue;
   DownloadsState? _downloads;
+  LibraryState? _library;
   bool _disposed = false;
 
   ParsedLink? _lastParsed;
@@ -32,7 +34,7 @@ final class LinksState extends ChangeNotifier {
   List<ParsedLink> get history => List<ParsedLink>.unmodifiable(_history);
   bool get resolving => _resolving;
   String get phaseLabel =>
-      'Phase 6 (YouTube / YT Music link parser & playlist/track resolver)';
+      'Phase 6 (YouTube / YT Music / Spotify / Apple Music link resolver)';
   CommandResult? get lastResult => _lastResult;
 
   void attach({
@@ -40,12 +42,17 @@ final class LinksState extends ChangeNotifier {
     required PlaybackState playback,
     required QueueState queue,
     required DownloadsState downloads,
+    LibraryState? library,
   }) {
     _resolver = resolver;
     _playback = playback;
     _queue = queue;
     _downloads = downloads;
+    _library = library;
   }
+
+  /// Fast heuristic used by the search bar to recognize URLs and `spotify:` URIs.
+  bool looksLikeLink(String input) => LinkParser.looksLikeSupportedLink(input);
 
   ParsedLink parse(String input) {
     final parsed = LinkParser.parse(input);
@@ -118,84 +125,120 @@ final class LinksState extends ChangeNotifier {
       _lastResolved = target;
 
       final CommandResult actionResult;
-      switch (action) {
-        case _LinkAction.playNow:
-          if (target.isPlaylist) {
-            actionResult = await queue.loadTracks(
-              target.playlistTracks,
-              origin: QueueOrigin.link,
-              continuation: target.continuation,
-              autoPlay: true,
-              startPosition: parsed.startPosition,
-            );
-          } else {
-            // Route hydrated direct links through the exact same queue/radio
-            // initialization pipeline used by Search results so UP NEXT,
-            // mood chips, lyrics/related IDs, and playback state stay in sync.
-            final radioResult = await queue.startRadio(
-              target.track!,
-              autoPlay: true,
-              startPosition: parsed.startPosition,
-              origin: QueueOrigin.link,
-              prefetchedPage: target.radioPage,
-            );
-            if (radioResult.ok ||
-                playback.snapshot.track?.videoId == target.track!.videoId) {
-              actionResult = radioResult;
+      if (target.isArtist) {
+        if (_library != null) {
+          final page = await _library!.openArtist(
+            browseId: target.artistBrowseId,
+            artistName: target.artistName ?? target.displayTitle ?? '',
+          );
+          actionResult = page != null
+              ? CommandSuccess<ArtistPage>(page)
+              : CommandSuccess<ResolvedLinkTarget>(target);
+        } else if (target.playlistTracks.isNotEmpty) {
+          actionResult = await queue.loadTracks(
+            target.playlistTracks,
+            origin: QueueOrigin.link,
+            autoPlay: action != _LinkAction.queue,
+            sourceLabel: target.displayTitle,
+          );
+        } else {
+          actionResult = const CommandFailure(
+            InvalidState('Artist page navigation is not available.'),
+          );
+        }
+      } else if (target.isAlbum &&
+          action == _LinkAction.playNow &&
+          _library != null) {
+        actionResult = await _library!.openAlbum(
+          AlbumRef(
+            id: target.albumBrowseId,
+            name: target.albumTitle ?? target.displayTitle ?? 'Album',
+          ),
+          thumbnails: target.albumThumbnails,
+        );
+      } else {
+        switch (action) {
+          case _LinkAction.playNow:
+            if (target.isPlaylist) {
+              actionResult = await queue.loadTracks(
+                target.playlistTracks,
+                origin: QueueOrigin.link,
+                continuation: target.continuation,
+                autoPlay: true,
+                startPosition: parsed.startPosition,
+                sourceLabel: target.displayTitle,
+              );
             } else {
-              // If radio context could not be fetched (e.g. non-radioable upload
-              // or offline track), still replace UP NEXT with the hydrated track
-              // and start playback cleanly instead of leaving a stale queue.
+              // Route hydrated direct links through the exact same queue/radio
+              // initialization pipeline used by Search results so UP NEXT,
+              // mood chips, lyrics/related IDs, and playback state stay in sync.
+              final radioResult = await queue.startRadio(
+                target.track!,
+                autoPlay: true,
+                startPosition: parsed.startPosition,
+                origin: QueueOrigin.link,
+                prefetchedPage: target.radioPage,
+              );
+              if (radioResult.ok ||
+                  playback.snapshot.track?.videoId == target.track!.videoId) {
+                actionResult = radioResult;
+              } else {
+                // If radio context could not be fetched (e.g. non-radioable upload
+                // or offline track), still replace UP NEXT with the hydrated track
+                // and start playback cleanly instead of leaving a stale queue.
+                actionResult = await queue.loadTracks(
+                  [target.track!],
+                  origin: QueueOrigin.link,
+                  autoPlay: true,
+                  startPosition: parsed.startPosition,
+                  sourceLabel: target.track!.title,
+                );
+              }
+            }
+          case _LinkAction.playRadio:
+            if (target.isPlaylist) {
+              actionResult = await queue.loadTracks(
+                target.playlistTracks,
+                origin: QueueOrigin.link,
+                continuation: target.continuation,
+                autoPlay: true,
+                startPosition: parsed.startPosition,
+                sourceLabel: target.displayTitle,
+              );
+            } else {
+              actionResult = await queue.startRadio(
+                target.track!,
+                autoPlay: true,
+                startPosition: parsed.startPosition,
+                origin: QueueOrigin.link,
+                prefetchedPage: target.radioPage,
+              );
+            }
+          case _LinkAction.queue:
+            if (target.isPlaylist) {
+              actionResult = await queue.loadTracks(
+                target.playlistTracks,
+                origin: QueueOrigin.link,
+                continuation: target.continuation,
+                autoPlay: false,
+                sourceLabel: target.displayTitle,
+              );
+            } else {
               actionResult = await queue.loadTracks(
                 [target.track!],
                 origin: QueueOrigin.link,
-                autoPlay: true,
-                startPosition: parsed.startPosition,
-                sourceLabel: target.track!.title,
+                autoPlay: false,
               );
             }
-          }
-        case _LinkAction.playRadio:
-          if (target.isPlaylist) {
-            actionResult = await queue.loadTracks(
-              target.playlistTracks,
-              origin: QueueOrigin.link,
-              continuation: target.continuation,
-              autoPlay: true,
-              startPosition: parsed.startPosition,
-            );
-          } else {
-            actionResult = await queue.startRadio(
-              target.track!,
-              autoPlay: true,
-              startPosition: parsed.startPosition,
-              origin: QueueOrigin.link,
-              prefetchedPage: target.radioPage,
-            );
-          }
-        case _LinkAction.queue:
-          if (target.isPlaylist) {
-            actionResult = await queue.loadTracks(
-              target.playlistTracks,
-              origin: QueueOrigin.link,
-              continuation: target.continuation,
-              autoPlay: false,
-            );
-          } else {
-            actionResult = await queue.loadTracks(
-              [target.track!],
-              origin: QueueOrigin.link,
-              autoPlay: false,
-            );
-          }
-        case _LinkAction.download:
-          if (target.track == null) {
-            actionResult = const CommandFailure(
-              InvalidState('No single track target to download.'),
-            );
-          } else {
-            actionResult = await downloads.downloadTrack(target.track!);
-          }
+          case _LinkAction.download:
+            if (target.track == null) {
+              actionResult = const CommandFailure(
+                InvalidState('No single track target to download.'),
+              );
+            } else {
+              actionResult = await downloads.downloadTrack(target.track!);
+            }
+        }
       }
 
       _resolving = false;

@@ -37,6 +37,10 @@ final class PlaybackState extends ChangeNotifier {
   // Screens that only need track/transport changes can skip mpv clock ticks.
   final _transport = ValueNotifier<int>(0);
   Listenable get transport => _transport;
+  // Debug screens that inspect diagnostic log lines subscribe here so log
+  // output never triggers full-window seek bar or playback UI repaints.
+  final _diagnostics = ValueNotifier<int>(0);
+  Listenable get diagnostics => _diagnostics;
   @override
   void notifyListeners() {
     if (!_disposed) _transport.value++;
@@ -347,10 +351,9 @@ final class PlaybackState extends ChangeNotifier {
         _snapshot = _snapshot.copyWith(
           diagnosticLogs: List<String>.unmodifiable(_diagnosticLogs),
         );
-        // Diagnostic logs only update debug panels listening directly to
-        // PlaybackState; never bump `_transport` (which rebuilds AppShell,
-        // SettingsScreen, QueueDrawer, and NowPlayingScreen).
-        super.notifyListeners();
+        // Diagnostic logs only update debug panels subscribed to `diagnostics`;
+        // never notify playback listeners (which would repaint InteractiveSeekBar).
+        _diagnostics.value++;
       }),
       _engine.audioDevices().listen((_) {
         if (_disposed) return;
@@ -1386,7 +1389,7 @@ final class PlaybackState extends ChangeNotifier {
     _snapshot = _snapshot.copyWith(
       diagnosticLogs: List<String>.unmodifiable(_diagnosticLogs),
     );
-    super.notifyListeners();
+    _diagnostics.value++;
   }
 
   Future<void> _handleGaplessTransition() async {
@@ -2109,6 +2112,7 @@ final class PlaybackState extends ChangeNotifier {
     _playbackTracker?.dispose();
     unawaited(_engine.dispose());
     _transport.dispose();
+    _diagnostics.dispose();
     super.dispose();
   }
 }

@@ -255,10 +255,7 @@ final class _AppShellState extends State<AppShell>
   final LayerLink _searchLayerLink = LayerLink();
   final GlobalKey _searchFieldKey = GlobalKey();
   bool _suggestionsVisible = false;
-  static bool _looksLikeLink(String raw) {
-    final trimmed = raw.trim().toLowerCase();
-    return trimmed.startsWith('http://') || trimmed.startsWith('https://');
-  }
+  bool _looksLikeLink(String raw) => widget.appState.links.looksLikeLink(raw);
 
   Future<void> _loadSuggestions(String input) {
     if (_looksLikeLink(input)) {
@@ -1166,22 +1163,40 @@ final class _AppShellState extends State<AppShell>
     final parsed = widget.appState.links.parse(trimmed);
     if (parsed.isSupported) {
       _linkBannerTimer?.cancel();
+      final resolvingMsg = parsed.isExternal
+          ? strings.linkResolvingProvider(
+              parsed.provider == LinkSourceProvider.spotify
+                  ? 'Spotify'
+                  : 'Apple Music',
+            )
+          : strings.linkResolving(parsed.kind.name);
       setState(() {
-        _linkBannerMessage = strings.linkResolving(parsed.kind.name);
+        _linkBannerMessage = resolvingMsg;
         _linkBannerError = false;
       });
       final res = await widget.appState.links.resolveAndPlay(trimmed);
       if (!mounted) return;
       if (res.ok) {
         _searchController.clear();
-        final resolvedTitle = widget.appState.links.lastResolved?.track?.title
-            .trim();
+        final resolved = widget.appState.links.lastResolved;
+        final resolvedTitle =
+            resolved?.displayTitle?.trim() ??
+            resolved?.artistName?.trim() ??
+            resolved?.albumTitle?.trim() ??
+            resolved?.track?.title.trim();
         final displayLabel = (resolvedTitle != null && resolvedTitle.isNotEmpty)
             ? resolvedTitle
-            : (parsed.videoId ?? parsed.playlistId ?? trimmed);
+            : (parsed.videoId ??
+                  parsed.playlistId ??
+                  parsed.externalId ??
+                  trimmed);
+        final openedEntity =
+            resolved != null && (resolved.isArtist || resolved.isAlbum);
         setState(() {
           _hasSearchText = false;
-          _linkBannerMessage = strings.linkPlaying(displayLabel);
+          _linkBannerMessage = openedEntity
+              ? strings.linkOpened(displayLabel)
+              : strings.linkPlaying(displayLabel);
           _linkBannerError = false;
         });
         _scheduleLinkBannerDismiss();
@@ -3300,13 +3315,12 @@ final class _DesktopPlayerBar extends StatelessWidget {
                       children: [
                         if (balanceMoreInset) const SizedBox(width: 38),
                         Expanded(
-                          child: ListenableBuilder(
-                            listenable: appState.playback,
-                            builder: (_, _) => InteractiveSeekBar(
-                              position: appState.playback.snapshot.position,
-                              duration: pb.duration,
-                              buffered:
-                                  appState.playback.snapshot.bufferedPosition,
+                          child: LivePlaybackProgressBuilder(
+                            playback: appState.playback,
+                            builder: (_, livePb) => InteractiveSeekBar(
+                              position: livePb.position,
+                              duration: livePb.duration,
+                              buffered: livePb.bufferedPosition,
                               accentColor: palette.accent,
                               compact: true,
                               enabled: track != null,
@@ -3374,7 +3388,6 @@ final class _MobileMiniPlayer extends StatelessWidget {
     final pb = appState.playback.snapshot;
     final track = pb.track;
     final isPlaying = pb.phase == PlaybackPhase.playing;
-    final totalMs = pb.duration.inMilliseconds;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
@@ -3392,18 +3405,20 @@ final class _MobileMiniPlayer extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ListenableBuilder(
-                  listenable: appState.playback,
-                  builder: (_, _) => LinearProgressIndicator(
-                    value: totalMs > 0
-                        ? (appState.playback.snapshot.position.inMilliseconds /
-                                  totalMs)
-                              .clamp(0.0, 1.0)
-                        : 0.0,
-                    minHeight: 2.5,
-                    backgroundColor: AppColors.border,
-                    valueColor: AlwaysStoppedAnimation<Color>(accentColor),
-                  ),
+                LivePlaybackProgressBuilder(
+                  playback: appState.playback,
+                  builder: (_, livePb) {
+                    final liveTotalMs = livePb.duration.inMilliseconds;
+                    return LinearProgressIndicator(
+                      value: liveTotalMs > 0
+                          ? (livePb.position.inMilliseconds / liveTotalMs)
+                                .clamp(0.0, 1.0)
+                          : 0.0,
+                      minHeight: 2.5,
+                      backgroundColor: AppColors.border,
+                      valueColor: AlwaysStoppedAnimation<Color>(accentColor),
+                    );
+                  },
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),

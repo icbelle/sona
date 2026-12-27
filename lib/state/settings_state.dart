@@ -478,6 +478,7 @@ final class SettingsState extends ChangeNotifier {
 
   bool _performanceMode = false;
   bool _pauseAnimationsWhenUnfocused = true;
+  bool _startupAnimationEnabled = true;
   ThemeColorMode _themeColorMode = ThemeColorMode.dynamicAlbumArt;
   String _staticThemeColorId = kDefaultStaticThemeColorId;
   String _localeCode = defaultLocaleCode;
@@ -546,6 +547,7 @@ final class SettingsState extends ChangeNotifier {
   bool get performanceMode => _performanceMode;
   bool get reduceVisualMotion => _performanceMode || _reducedMotion;
   bool get pauseAnimationsWhenUnfocused => _pauseAnimationsWhenUnfocused;
+  bool get startupAnimationEnabled => _startupAnimationEnabled;
 
   /// Active theme color mode (`Dynamic (Album Art)` or `Static Color`).
   ThemeColorMode get themeColorMode => _themeColorMode;
@@ -727,6 +729,7 @@ final class SettingsState extends ChangeNotifier {
     'reducedMotion': defaultReducedMotion,
     'performanceMode': false,
     'pauseAnimationsWhenUnfocused': true,
+    'startupAnimationEnabled': true,
     'themeColorMode': ThemeColorMode.dynamicAlbumArt.storageValue,
     'staticThemeColorId': kDefaultStaticThemeColorId,
     'cacheBudgetBytes': defaultCacheBudgetBytes,
@@ -777,6 +780,7 @@ final class SettingsState extends ChangeNotifier {
     _reducedMotion = value<bool>('reducedMotion');
     _performanceMode = value<bool>('performanceMode') || _reducedMotion;
     _pauseAnimationsWhenUnfocused = value<bool>('pauseAnimationsWhenUnfocused');
+    _startupAnimationEnabled = value<bool>('startupAnimationEnabled');
     _themeColorMode = ThemeColorMode.fromStorage(
       _records['${prefix}themeColorMode'] ?? defaults['themeColorMode'],
     );
@@ -1536,6 +1540,20 @@ final class SettingsState extends ChangeNotifier {
     notifyListeners();
     await _persistChangedKeys(
       profileChanges: {'pauseAnimationsWhenUnfocused': enabled},
+    );
+    return result;
+  }
+
+  Future<CommandResult> setStartupAnimationEnabled(bool enabled) async {
+    if (_startupAnimationEnabled == enabled) {
+      return CommandSuccess<bool>(_startupAnimationEnabled);
+    }
+    _startupAnimationEnabled = enabled;
+    final result = CommandSuccess<bool>(enabled);
+    _lastResult = result;
+    notifyListeners();
+    await _persistChangedKeys(
+      profileChanges: {'startupAnimationEnabled': enabled},
     );
     return result;
   }

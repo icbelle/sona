@@ -4,8 +4,237 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:ytmusic_client/state/models/models.dart';
+import 'package:ytmusic_client/state/playback_state.dart';
 import 'package:ytmusic_client/ui/theme/app_theme.dart';
 import 'package:ytmusic_client/ui/theme/formatters.dart';
+import 'package:ytmusic_client/ui/widgets/visual_effects_preferences.dart';
+
+/// Lifecycle- and Performance-Mode-aware builder for seek bars and progress
+/// strips listening to [PlaybackState].
+///
+/// Prevents high-frequency `libmpv` position/buffer updates from forcing
+/// 30–60 FPS full-window D3D11 GPU swapchain presents on Windows:
+/// - **Hidden / minimized (`hidden`, `paused`, `detached`)**: 0 repaints.
+/// - **Unfocused (`inactive`)** when Performance Mode or "Pause animations when
+///   unfocused" is enabled: 0 repaints (snaps immediately upon refocus).
+/// - **Focused in Performance Mode**: updates once per displayed second (`1 Hz`)
+///   plus immediate updates on track/phase/duration changes or seeks.
+/// - **Focused in Normal Mode**: updates at most every `250 ms` (`4 Hz`) plus
+///   immediate updates on structural changes or seeks.
+final class LivePlaybackProgressBuilder extends StatefulWidget {
+  const LivePlaybackProgressBuilder({
+    super.key,
+    required this.playback,
+    required this.builder,
+    @visibleForTesting this.now,
+    @visibleForTesting this.enforceThrottleForTest,
+  });
+
+  final PlaybackState playback;
+  final Widget Function(BuildContext context, PlaybackSnapshot snapshot)
+  builder;
+  final DateTime Function()? now;
+  final bool? enforceThrottleForTest;
+
+  static const Duration normalThrottleInterval = Duration(milliseconds: 250);
+  static const Duration unfocusedThrottleInterval = Duration(seconds: 1);
+  static const Duration bufferedThrottleInterval = Duration(milliseconds: 500);
+  static const Duration seekJumpThreshold = Duration(milliseconds: 1200);
+
+  @override
+  State<LivePlaybackProgressBuilder> createState() =>
+      _LivePlaybackProgressBuilderState();
+}
+
+final class _LivePlaybackProgressBuilderState
+    extends State<LivePlaybackProgressBuilder>
+    with WidgetsBindingObserver {
+  late PlaybackSnapshot _rendered;
+  DateTime _lastRenderAt = DateTime.fromMillisecondsSinceEpoch(0);
+  AppLifecycleState? _lifecycleState;
+  bool _performanceMode = false;
+  bool _pauseWhenUnfocused = true;
+  bool _tickerEnabled = true;
+
+  bool get _throttleActive =>
+      widget.enforceThrottleForTest ??
+      (WidgetsBinding.instance is WidgetsFlutterBinding);
+
+  DateTime _now() => widget.now?.call() ?? DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycleState = WidgetsBinding.instance.lifecycleState;
+    _rendered = widget.playback.snapshot;
+    _lastRenderAt = _now();
+    WidgetsBinding.instance.addObserver(this);
+    widget.playback.addListener(_onPlaybackChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final prefs = VisualEffectsPreferences.maybeOf(context);
+    final nextPerf = prefs?.performanceMode ?? false;
+    final nextPauseUnfocused = prefs?.pauseAnimationsWhenUnfocused ?? true;
+    final nextTicker = TickerMode.valuesOf(context).enabled;
+    final resumedFromPause =
+        (!_tickerEnabled && nextTicker) || (_performanceMode && !nextPerf);
+    _performanceMode = nextPerf;
+    _pauseWhenUnfocused = nextPauseUnfocused;
+    _tickerEnabled = nextTicker;
+    if (resumedFromPause) {
+      _syncIfStale();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant LivePlaybackProgressBuilder oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.playback, widget.playback)) {
+      oldWidget.playback.removeListener(_onPlaybackChanged);
+      widget.playback.addListener(_onPlaybackChanged);
+      _rendered = widget.playback.snapshot;
+      _lastRenderAt = _now();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final prev = _lifecycleState;
+    _lifecycleState = state;
+    if (state == AppLifecycleState.resumed && prev != state) {
+      _syncIfStale();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.playback.removeListener(_onPlaybackChanged);
+    super.dispose();
+  }
+
+  bool _sameVisualSnapshot(PlaybackSnapshot a, PlaybackSnapshot b) =>
+      a.track?.videoId == b.track?.videoId &&
+      a.phase == b.phase &&
+      a.duration == b.duration &&
+      a.position == b.position &&
+      a.bufferedPosition == b.bufferedPosition;
+
+  void _syncIfStale() {
+    if (!mounted) return;
+    final live = widget.playback.snapshot;
+    if (_sameVisualSnapshot(_rendered, live)) return;
+    setState(() {
+      _rendered = live;
+      _lastRenderAt = _now();
+    });
+  }
+
+  void _onPlaybackChanged() {
+    if (!mounted) return;
+    final live = widget.playback.snapshot;
+    if (_sameVisualSnapshot(_rendered, live)) return;
+
+    final structuralChange =
+        live.track?.videoId != _rendered.track?.videoId ||
+        live.phase != _rendered.phase ||
+        live.duration != _rendered.duration;
+
+    // Never repaint while hidden/minimized, offstage (`!TickerMode`), or while
+    // unfocused with pause-on-unfocused / Performance Mode active.
+    final hiddenByLifecycle =
+        _lifecycleState == AppLifecycleState.hidden ||
+        _lifecycleState == AppLifecycleState.paused ||
+        _lifecycleState == AppLifecycleState.detached;
+    if (!_tickerEnabled || hiddenByLifecycle) {
+      return;
+    }
+
+    final unfocused = _lifecycleState == AppLifecycleState.inactive;
+    if (unfocused && (_performanceMode || _pauseWhenUnfocused)) {
+      return;
+    }
+
+    if (structuralChange) {
+      setState(() {
+        _rendered = live;
+        _lastRenderAt = _now();
+      });
+      return;
+    }
+
+    final posDelta = (live.position - _rendered.position).abs();
+    final isSeekJump =
+        posDelta >= LivePlaybackProgressBuilder.seekJumpThreshold;
+    if (isSeekJump) {
+      setState(() {
+        _rendered = live;
+        _lastRenderAt = _now();
+      });
+      return;
+    }
+
+    if (!_throttleActive) {
+      setState(() {
+        _rendered = live;
+        _lastRenderAt = _now();
+      });
+      return;
+    }
+
+    final now = _now();
+    final elapsed = now.difference(_lastRenderAt);
+
+    // Performance Mode or unfocused visible window: tick strictly at 1 Hz
+    // (when the visible MM:SS clock second advances).
+    if (_performanceMode || unfocused) {
+      final secondChanged =
+          live.position.inSeconds != _rendered.position.inSeconds;
+      if (!secondChanged &&
+          elapsed < LivePlaybackProgressBuilder.unfocusedThrottleInterval) {
+        return;
+      }
+      if (!secondChanged && live.position == _rendered.position) {
+        // Ignore buffer-only churn in Performance Mode / unfocused state.
+        return;
+      }
+      setState(() {
+        _rendered = live;
+        _lastRenderAt = now;
+      });
+      return;
+    }
+
+    // Normal focused mode: smooth 4 Hz progress bar (250ms), or buffered jump.
+    if (live.position != _rendered.position) {
+      if (elapsed < LivePlaybackProgressBuilder.normalThrottleInterval) {
+        return;
+      }
+      setState(() {
+        _rendered = live;
+        _lastRenderAt = now;
+      });
+      return;
+    }
+
+    // Buffered-only update: only repaint if buffered shifted meaningfully.
+    final bufDelta = (live.bufferedPosition - _rendered.bufferedPosition).abs();
+    if (bufDelta >= const Duration(seconds: 1) &&
+        elapsed >= LivePlaybackProgressBuilder.bufferedThrottleInterval) {
+      setState(() {
+        _rendered = live;
+        _lastRenderAt = now;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _rendered);
+}
 
 final class InteractiveSeekBar extends StatefulWidget {
   const InteractiveSeekBar({

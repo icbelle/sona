@@ -29,6 +29,7 @@ import 'package:ytmusic_client/core/innertube/playback_tracker.dart';
 import 'package:ytmusic_client/core/innertube/player_adapter.dart';
 import 'package:ytmusic_client/core/innertube/radio_adapter.dart';
 import 'package:ytmusic_client/core/innertube/search_adapter.dart';
+import 'package:ytmusic_client/core/links/external_music_service.dart';
 import 'package:ytmusic_client/core/links/link_resolver.dart';
 import 'package:ytmusic_client/core/lyrics/lrclib_client.dart';
 import 'package:ytmusic_client/core/lyrics/lyrics_service.dart';
@@ -70,6 +71,7 @@ import 'package:ytmusic_client/state/lyrics_translation_state.dart';
 import 'package:ytmusic_client/state/models/models.dart';
 import 'package:ytmusic_client/state/palette_state.dart';
 import 'package:ytmusic_client/state/playback_state.dart';
+import 'package:ytmusic_client/state/playlist_import_state.dart';
 import 'package:ytmusic_client/state/queue_state.dart';
 import 'package:ytmusic_client/state/scrobble_state.dart';
 import 'package:ytmusic_client/state/search_state.dart';
@@ -116,6 +118,7 @@ final class AppState {
     LyricsService? lyricsService,
     LyricsTranslationService? lyricsTranslationService,
     PaletteService? paletteService,
+    ExternalMusicService? externalMusicService,
     DateTime Function()? now,
   }) {
     final effectiveConfig =
@@ -260,6 +263,7 @@ final class AppState {
         unawaited(scrobble.reloadActiveProfile());
         search.clearAccountResults();
         unawaited(search.restoreLocalHistory());
+        appState.playlistImport.reset();
 
         final ytmTrack = playback.snapshot.track;
         if (ytmTrack != null) {
@@ -514,6 +518,18 @@ final class AppState {
       },
     );
 
+    final effectiveExternalMusicService =
+        externalMusicService ??
+        ExternalMusicService(
+          httpClient: effectiveHttpClient,
+          searchAdapter: searchAdapter,
+        );
+    final playlistImport = PlaylistImportState(
+      service: effectiveExternalMusicService,
+      library: library,
+      settings: settings,
+    );
+
     appState = AppState._(
       uiMode: uiMode,
       config: effectiveConfig,
@@ -528,6 +544,8 @@ final class AppState {
       radioAdapter: radioAdapter,
       lyricsAdapter: lyricsAdapter,
       playerAdapter: playerAdapter,
+      searchAdapter: searchAdapter,
+      externalMusicService: effectiveExternalMusicService,
       queueSource: queueSource,
       syncTransport: effectiveSyncTransport,
       injectedLyricsService: lyricsService,
@@ -548,6 +566,7 @@ final class AppState {
       analytics: analytics,
       downloads: DownloadsState(),
       links: LinksState(),
+      playlistImport: playlistImport,
       settings: settings,
       sync: sync,
       feedback: feedback,
@@ -589,6 +608,8 @@ final class AppState {
     required this._radioAdapter,
     required this._lyricsAdapter,
     required this._playerAdapter,
+    required this._searchAdapter,
+    required this._externalMusicService,
     required this._queueSource,
     required this._syncTransport,
     required this._injectedLyricsService,
@@ -609,6 +630,7 @@ final class AppState {
     required this.analytics,
     required this.downloads,
     required this.links,
+    required this.playlistImport,
     required this.settings,
     required this.sync,
     required this.feedback,
@@ -634,6 +656,8 @@ final class AppState {
   final RadioAdapter _radioAdapter;
   final LyricsAdapter _lyricsAdapter;
   final PlayerAdapter _playerAdapter;
+  final SearchAdapter _searchAdapter;
+  final ExternalMusicService _externalMusicService;
   final QueueSource _queueSource;
   final SyncTransport _syncTransport;
   final LyricsService? _injectedLyricsService;
@@ -671,6 +695,7 @@ final class AppState {
   final AnalyticsState analytics;
   final DownloadsState downloads;
   final LinksState links;
+  final PlaylistImportState playlistImport;
   final SettingsState settings;
   final SyncState sync;
   final FeedbackState feedback;
@@ -984,13 +1009,16 @@ final class AppState {
       trackDao: trackDao,
       radioAdapter: _radioAdapter,
       playerAdapter: _playerAdapter,
+      searchAdapter: _searchAdapter,
       httpClient: _httpClient,
+      externalMusicService: _externalMusicService,
     );
     links.attach(
       resolver: linkResolver,
       playback: playback,
       queue: queue,
       downloads: downloads,
+      library: library,
     );
 
     Future<void> runBackgroundWarmup() async {
@@ -1207,6 +1235,7 @@ final class AppState {
     analytics.dispose();
     downloads.dispose();
     links.dispose();
+    playlistImport.dispose();
     settings.dispose();
     sync.dispose();
     feedback.dispose();

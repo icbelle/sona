@@ -1058,6 +1058,7 @@ final class _SettingsScreenState extends State<SettingsScreen> {
 
           _SettingsRow(
             topDivider: false,
+            stacked: true,
             title: strings.languageTitle,
             subtitle: strings.languageLabel,
             trailing: SonaSelectMenu<String>(
@@ -1083,6 +1084,7 @@ final class _SettingsScreenState extends State<SettingsScreen> {
           ),
           // Audio preferences for the local player
           _SettingsRow(
+            stacked: true,
             title: strings.loudnessTitle,
             subtitle: strings.loudnessSubtitle(pb.appliedVolumeTrimDb),
             trailing: AppToggle(
@@ -1093,6 +1095,7 @@ final class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           _SettingsRow(
+            stacked: true,
             title: strings.smoothPauseFadeTitle,
             subtitle: strings.smoothPauseFadeSubtitle,
             trailing: AppToggle(
@@ -1106,6 +1109,7 @@ final class _SettingsScreenState extends State<SettingsScreen> {
 
           // YouTube Watch-History & Recommendation Reporting
           _SettingsRow(
+            stacked: true,
             title: strings.reportYtHistoryTitle,
             subtitle: strings.reportYtHistorySubtitle,
             trailing: AppToggle(
@@ -1136,6 +1140,7 @@ final class _SettingsScreenState extends State<SettingsScreen> {
             onSelectColor: (id) => unawaited(settings.setStaticThemeColor(id)),
           ),
           _SettingsRow(
+            stacked: true,
             title: strings.playerBarLayoutTitle,
             subtitle: strings.playerBarLayoutSubtitle,
             trailing: SonaSelectMenu<PlayerBarLayout>(
@@ -1164,6 +1169,7 @@ final class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           _SettingsRow(
+            stacked: true,
             title: strings.sidebarPlaylistLayoutTitle,
             subtitle: strings.sidebarPlaylistLayoutSubtitle,
             trailing: SonaSelectMenu<SidebarPlaylistLayout>(
@@ -1194,6 +1200,7 @@ final class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           _SettingsRow(
+            stacked: true,
             title: strings.heatwaveTitle,
             subtitle: strings.heatwaveSubtitle,
             trailing: ValueListenableBuilder<bool>(
@@ -1208,6 +1215,7 @@ final class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           _SettingsRow(
+            stacked: true,
             title: strings.performanceModeTitle,
             subtitle: strings.performanceModeSubtitle,
             trailing: CompositedTransformTarget(
@@ -1222,6 +1230,7 @@ final class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           _SettingsRow(
+            stacked: true,
             title: strings.pauseUnfocusedAnimationsTitle,
             subtitle: strings.pauseUnfocusedAnimationsSubtitle,
             trailing: Opacity(
@@ -1235,6 +1244,18 @@ final class _SettingsScreenState extends State<SettingsScreen> {
                     ? null
                     : settings.setPauseAnimationsWhenUnfocused,
               ),
+            ),
+          ),
+          _SettingsRow(
+            stacked: true,
+            title: strings.startupAnimationTitle,
+            subtitle: strings.startupAnimationSubtitle,
+            trailing: AppToggle(
+              key: const Key('settings_startup_animation_toggle'),
+              value: settings.startupAnimationEnabled,
+              accentColor: palette.accent,
+              semanticLabel: strings.startupAnimationTitle,
+              onChanged: settings.setStartupAnimationEnabled,
             ),
           ),
           const Divider(height: 1, color: AppColors.border),
@@ -1355,52 +1376,56 @@ final class _SettingsRow extends StatelessWidget {
     required this.subtitle,
     required this.trailing,
     this.topDivider = true,
+    this.stacked = false,
   });
 
   final String title;
   final String subtitle;
   final Widget trailing;
   final bool topDivider;
+  final bool stacked;
 
   @override
   Widget build(BuildContext context) {
+    final textBlock = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: AppColors.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          subtitle,
+          style: const TextStyle(fontSize: 12.5, color: AppColors.textMuted),
+        ),
+      ],
+    );
+
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 14),
       decoration: topDivider
           ? const BoxDecoration(
               border: Border(top: BorderSide(color: AppColors.border)),
             )
           : null,
-      child: Wrap(
-        spacing: 12,
-        runSpacing: 8,
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                subtitle,
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  color: AppColors.textMuted,
-                ),
-              ),
-            ],
-          ),
-          trailing,
-        ],
-      ),
+      child: stacked
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [textBlock, const SizedBox(height: 10), trailing],
+            )
+          : Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [textBlock, trailing],
+            ),
     );
   }
 }

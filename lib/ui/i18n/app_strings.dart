@@ -221,8 +221,7 @@ base class AppStrings {
     return '$label • $pending pending';
   }
 
-  String get searchBarHint =>
-      'Search songs, artists or paste a YouTube link...';
+  String get searchBarHint => 'Search songs, artists or paste a link...';
   String get searchBarHintCompact => 'Search or paste link...';
   String get accountConnected => 'Account linked';
   String get accountAnonymous => 'Anonymous';
@@ -921,6 +920,9 @@ base class AppStrings {
   String get pauseUnfocusedAnimationsTitle => 'Pause animations when unfocused';
   String get pauseUnfocusedAnimationsSubtitle =>
       'Reduces GPU usage when the window loses focus. Turn off to keep animations live on a second monitor.';
+  String get startupAnimationTitle => 'Startup animation';
+  String get startupAnimationSubtitle =>
+      'Play the opening animation when Sona launches.';
 
   // Phase 8.2 Artist Page, Search Suggestions & Show All
   String get showAllAction => 'Show all';
@@ -1140,4 +1142,48 @@ base class AppStrings {
     'toggleWindow' => 'Show / Hide Sona window',
     _ => storageKey,
   };
+
+  // External Links & Playlist Import (Spotify / Apple Music)
+  String linkResolvingProvider(String provider) =>
+      'Finding on YouTube Music ($provider)...';
+  String linkOpened(String label) => 'Opened: $label';
+  String get importPlaylistCardTitle => 'Import playlist';
+  String get importPlaylistCardSubtitle => 'Spotify · Apple Music';
+  String get importPlaylistDialogTitle => 'Import playlist';
+  String get importPlaylistDialogSubtitle =>
+      'Paste a public Spotify or Apple Music playlist link. The playlist is created in your YouTube Music account, while the cover stays Sona-only.';
+  String get importPlaylistUrlLabel => 'Spotify or Apple Music playlist link';
+  String get importPlaylistUrlHint =>
+      'https://open.spotify.com/playlist/... or https://music.apple.com/...';
+  String get importPlaylistPasteAction => 'Paste';
+  String get importPlaylistFetchAction => 'Continue';
+  String get importPlaylistFetching => 'Loading playlist...';
+  String get importPlaylistOriginalCoverHint =>
+      'Original cover kept in Sona only (drop or choose an image to replace)';
+  String get importPlaylistCustomCoverHint =>
+      'Custom cover selected (shown in Sona only)';
+  String get importPlaylistDefaultCoverHint =>
+      'YouTube Music default cover will be used';
+  String get importPlaylistUseOriginalCover => 'Use original';
+  String get importPlaylistTracksPreviewTitle => 'Tracks';
+  String importPlaylistTruncatedNotice(int loaded, int total) =>
+      'Public Spotify preview includes the first $loaded of $total tracks.';
+  String get importPlaylistStartAction => 'Import';
+  String get importPlaylistBackAction => 'Change link';
+  String importPlaylistMatchingStatus(int processed, int total, int matched) =>
+      'Matching tracks ($processed / $total) · $matched found';
+  String get importPlaylistCreatingStatus =>
+      'Creating playlist and adding tracks...';
+  String importPlaylistDoneTitle(int matched, int total) =>
+      'Imported $matched of $total tracks';
+  String get importPlaylistDoneCoverFallback =>
+      'Original cover could not be fetched; default cover was used.';
+  String importPlaylistUnmatchedTitle(int count) => count == 1
+      ? '1 track could not be matched'
+      : '$count tracks could not be matched';
+  String get importPlaylistOpenAction => 'Open playlist';
+  String get importPlaylistCloseAction => 'Close';
+  String get importPlaylistCancelled => 'Import cancelled.';
+  String get importPlaylistSignInRequired =>
+      'Sign in with YouTube Music first to import playlists.';
 }

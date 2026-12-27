@@ -14,6 +14,7 @@
 #include "audio_loopback.h"
 #include "discord_ipc.h"
 #include "global_hotkeys.h"
+#include "taskbar_controls.h"
 #include "win32_window.h"
 
 class WindowFileDropTarget;
@@ -37,6 +38,7 @@ class FlutterWindow : public Win32Window {
   void SetupGoogleAuthChannel();
   void SetupDiscordRpcChannel();
   void SetupGlobalHotkeysChannel();
+  void SetupTaskbarControlsChannel();
   void SetupFileDropTarget();
   void TeardownFileDropTarget();
   void SetFullscreen(bool fullscreen);
@@ -69,6 +71,11 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       global_hotkeys_channel_;
   GlobalHotkeysManager global_hotkeys_;
+
+  // Native Win32 taskbar thumbnail toolbar (Previous / Play-Pause / Next).
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      taskbar_controls_channel_;
+  TaskbarControlsManager taskbar_controls_;
 
   // Native OLE IDropTarget for dragging local/browser images & GIFs into Sona dialogs.
   HWND drop_target_hwnd_ = nullptr;

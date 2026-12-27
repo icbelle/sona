@@ -216,8 +216,7 @@ final class _RuStrings extends AppStrings {
   }
 
   @override
-  String get searchBarHint =>
-      'Поиск треков, исполнителей или ссылка YouTube...';
+  String get searchBarHint => 'Поиск треков, исполнителей или ссылка...';
   @override
   String get searchBarHintCompact => 'Поиск или ссылка...';
   @override
@@ -1159,6 +1158,11 @@ final class _RuStrings extends AppStrings {
   @override
   String get pauseUnfocusedAnimationsSubtitle =>
       'Снижает нагрузку на GPU, когда окно неактивно. Отключите для второго монитора.';
+  @override
+  String get startupAnimationTitle => 'Анимация запуска';
+  @override
+  String get startupAnimationSubtitle =>
+      'Показывать вступительную анимацию при запуске Sona.';
 
   // Artist Page
   @override
@@ -1506,4 +1510,75 @@ final class _RuStrings extends AppStrings {
     'toggleWindow' => 'Показать / скрыть окно Sona',
     _ => storageKey,
   };
+
+  @override
+  String linkResolvingProvider(String provider) =>
+      'Поиск в YouTube Music ($provider)...';
+  @override
+  String linkOpened(String label) => 'Открыто: $label';
+  @override
+  String get importPlaylistCardTitle => 'Импорт плейлиста';
+  @override
+  String get importPlaylistCardSubtitle => 'Spotify · Apple Music';
+  @override
+  String get importPlaylistDialogTitle => 'Импорт плейлиста';
+  @override
+  String get importPlaylistDialogSubtitle =>
+      'Вставьте публичную ссылку Spotify или Apple Music. Плейлист создастся в вашем аккаунте YouTube Music, а обложка сохранится только в Sona.';
+  @override
+  String get importPlaylistUrlLabel =>
+      'Ссылка на плейлист Spotify / Apple Music';
+  @override
+  String get importPlaylistUrlHint =>
+      'https://open.spotify.com/playlist/... или https://music.apple.com/...';
+  @override
+  String get importPlaylistPasteAction => 'Вставить';
+  @override
+  String get importPlaylistFetchAction => 'Продолжить';
+  @override
+  String get importPlaylistFetching => 'Загрузка плейлиста...';
+  @override
+  String get importPlaylistOriginalCoverHint =>
+      'Исходная обложка сохранится только в Sona (перетащите или выберите файл для замены)';
+  @override
+  String get importPlaylistCustomCoverHint =>
+      'Выбрана своя обложка (видна только в Sona)';
+  @override
+  String get importPlaylistDefaultCoverHint =>
+      'Будет использована обложка YouTube Music по умолчанию';
+  @override
+  String get importPlaylistUseOriginalCover => 'Исходная';
+  @override
+  String get importPlaylistTracksPreviewTitle => 'Треки';
+  @override
+  String importPlaylistTruncatedNotice(int loaded, int total) =>
+      'Публичный предпросмотр Spotify содержит первые $loaded из $total треков.';
+  @override
+  String get importPlaylistStartAction => 'Импортировать';
+  @override
+  String get importPlaylistBackAction => 'Другая ссылка';
+  @override
+  String importPlaylistMatchingStatus(int processed, int total, int matched) =>
+      'Подбор треков ($processed / $total) · найдено: $matched';
+  @override
+  String get importPlaylistCreatingStatus =>
+      'Создание плейлиста и добавление треков...';
+  @override
+  String importPlaylistDoneTitle(int matched, int total) =>
+      'Импортировано $matched из $total треков';
+  @override
+  String get importPlaylistDoneCoverFallback =>
+      'Не удалось загрузить исходную обложку; использована стандартная.';
+  @override
+  String importPlaylistUnmatchedTitle(int count) =>
+      'Не найдено: $count ${_ruPlural(count, 'трек', 'трека', 'треков')}';
+  @override
+  String get importPlaylistOpenAction => 'Открыть плейлист';
+  @override
+  String get importPlaylistCloseAction => 'Закрыть';
+  @override
+  String get importPlaylistCancelled => 'Импорт отменён.';
+  @override
+  String get importPlaylistSignInRequired =>
+      'Сначала войдите в YouTube Music, чтобы импортировать плейлисты.';
 }

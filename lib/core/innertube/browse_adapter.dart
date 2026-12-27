@@ -154,6 +154,75 @@ final class BrowseAdapter {
     }
   }
 
+  /// Appends multiple tracks to a user playlist in batched `browse/edit_playlist`
+  /// requests (chunks of 25), falling back to individual additions if a chunk fails
+  /// so one restricted/unavailable video never aborts the rest of the batch.
+  Future<int> addTracksToPlaylist({
+    required String playlistId,
+    required List<String> videoIds,
+    int chunkSize = 25,
+  }) async {
+    final cleanPlaylist = playlistId.trim().startsWith('VL')
+        ? playlistId.trim().substring(2)
+        : playlistId.trim();
+    if (cleanPlaylist.isEmpty) {
+      throw const FormatException('playlistId cannot be empty.');
+    }
+    final cleanIds = videoIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toList(growable: false);
+    if (cleanIds.isEmpty) return 0;
+
+    final step = chunkSize.clamp(1, 50);
+    var added = 0;
+    for (var start = 0; start < cleanIds.length; start += step) {
+      final end = (start + step < cleanIds.length)
+          ? start + step
+          : cleanIds.length;
+      final chunk = cleanIds.sublist(start, end);
+      try {
+        final result = await _client.post('browse/edit_playlist', {
+          'playlistId': cleanPlaylist,
+          'actions': [
+            for (final id in chunk)
+              {'addedVideoId': id, 'action': 'ACTION_ADD_VIDEO'},
+          ],
+        });
+        final changes = result['playlistEditResults'];
+        final addedEntries = changes is List
+            ? changes
+                  .where(
+                    (e) =>
+                        e is Map &&
+                        e['playlistEditVideoAddedResultData'] != null,
+                  )
+                  .length
+            : 0;
+        final ok =
+            result['error'] == null &&
+            (result['status'] == 'STATUS_SUCCEEDED' ||
+                (result['status'] == null && addedEntries > 0));
+        if (ok) {
+          added += addedEntries > 0 ? addedEntries : chunk.length;
+          continue;
+        }
+      } catch (_) {
+        // Fall through to individual retries for this chunk.
+      }
+
+      for (final id in chunk) {
+        try {
+          await addTrackToPlaylist(playlistId: cleanPlaylist, videoId: id);
+          added++;
+        } catch (_) {
+          // Skip a single restricted/duplicate video without failing the import.
+        }
+      }
+    }
+    return added;
+  }
+
   static const Set<String> _editablePlaylistIconTypes = {
     'PLAYLIST_EDIT',
     'DELETE',

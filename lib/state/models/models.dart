@@ -95,8 +95,17 @@ export 'package:ytmusic_client/core/innertube/models/models.dart'
         TrackRating;
 export 'package:ytmusic_client/core/innertube/playback_reporter.dart'
     show ReportingBeaconRecord, ReportingStatus;
+export 'package:ytmusic_client/core/links/external_music_models.dart'
+    show
+        ExternalAlbumInfo,
+        ExternalArtistInfo,
+        ExternalPlaylistInfo,
+        ExternalTrackInfo,
+        ExternalTrackMatchResult,
+        PlaylistImportPhase,
+        PlaylistImportSnapshot;
 export 'package:ytmusic_client/core/links/link_parser.dart'
-    show ParsedLink, ParsedLinkKind;
+    show LinkSourceProvider, ParsedLink, ParsedLinkKind;
 export 'package:ytmusic_client/core/links/link_resolver.dart'
     show ResolvedLinkTarget;
 export 'package:ytmusic_client/core/lyrics/lyrics_models.dart'

@@ -295,6 +295,21 @@ Win32Window::MessageHandler(HWND hwnd,
     case WM_NCCALCSIZE:
       // Sona paints every pixel, including the resize hit areas.
       return 0;
+    case WM_NCPAINT:
+      // Suppress DefWindowProc's classic GDI non-client border painting
+      // (which flashes a white/light-grey border on Windows 10 where
+      // DWMNCRP_DISABLED is active).
+      return 0;
+    case WM_NCACTIVATE: {
+      if (IsIconic(hwnd)) {
+        break;
+      }
+      Caption caption(hwnd);
+      InvalidateRect(hwnd, &caption.bar, FALSE);
+      // lParam == -1 tells DefWindowProc to update activation state without
+      // painting the classic non-client border around the window.
+      return DefWindowProc(hwnd, message, wparam, static_cast<LPARAM>(-1));
+    }
     case WM_NCHITTEST: {
       const int edge = ResizeHit(hwnd, lparam);
       if (edge != HTNOWHERE) return edge;
@@ -336,7 +351,8 @@ Win32Window::MessageHandler(HWND hwnd,
       if (wparam == HTCLOSE || wparam == HTMAXBUTTON || wparam == HTMINBUTTON) {
         SetCapture(hwnd);
         pressed_ = hovered_ = static_cast<int>(wparam);
-        InvalidateRect(hwnd, nullptr, FALSE);
+        Caption caption(hwnd);
+        InvalidateRect(hwnd, &caption.bar, FALSE);
         return 0;
       }
       break;
@@ -404,12 +420,14 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
     }
 
-    case WM_ACTIVATE:
-      InvalidateRect(hwnd, nullptr, FALSE);
-      if (wparam != WA_INACTIVE && child_content_ != nullptr) {
+    case WM_ACTIVATE: {
+      Caption caption(hwnd);
+      InvalidateRect(hwnd, &caption.bar, FALSE);
+      if (LOWORD(wparam) != WA_INACTIVE && child_content_ != nullptr) {
         SetFocus(child_content_);
       }
       return 0;
+    }
 
     case WM_DWMCOLORIZATIONCOLORCHANGED:
       UpdateTheme(hwnd);

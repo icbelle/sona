@@ -988,10 +988,19 @@ final class LibraryState extends ChangeNotifier {
   int get albumOpenRequestCount => _albumOpenRequestCount;
   int get accountGeneration => _accountGeneration;
 
-  Future<CommandResult> openAlbum(AlbumRef album) {
+  Future<CommandResult> openAlbum(
+    AlbumRef album, {
+    List<Thumbnail> thumbnails = const [],
+    String subtitle = '',
+  }) {
     _albumOpenRequestCount++;
     return openPlaylist(
-      LibraryPlaylist(browseId: album.id!, title: album.name),
+      LibraryPlaylist(
+        browseId: album.id!,
+        title: album.name,
+        subtitle: subtitle,
+        thumbnails: thumbnails,
+      ),
     );
   }
 
@@ -1506,6 +1515,84 @@ final class LibraryState extends ChangeNotifier {
     } catch (e) {
       if (_disposed || generation != _accountGeneration) {
         return const CommandSuccess<void>();
+      }
+      final failure = mapInnerTubeException(e);
+      final res = CommandFailure(failure);
+      _lastResult = res;
+      _notify();
+      return res;
+    }
+  }
+
+  /// Adds multiple tracks to [playlist] in batches and refreshes local caches.
+  /// Returns [CommandSuccess<int>] with the number of tracks added.
+  Future<CommandResult> addTracksToPlaylist({
+    required LibraryPlaylist playlist,
+    required List<String> videoIds,
+  }) async {
+    if (_disposed) return const CommandSuccess<int>(0);
+    final cleanIds = videoIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toList(growable: false);
+    if (cleanIds.isEmpty) return const CommandSuccess<int>(0);
+
+    final generation = _accountGeneration;
+    try {
+      final added = await _browseAdapter.addTracksToPlaylist(
+        playlistId: playlist.playlistId,
+        videoIds: cleanIds,
+      );
+      if (_disposed || generation != _accountGeneration) {
+        return CommandSuccess<int>(added);
+      }
+      final key = _canonicalPlaylistKey(playlist.playlistId);
+      final existing = _playlistTrackIds[key] ?? const <String>[];
+      final merged = <String>[...existing];
+      final seen = existing.toSet();
+      for (final vid in cleanIds) {
+        if (seen.add(vid)) merged.add(vid);
+      }
+      _playlistTrackIds[key] = List<String>.unmodifiable(merged);
+      await _persistPlaylistTrackIds();
+
+      if (added > 0) {
+        final countSubtitle = '${merged.length} songs';
+        var changedList = false;
+        _playlists = List<LibraryPlaylist>.unmodifiable(
+          _playlists.map((item) {
+            if (item.playlistId == playlist.playlistId &&
+                item.subtitle.trim().isEmpty) {
+              changedList = true;
+              return item.copyWith(subtitle: countSubtitle);
+            }
+            return item;
+          }),
+        );
+        if (changedList) {
+          unawaited(_persistCachedSidebarPlaylists());
+        }
+      }
+
+      if (_activePlaylist?.playlistId == playlist.playlistId) {
+        try {
+          final page = await _browseAdapter.fetchPlaylist(playlist.browseId);
+          if (!_disposed &&
+              generation == _accountGeneration &&
+              _activePlaylist?.playlistId == playlist.playlistId) {
+            _activePlaylistTracks = page.tracks;
+            await _recordPlaylistTrackIds(playlist.playlistId, page.tracks);
+          }
+        } catch (_) {}
+      }
+
+      final res = CommandSuccess<int>(added);
+      _lastResult = res;
+      _notify();
+      return res;
+    } catch (e) {
+      if (_disposed || generation != _accountGeneration) {
+        return const CommandSuccess<int>(0);
       }
       final failure = mapInnerTubeException(e);
       final res = CommandFailure(failure);

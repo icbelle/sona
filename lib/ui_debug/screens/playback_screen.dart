@@ -62,6 +62,7 @@ final class _PlaybackDebugScreenState extends State<PlaybackDebugScreen> {
     return AnimatedBuilder(
       animation: Listenable.merge([
         widget.state,
+        widget.state.diagnostics,
         widget.queueState,
         if (widget.downloadsState != null) widget.downloadsState!,
       ]),

@@ -205,8 +205,7 @@ final class _TrStrings extends AppStrings {
   }
 
   @override
-  String get searchBarHint =>
-      'Şarkı, sanatçı ara veya YouTube bağlantısı yapıştır...';
+  String get searchBarHint => 'Şarkı, sanatçı ara veya bağlantı yapıştır...';
   @override
   String get searchBarHintCompact => 'Ara veya bağlantı yapıştır...';
   @override
@@ -1139,6 +1138,11 @@ final class _TrStrings extends AppStrings {
   @override
   String get pauseUnfocusedAnimationsSubtitle =>
       'Pencere odaktan çıktığında GPU kullanımını azaltır. İkinci ekranda canlı kalması için kapat.';
+  @override
+  String get startupAnimationTitle => 'Başlangıç animasyonu';
+  @override
+  String get startupAnimationSubtitle =>
+      'Sona açılırken giriş animasyonunu oynat.';
 
   // Artist Page & Actions
   @override
@@ -1489,4 +1493,75 @@ final class _TrStrings extends AppStrings {
     'toggleWindow' => 'Sona penceresini göster / gizle',
     _ => storageKey,
   };
+
+  @override
+  String linkResolvingProvider(String provider) =>
+      'YouTube Music karşılığı aranıyor ($provider)...';
+  @override
+  String linkOpened(String label) => 'Açıldı: $label';
+  @override
+  String get importPlaylistCardTitle => 'Çalma listesi aktar';
+  @override
+  String get importPlaylistCardSubtitle => 'Spotify · Apple Music';
+  @override
+  String get importPlaylistDialogTitle => 'Çalma listesi aktar';
+  @override
+  String get importPlaylistDialogSubtitle =>
+      'Herkese açık bir Spotify veya Apple Music çalma listesi bağlantısı yapıştır. Liste YouTube Music hesabında oluşturulur, kapak görseli yalnızca Sona’da görünür.';
+  @override
+  String get importPlaylistUrlLabel =>
+      'Spotify veya Apple Music liste bağlantısı';
+  @override
+  String get importPlaylistUrlHint =>
+      'https://open.spotify.com/playlist/... veya https://music.apple.com/...';
+  @override
+  String get importPlaylistPasteAction => 'Yapıştır';
+  @override
+  String get importPlaylistFetchAction => 'Devam et';
+  @override
+  String get importPlaylistFetching => 'Çalma listesi yükleniyor...';
+  @override
+  String get importPlaylistOriginalCoverHint =>
+      'Listenin kendi kapağı yalnızca Sona’da korunur (değiştirmek için görsel sürükle veya seç)';
+  @override
+  String get importPlaylistCustomCoverHint =>
+      'Özel kapak seçildi (yalnızca Sona’da görünür)';
+  @override
+  String get importPlaylistDefaultCoverHint =>
+      'YouTube Music varsayılan kapağı kullanılacak';
+  @override
+  String get importPlaylistUseOriginalCover => 'Orijinal kapak';
+  @override
+  String get importPlaylistTracksPreviewTitle => 'Parçalar';
+  @override
+  String importPlaylistTruncatedNotice(int loaded, int total) =>
+      'Herkese açık Spotify önizlemesi $total parçadan ilk $loaded parçayı içeriyor.';
+  @override
+  String get importPlaylistStartAction => 'Aktar';
+  @override
+  String get importPlaylistBackAction => 'Bağlantıyı değiştir';
+  @override
+  String importPlaylistMatchingStatus(int processed, int total, int matched) =>
+      'Parçalar eşleştiriliyor ($processed / $total) · $matched bulundu';
+  @override
+  String get importPlaylistCreatingStatus =>
+      'Çalma listesi oluşturuluyor ve parçalar ekleniyor...';
+  @override
+  String importPlaylistDoneTitle(int matched, int total) =>
+      '$total parçadan $matched tanesi aktarıldı';
+  @override
+  String get importPlaylistDoneCoverFallback =>
+      'Orijinal kapak indirilemedi; varsayılan kapak kullanıldı.';
+  @override
+  String importPlaylistUnmatchedTitle(int count) =>
+      '$count parça eşleştirilemedi';
+  @override
+  String get importPlaylistOpenAction => 'Listeyi aç';
+  @override
+  String get importPlaylistCloseAction => 'Kapat';
+  @override
+  String get importPlaylistCancelled => 'Aktarım iptal edildi.';
+  @override
+  String get importPlaylistSignInRequired =>
+      'Çalma listesi aktarmak için önce YouTube Music hesabına giriş yap.';
 }

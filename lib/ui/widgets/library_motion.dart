@@ -254,12 +254,17 @@ class LibraryGrid extends StatefulWidget {
     this.onMove,
     required this.cards,
     required this.accent,
+    this.trailingCard,
   });
   final List<String> ids;
   final bool Function(String) pinned;
   final void Function(int, int)? onMove;
   final List<Widget> cards;
   final Color accent;
+
+  /// Optional non-draggable card permanently anchored at the very end of the grid
+  /// (e.g. "Import playlist" box).
+  final Widget? trailingCard;
   @override
   State<LibraryGrid> createState() => _Grid();
 }
@@ -287,11 +292,13 @@ class _Grid extends State<LibraryGrid> {
         padding: const EdgeInsets.all(4),
         child: Align(alignment: Alignment.topCenter, child: widget.cards[i]),
       );
+      final trailing = widget.trailingCard;
+      final totalCells = order.length + (trailing != null ? 1 : 0);
       return ClipRect(
         child: AnimatedContainer(
           duration: duration,
           curve: Curves.easeOutCubic,
-          height: (order.length / columns).ceil() * height,
+          height: totalCells == 0 ? 0 : (totalCells / columns).ceil() * height,
           child: Stack(
             children: [
               for (final (pos, i) in order.indexed)
@@ -369,6 +376,23 @@ class _Grid extends State<LibraryGrid> {
                         child: cardWidget,
                       );
                     },
+                  ),
+                ),
+              if (trailing != null)
+                AnimatedPositioned(
+                  key: const ValueKey('library_grid_trailing_card'),
+                  duration: duration,
+                  curve: Curves.easeOutCubic,
+                  left: order.length % columns * cell,
+                  top: order.length ~/ columns * height,
+                  width: cell,
+                  height: height,
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: trailing,
+                    ),
                   ),
                 ),
             ],

@@ -1660,13 +1660,17 @@ void main() {
 
     var transportTicks = 0;
     var directTicks = 0;
+    var diagnosticTicks = 0;
     void onTransport() => transportTicks++;
     void onDirect() => directTicks++;
+    void onDiagnostics() => diagnosticTicks++;
     app.playback.transport.addListener(onTransport);
     app.playback.addListener(onDirect);
+    app.playback.diagnostics.addListener(onDiagnostics);
     addTearDown(() {
       app.playback.transport.removeListener(onTransport);
       app.playback.removeListener(onDirect);
+      app.playback.diagnostics.removeListener(onDiagnostics);
     });
 
     engine.emitLog('[mpv:v/af] reconfiguring lavfi equalizer filter');
@@ -1674,7 +1678,8 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     expect(transportTicks, 0);
-    expect(directTicks, greaterThanOrEqualTo(2));
+    expect(directTicks, 0);
+    expect(diagnosticTicks, greaterThanOrEqualTo(2));
     expect(
       app.playback.snapshot.diagnosticLogs.any(
         (line) => line.contains('reconfiguring lavfi equalizer'),

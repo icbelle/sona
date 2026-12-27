@@ -17,6 +17,7 @@ import 'package:ytmusic_client/ui/theme/app_theme.dart';
 import 'package:ytmusic_client/ui/theme/sona_icons.dart';
 import 'package:ytmusic_client/ui/theme/formatters.dart';
 import 'package:ytmusic_client/ui/widgets/beat_indicator.dart';
+import 'package:ytmusic_client/ui/widgets/playlist_import_dialog.dart';
 import 'package:ytmusic_client/ui/widgets/track_actions.dart';
 import 'package:ytmusic_client/ui/widgets/track_artwork.dart';
 import 'package:ytmusic_client/ui/widgets/track_tile.dart';
@@ -246,7 +247,7 @@ final class _LibraryScreenState extends State<LibraryScreen> {
                     ),
                   ),
                 )
-              else if (playlists.isEmpty)
+              else if (playlists.isEmpty && query.isNotEmpty)
                 Container(
                   padding: const EdgeInsets.all(24),
                   decoration: BoxDecoration(
@@ -256,9 +257,7 @@ final class _LibraryScreenState extends State<LibraryScreen> {
                   ),
                   child: Center(
                     child: Text(
-                      query.isNotEmpty
-                          ? strings.libraryNoMatchingPlaylists
-                          : strings.libraryNoPlaylistsYet,
+                      strings.libraryNoMatchingPlaylists,
                       style: const TextStyle(color: AppColors.textMuted),
                     ),
                   ),
@@ -268,11 +267,13 @@ final class _LibraryScreenState extends State<LibraryScreen> {
                   ids: playlists.map((p) => p.playlistId).toList(),
                   pinned: lib.isPinnedToSidebar,
                   accent: palette.accent,
-                  onMove: (a, b) => app.settings.reorderLibrary(
-                    playlists.map((p) => p.playlistId).toList(),
-                    a,
-                    b,
-                  ),
+                  onMove: playlists.isEmpty
+                      ? null
+                      : (a, b) => app.settings.reorderLibrary(
+                          playlists.map((p) => p.playlistId).toList(),
+                          a,
+                          b,
+                        ),
                   cards: [
                     for (final pl in playlists)
                       _LibraryPlaylistCard(
@@ -283,6 +284,20 @@ final class _LibraryScreenState extends State<LibraryScreen> {
                         onTap: () => widget.onOpenPlaylist(pl),
                       ),
                   ],
+                  trailingCard: query.isEmpty
+                      ? _LibraryImportPlaylistCard(
+                          strings: strings,
+                          accentColor: palette.accent,
+                          onTap: () => unawaited(
+                            showPlaylistImportDialog(
+                              context,
+                              appState: app,
+                              strings: strings,
+                              onOpenPlaylist: widget.onOpenPlaylist,
+                            ),
+                          ),
+                        )
+                      : null,
                 ),
               if (history.isNotEmpty) ...[
                 const SizedBox(height: 28),
@@ -452,6 +467,126 @@ final class _LibraryPlaylistCardState extends State<_LibraryPlaylistCard> {
                       ),
                     ),
                   ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+final class _LibraryImportPlaylistCard extends StatefulWidget {
+  const _LibraryImportPlaylistCard({
+    required this.strings,
+    required this.accentColor,
+    required this.onTap,
+  });
+
+  final AppStrings strings;
+  final Color accentColor;
+  final VoidCallback onTap;
+
+  @override
+  State<_LibraryImportPlaylistCard> createState() =>
+      _LibraryImportPlaylistCardState();
+}
+
+final class _LibraryImportPlaylistCardState
+    extends State<_LibraryImportPlaylistCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = widget.accentColor;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cardWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth.clamp(120.0, 204.0)
+            : 184.0;
+        final artSize = (cardWidth - 20).clamp(96.0, 184.0);
+        return MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            key: const Key('library_import_playlist_card'),
+            onTap: widget.onTap,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
+              width: cardWidth,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: _hovered ? AppColors.card : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    curve: Curves.easeOutCubic,
+                    width: artSize,
+                    height: artSize,
+                    decoration: BoxDecoration(
+                      color: _hovered
+                          ? accent.withValues(alpha: 0.14)
+                          : AppColors.card.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: _hovered
+                            ? accent.withValues(alpha: 0.75)
+                            : AppColors.border,
+                        width: _hovered ? 1.4 : 1.0,
+                      ),
+                    ),
+                    child: Center(
+                      child: Container(
+                        width: 46,
+                        height: 46,
+                        decoration: BoxDecoration(
+                          color: _hovered
+                              ? accent.withValues(alpha: 0.22)
+                              : AppColors.panel.withValues(alpha: 0.9),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: _hovered
+                                ? accent.withValues(alpha: 0.55)
+                                : AppColors.border,
+                          ),
+                        ),
+                        child: Icon(
+                          SonaIcons.download,
+                          size: 22,
+                          color: _hovered ? accent : AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    widget.strings.importPlaylistCardTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    widget.strings.importPlaylistCardSubtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
                 ],
               ),
             ),
