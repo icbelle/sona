@@ -663,7 +663,7 @@ if (`$actual -ne `$expected) { throw 'Checksum mismatch. Do not run this install
 'Checksum matches Sona $($Target.Tag)'
 ``````
 
-> **Note:** This Windows build is unsigned. If Windows SmartScreen displays a warning after the SHA-256 checksum matches, choose **More info -> Run anyway**. Requires the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+> **Note:** This Windows build is unsigned. If Windows SmartScreen displays a warning after the SHA-256 checksum matches, choose **More info -> Run anyway**. Requires the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (only needed for Google account sign-in).
 "@
 
   return ($BaseNotes.Trim() + "`n`n" + $securitySection.Trim() + "`n")

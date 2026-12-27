@@ -96,7 +96,7 @@ Switch between Google accounts with separate preferences and listening statistic
 
 ## Install and verify
 
-1. On **Windows 10 or 11 x64**, make sure the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) is installed.
+1. On **Windows 10 or 11 x64**, make sure the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) is installed (only needed for Google account sign-in).
 2. Download [Sona-Setup-1.2.2.exe](https://github.com/icbelle/sona/releases/download/v1.2.2/Sona-Setup-1.2.2.exe). In the download folder, run this PowerShell check.
 
 ```powershell
