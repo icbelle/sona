@@ -4,6 +4,22 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-27
+
+### Added
+- **Spotify & Apple Music direct link resolution**: paste any public Spotify (`open.spotify.com/...`, `spotify:...`, `spotify.link/...`) or Apple Music (`music.apple.com/...`, `apple.co/...`) track, album, artist, or playlist link into the search bar to automatically match and open or play its YouTube Music equivalent—with smart scoring that filters out unwanted karaoke, slowed, cover, and remix variants.
+- **Library playlist importer (Spotify & Apple Music)**: added a permanent **Import playlist** card at the end of Library that imports public Spotify and Apple Music playlists directly into your YouTube Music account in batches, preserving the original playlist title and Sona-local cover by default with optional custom name, privacy, and cover image/GIF editing (localized across all 7 languages).
+- **Native Windows taskbar preview media controls**: added Previous, Play/Pause, and Next thumbnail toolbar buttons (`ITaskbarList3`) to Sona's Windows taskbar preview with DPI-scaled vector icons, Explorer restart recovery, and active-track tooltips.
+- **Independent Startup animation toggle**: added a dedicated **Startup animation** setting under **Settings → General** (independent of Performance Mode) so you can enable or skip the intro animation directly into Home on Frame 1.
+
+### Improved
+- **Dramatically lower idle & Performance Mode GPU/CPU usage**: throttled `libmpv` position/buffer stream ticks, isolated diagnostic logs from playback progress updates, added focus- and Performance Mode-aware seekbar refresh throttling (`LivePlaybackProgressBuilder`, `0 FPS` when hidden or unfocused), paused off-focus synced lyrics timers with instant resync on focus, and refined animated GIF playback so GIF covers/avatars animate while focused (and on second monitors when unfocused pause is off) while detaching cleanly on frame 1 when paused/hidden.
+- **Consistent Settings → General layout**: aligned all General settings toggles and dropdowns consistently below their titles and descriptions with full-width section dividers.
+- **Clearer WebView2 documentation**: clarified in `README.md` and release notes that the Microsoft Edge WebView2 Runtime is only required for Google/YouTube Music account sign-in.
+
+### Fixed
+- **White border flash on Windows focus/unfocus**: handled Win32 `WM_NCPAINT` and `WM_NCACTIVATE` cleanly in the native runner window so focusing or unfocusing Sona no longer flashes a brief white GDI frame around the window edge.
+
 ## [1.2.2] - 2026-12-25
 
 ### Improved
