@@ -4,6 +4,17 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-29
+
+### Improved
+- **Always-on sidebar cover art & compact collapsed cover rail**: sidebar playlists now always display crisp square cover artwork (removing the redundant layout toggle from Settings), and collapsing the sidebar or narrowing the window smoothly switches to a compact 72 px cover-art rail with direct playlist switching.
+- **Smooth zero-lag theme & static color transitions**: isolated ambient backdrops (`AnimatedAmbientGradient`), paused fullscreen `ResonanceBackdrop` shaders, and accent controls now cross-fade smoothly when changing static theme colors or switching tracks—without full-tree `ThemeData` rebuild lag and settling at 0 FPS.
+
+### Fixed
+- **Playlists with 100+ tracks truncating at the first 100 songs (special thanks to @AoriOne for reporting this!)**: fixed YouTube Music InnerTube playlist pagination by parsing modern `continuationItemRenderer` and `onResponseReceivedActions` / `appendContinuationItemsAction` continuation responses while keeping YouTube's "Suggestions" shelf out of your playlists. Opening large playlists (including Liked Music) now shows the first 100 tracks immediately and loads all remaining pages silently in the background (with scroll-to-resume, infinite-loop/duplicate guards, and instant cancellation when switching playlists), while **Play All**, **Shuffle**, **Download All**, sidebar direct play, and pasted playlist links now operate on the complete track list.
+- **Image & animated GIF drag-and-drop**: repaired Windows OLE drag-and-drop for local files and browser-dragged images/GIFs across playlist covers, the playlist importer, and the Settings profile avatar—including unwrapping Google/Bing image URLs, hotlink-safe `User-Agent`/`Referer` downloads, Tenor/Giphy `og:image` GIF resolution, and lossless animated GIF persistence.
+- **Left sidebar tab-switching animation**: preserved the desktop workspace subtree across Home and non-Home backdrop transitions so the spring-sliding sidebar selection indicator (`SelectionRail`) animates smoothly on every tab switch again.
+
 ## [1.3.0] - 2026-12-27
 
 ### Added
