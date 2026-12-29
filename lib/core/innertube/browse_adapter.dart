@@ -1094,40 +1094,179 @@ final class BrowseAdapter {
     return parsePlaylistBrowseResponse(browseJson);
   }
 
+  /// Maximum safety cap on continuation pages for a single playlist (~10,000 tracks).
+  static const int defaultMaxPlaylistPages = 100;
+
+  /// Fetches the next page of a playlist using its [continuation] token.
+  ///
+  /// Automatically routes to `next` when [useNextEndpoint] is `true` (for
+  /// playlists resolved via `/next`) and to `browse` (modern JSON body
+  /// `{'continuation': token}`, avoiding query-param double-encoding) otherwise.
+  Future<RadioPage> fetchPlaylistContinuation(
+    String continuation, {
+    bool useNextEndpoint = false,
+  }) async {
+    final token = continuation.trim();
+    if (token.isEmpty) {
+      return const RadioPage(tracks: []);
+    }
+    if (useNextEndpoint) {
+      final json = await _client.post('next', {
+        'continuation': token,
+        'isAudioOnly': true,
+      });
+      return RadioAdapter.parseRadioResponse(json);
+    }
+    final json = await _client.post('browse', {'continuation': token});
+    return parsePlaylistBrowseResponse(json);
+  }
+
+  /// Appends [incoming] into [target] while filtering duplicates across pages.
+  ///
+  /// Editable playlists carry a per-entry `setVideoId`, so repeated pagination
+  /// entries with the same `setVideoId` are skipped while distinct server rows
+  /// retain exact index alignment. Entries without `setVideoId` deduplicate by
+  /// `videoId`. Returns the number of newly appended tracks.
+  static int appendUniquePlaylistTracks({
+    required List<Track> target,
+    required Iterable<Track> incoming,
+    required Set<String> seenSetVideoIds,
+    required Set<String> seenVideoIds,
+  }) {
+    var added = 0;
+    for (final track in incoming) {
+      final videoId = track.videoId.trim();
+      if (videoId.isEmpty) continue;
+      final setId = track.setVideoId?.trim();
+      if (setId != null && setId.isNotEmpty) {
+        if (!seenSetVideoIds.add(setId)) continue;
+        seenVideoIds.add(videoId);
+        target.add(track);
+        added++;
+      } else {
+        if (!seenVideoIds.add(videoId)) continue;
+        target.add(track);
+        added++;
+      }
+    }
+    return added;
+  }
+
+  /// Fetches a playlist completely by following all continuation pages up to
+  /// [maxPages], guarding against repeated/empty continuation tokens and
+  /// duplicate tracks.
+  Future<RadioPage> fetchAllPlaylistTracks(
+    String playlistId, {
+    int maxPages = defaultMaxPlaylistPages,
+  }) async {
+    final first = await fetchPlaylist(playlistId);
+    if (maxPages <= 1 ||
+        first.continuation == null ||
+        first.continuation!.trim().isEmpty) {
+      return first;
+    }
+
+    final collected = <Track>[];
+    final seenSetIds = <String>{};
+    final seenVideoIds = <String>{};
+    appendUniquePlaylistTracks(
+      target: collected,
+      incoming: first.tracks,
+      seenSetVideoIds: seenSetIds,
+      seenVideoIds: seenVideoIds,
+    );
+
+    final seenTokens = <String>{};
+    var token = first.continuation?.trim();
+    var useNext = first.continuationUsesNext;
+    var pagesFetched = 1;
+
+    while (token != null &&
+        token.isNotEmpty &&
+        pagesFetched < maxPages &&
+        seenTokens.add(token)) {
+      try {
+        final nextPage = await fetchPlaylistContinuation(
+          token,
+          useNextEndpoint: useNext,
+        );
+        pagesFetched++;
+        final added = appendUniquePlaylistTracks(
+          target: collected,
+          incoming: nextPage.tracks,
+          seenSetVideoIds: seenSetIds,
+          seenVideoIds: seenVideoIds,
+        );
+        final nextToken = nextPage.continuation?.trim();
+        if (nextToken == null ||
+            nextToken.isEmpty ||
+            (added == 0 && nextPage.tracks.isEmpty)) {
+          token = null;
+          break;
+        }
+        token = nextToken;
+        useNext = nextPage.continuationUsesNext;
+      } catch (_) {
+        // Keep everything loaded so far along with the paused continuation token.
+        break;
+      }
+    }
+
+    return RadioPage(
+      tracks: List<Track>.unmodifiable(collected),
+      continuation: token != null && !seenTokens.contains(token) ? token : null,
+      continuationUsesNext: useNext,
+      playlistDescription: first.playlistDescription,
+      playlistPrivacy: first.playlistPrivacy,
+      isEditablePlaylist: first.isEditablePlaylist,
+      lyricsBrowseId: first.lyricsBrowseId,
+      relatedBrowseId: first.relatedBrowseId,
+      chips: first.chips,
+    );
+  }
+
   /// Fetches the user's YouTube Music Liked Music playlist (`VLLM`) following up to
-  /// [maxPages] continuation pages (~500–1000 recent liked tracks).
+  /// [maxPages] continuation pages (~2,500 liked tracks by default).
   ///
   /// Best-effort: returns an empty list when anonymous or on network failure.
-  Future<List<Track>> fetchLikedMusicTracks({int maxPages = 5}) async {
+  Future<List<Track>> fetchLikedMusicTracks({int maxPages = 25}) async {
     if (!_client.auth.status.isAuthenticated || maxPages <= 0) {
       return const [];
     }
     final collected = <Track>[];
-    final seen = <String>{};
+    final seenSetIds = <String>{};
+    final seenVideoIds = <String>{};
+    final seenTokens = <String>{};
     try {
       final firstJson = await _client.post('browse', {'browseId': 'VLLM'});
       var page = parsePlaylistBrowseResponse(firstJson);
-      for (final track in page.tracks) {
-        if (seen.add(track.videoId)) {
-          collected.add(track);
-        }
-      }
+      appendUniquePlaylistTracks(
+        target: collected,
+        incoming: page.tracks,
+        seenSetVideoIds: seenSetIds,
+        seenVideoIds: seenVideoIds,
+      );
       var pagesFetched = 1;
-      var token = page.continuation;
-      while (token != null && token.isNotEmpty && pagesFetched < maxPages) {
-        final contJson = await _client.post(
-          'browse',
-          {'continuation': token},
-          queryParams: {'ctoken': token, 'continuation': token, 'type': 'next'},
+      var token = page.continuation?.trim();
+      while (token != null &&
+          token.isNotEmpty &&
+          pagesFetched < maxPages &&
+          seenTokens.add(token)) {
+        page = await fetchPlaylistContinuation(token);
+        final added = appendUniquePlaylistTracks(
+          target: collected,
+          incoming: page.tracks,
+          seenSetVideoIds: seenSetIds,
+          seenVideoIds: seenVideoIds,
         );
-        page = parsePlaylistBrowseResponse(contJson);
-        for (final track in page.tracks) {
-          if (seen.add(track.videoId)) {
-            collected.add(track);
-          }
-        }
         pagesFetched++;
-        token = page.continuation;
+        final nextToken = page.continuation?.trim();
+        if (nextToken == null ||
+            nextToken.isEmpty ||
+            (added == 0 && page.tracks.isEmpty)) {
+          break;
+        }
+        token = nextToken;
       }
     } catch (_) {
       // Return whatever pages succeeded before failure; never block startup/playback.
@@ -1135,10 +1274,15 @@ final class BrowseAdapter {
     return List<Track>.unmodifiable(collected);
   }
 
-  /// Pure parser for `browse` (`VL<playlistId>`, `MPREb_...` albums, etc.) pages.
+  /// Pure parser for `browse` (`VL<playlistId>`, `MPREb_...` albums, etc.) pages
+  /// and `browse` playlist continuation responses (both modern `continuationItemRenderer`
+  /// + `onResponseReceivedActions`/`onResponseReceivedCommands` and legacy
+  /// `continuations` / `continuationContents`).
   static RadioPage parsePlaylistBrowseResponse(Map<String, dynamic> json) {
     final tracks = <Track>[];
-    String? continuation;
+    var sawPlaylistShelf = false;
+    String? playlistShelfContinuation;
+    String? fallbackContinuation;
     List<Thumbnail> headerThumbnails = const [];
     List<ArtistRef> headerArtists = const [];
     String? headerTitle;
@@ -1230,10 +1374,26 @@ final class BrowseAdapter {
       }
     }
 
-    void walkShelfContents(List<dynamic> contents) {
+    void walkShelfContents(
+      List<dynamic> contents, {
+      bool inPlaylistShelf = false,
+      bool fromContinuation = false,
+    }) {
       for (final raw in contents) {
         final map = asJsonMap(raw);
         if (map == null) continue;
+
+        if (map.containsKey('continuationItemRenderer')) {
+          final token = extractContinuationItemToken([map]);
+          if (token != null) {
+            if (inPlaylistShelf || fromContinuation) {
+              playlistShelfContinuation ??= token;
+            } else {
+              fallbackContinuation ??= token;
+            }
+          }
+          continue;
+        }
 
         final responsiveHeader = asJsonMap(
           map['musicResponsiveHeaderRenderer'],
@@ -1282,57 +1442,151 @@ final class BrowseAdapter {
 
         final playlistShelf = asJsonMap(map['musicPlaylistShelfRenderer']);
         if (playlistShelf != null) {
-          continuation ??= extractContinuationToken(
+          sawPlaylistShelf = true;
+          playlistShelfContinuation ??= extractContinuationToken(
             playlistShelf['continuations'],
           );
-          walkShelfContents(asJsonList(playlistShelf['contents']));
+          walkShelfContents(
+            asJsonList(playlistShelf['contents']),
+            inPlaylistShelf: true,
+            fromContinuation: fromContinuation,
+          );
           continue;
         }
 
         final musicShelf = asJsonMap(map['musicShelfRenderer']);
         if (musicShelf != null) {
-          continuation ??= extractContinuationToken(
+          // Once a dedicated `musicPlaylistShelfRenderer` was parsed on this
+          // playlist page, skip trailing sibling `musicShelfRenderer` blocks
+          // (such as YouTube Music's "Suggestions" shelf) so recommended songs
+          // are never appended into the playlist's real track list.
+          if (sawPlaylistShelf && !inPlaylistShelf && !fromContinuation) {
+            continue;
+          }
+          final shelfToken = extractContinuationToken(
             musicShelf['continuations'],
           );
-          walkShelfContents(asJsonList(musicShelf['contents']));
+          if (inPlaylistShelf || fromContinuation) {
+            playlistShelfContinuation ??= shelfToken;
+          } else {
+            fallbackContinuation ??= shelfToken;
+          }
+          walkShelfContents(
+            asJsonList(musicShelf['contents']),
+            inPlaylistShelf: inPlaylistShelf,
+            fromContinuation: fromContinuation,
+          );
           continue;
         }
 
         final carousel = asJsonMap(map['musicCarouselShelfRenderer']);
         if (carousel != null) {
-          walkShelfContents(asJsonList(carousel['contents']));
+          if (sawPlaylistShelf && !inPlaylistShelf && !fromContinuation) {
+            continue;
+          }
+          walkShelfContents(
+            asJsonList(carousel['contents']),
+            inPlaylistShelf: inPlaylistShelf,
+            fromContinuation: fromContinuation,
+          );
           continue;
         }
 
         final grid = asJsonMap(map['gridRenderer']);
         if (grid != null) {
-          walkShelfContents(asJsonList(grid['items']));
+          walkShelfContents(
+            asJsonList(grid['items']),
+            inPlaylistShelf: inPlaylistShelf,
+            fromContinuation: fromContinuation,
+          );
           continue;
         }
 
         final itemSection = asJsonMap(map['itemSectionRenderer']);
         if (itemSection != null) {
-          walkShelfContents(asJsonList(itemSection['contents']));
+          final sectionToken = extractContinuationToken(
+            itemSection['continuations'],
+          );
+          if (inPlaylistShelf || fromContinuation) {
+            playlistShelfContinuation ??= sectionToken;
+          } else {
+            fallbackContinuation ??= sectionToken;
+          }
+          walkShelfContents(
+            asJsonList(itemSection['contents']),
+            inPlaylistShelf: inPlaylistShelf,
+            fromContinuation: fromContinuation,
+          );
           continue;
         }
       }
     }
 
+    // 1. Modern WEB_REMIX continuation responses (`onResponseReceivedActions`,
+    //    `onResponseReceivedCommands`, and `onResponseReceivedEndpoints`).
+    for (final key in const [
+      'onResponseReceivedActions',
+      'onResponseReceivedCommands',
+      'onResponseReceivedEndpoints',
+    ]) {
+      for (final rawAction in asJsonList(json[key])) {
+        final action = asJsonMap(rawAction);
+        if (action == null) continue;
+        final append = asJsonMap(action['appendContinuationItemsAction']);
+        if (append != null) {
+          walkShelfContents(
+            asJsonList(append['continuationItems']),
+            fromContinuation: true,
+          );
+        }
+        final reload = asJsonMap(action['reloadContinuationItemsCommand']);
+        if (reload != null) {
+          walkShelfContents(
+            asJsonList(reload['continuationItems']),
+            fromContinuation: true,
+          );
+        }
+      }
+    }
+
+    // 2. Classic `continuationContents` payloads.
     final contContents = asJsonMap(json['continuationContents']);
     if (contContents != null) {
       for (final key in const [
         'musicPlaylistShelfContinuation',
         'musicShelfContinuation',
-        'sectionListContinuation',
       ]) {
         final shelfCont = asJsonMap(contContents[key]);
         if (shelfCont != null) {
-          continuation ??= extractContinuationToken(shelfCont['continuations']);
-          walkShelfContents(asJsonList(shelfCont['contents']));
+          playlistShelfContinuation ??= extractContinuationToken(
+            shelfCont['continuations'],
+          );
+          walkShelfContents(
+            asJsonList(shelfCont['contents']),
+            fromContinuation: true,
+          );
         }
+      }
+      final sectionCont = asJsonMap(contContents['sectionListContinuation']);
+      if (sectionCont != null) {
+        fallbackContinuation ??= extractContinuationToken(
+          sectionCont['continuations'],
+        );
+        walkShelfContents(asJsonList(sectionCont['contents']));
+      }
+      final gridCont = asJsonMap(contContents['gridContinuation']);
+      if (gridCont != null) {
+        playlistShelfContinuation ??= extractContinuationToken(
+          gridCont['continuations'],
+        );
+        walkShelfContents(
+          asJsonList(gridCont['items']),
+          fromContinuation: true,
+        );
       }
     }
 
+    // 3. Initial single-column and two-column browse responses.
     final contents = asJsonMap(json['contents']);
     final singleCol = asJsonMap(contents?['singleColumnBrowseResultsRenderer']);
     for (final rawTab in asJsonList(singleCol?['tabs'])) {
@@ -1340,6 +1594,9 @@ final class BrowseAdapter {
       final tabContent = asJsonMap(tabRenderer?['content']);
       final sectionList = asJsonMap(tabContent?['sectionListRenderer']);
       if (sectionList != null) {
+        fallbackContinuation ??= extractContinuationToken(
+          sectionList['continuations'],
+        );
         walkShelfContents(asJsonList(sectionList['contents']));
       }
     }
@@ -1352,21 +1609,31 @@ final class BrowseAdapter {
       final tabContent = asJsonMap(tabRenderer?['content']);
       final sectionList = asJsonMap(tabContent?['sectionListRenderer']);
       if (sectionList != null) {
+        fallbackContinuation ??= extractContinuationToken(
+          sectionList['continuations'],
+        );
         walkShelfContents(asJsonList(sectionList['contents']));
       }
     }
     final secondary = asJsonMap(twoCol?['secondaryContents']);
     final secondarySection = asJsonMap(secondary?['sectionListRenderer']);
     if (secondarySection != null) {
+      fallbackContinuation ??= extractContinuationToken(
+        secondarySection['continuations'],
+      );
       walkShelfContents(asJsonList(secondarySection['contents']));
     }
+
+    final resolvedContinuation = sawPlaylistShelf
+        ? playlistShelfContinuation
+        : (playlistShelfContinuation ?? fallbackContinuation);
 
     return RadioPage(
       tracks: List.unmodifiable(tracks.map(enrichTrack)),
       playlistDescription: playlistDescription,
       playlistPrivacy: playlistPrivacy,
       isEditablePlaylist: isEditablePlaylist,
-      continuation: continuation,
+      continuation: resolvedContinuation,
     );
   }
 }
@@ -1633,21 +1900,37 @@ String? extractContinuationToken(Object? continuations) {
 /// Extracts the first pagination token from a `continuationItemRenderer` entry
 /// inside a `contents` / `items` / `continuationItems` array.
 String? extractContinuationItemToken(Object? contents) {
+  String? extractFromCommand(Map<String, dynamic>? cmd) {
+    if (cmd == null) return null;
+    final direct = asNonEmptyString(
+      asJsonMap(cmd['continuationCommand'])?['token'],
+    );
+    if (direct != null) return direct;
+    final getCont = asNonEmptyString(
+      asJsonMap(cmd['getContinuationCommand'])?['token'],
+    );
+    if (getCont != null) return getCont;
+    final executor = asJsonMap(cmd['commandExecutorCommand']);
+    if (executor != null) {
+      for (final raw in asJsonList(executor['commands'])) {
+        final nested = extractFromCommand(asJsonMap(raw));
+        if (nested != null) return nested;
+      }
+    }
+    return null;
+  }
+
   for (final entry in asJsonList(contents)) {
     final item = asJsonMap(asJsonMap(entry)?['continuationItemRenderer']);
     if (item == null) continue;
     final endpoint = asJsonMap(item['continuationEndpoint']);
-    final token = asNonEmptyString(
-      asJsonMap(endpoint?['continuationCommand'])?['token'],
-    );
+    final token = extractFromCommand(endpoint);
     if (token != null) return token;
 
     final btn = asJsonMap(asJsonMap(item['button'])?['buttonRenderer']);
     final btnCmd =
         asJsonMap(btn?['command']) ?? asJsonMap(btn?['navigationEndpoint']);
-    final btnToken = asNonEmptyString(
-      asJsonMap(btnCmd?['continuationCommand'])?['token'],
-    );
+    final btnToken = extractFromCommand(btnCmd);
     if (btnToken != null) return btnToken;
   }
   return null;

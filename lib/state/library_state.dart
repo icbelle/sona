@@ -112,11 +112,21 @@ final class LibraryState extends ChangeNotifier {
   int _pinEventCount = 0;
   ({LibraryPlaylist playlist, bool pinned})? _lastPinEvent;
 
-  // Active opened playlist detail
+  // Active opened playlist detail (instant page 1 + background continuation)
   LibraryPlaylist? _activePlaylist;
   List<Track> _activePlaylistTracks = const [];
   bool _activePlaylistLoading = false;
+  bool _activePlaylistLoadingMore = false;
   AppFailure? _activePlaylistError;
+  int _activePlaylistGeneration = 0;
+  String? _activePlaylistContinuation;
+  bool _activePlaylistContinuationUsesNext = false;
+  int _activePlaylistPagesFetched = 0;
+  final Set<String> _activePlaylistSeenTokens = <String>{};
+  final Set<String> _activePlaylistSeenSetVideoIds = <String>{};
+  final Set<String> _activePlaylistSeenVideoIds = <String>{};
+  Future<CommandResult>? _activePlaylistFirstPageFuture;
+  Future<void>? _activePlaylistContinuationFuture;
 
   // Bidirectional YouTube Music likes (`VLLM`) + session dislikes
   final Set<String> _likedVideoIds = <String>{};
@@ -203,6 +213,11 @@ final class LibraryState extends ChangeNotifier {
   ) {
     final key = _canonicalPlaylistKey(playlistIdOrBrowseId);
     if (key.isEmpty) return false;
+    if (_activePlaylist != null &&
+        _canonicalPlaylistKey(_activePlaylist!.browseId) == key &&
+        activePlaylistHasMore) {
+      return false;
+    }
     List<String>? ids = _playlistTrackIds[key];
     if ((ids == null || ids.isEmpty) &&
         _activePlaylist != null &&
@@ -572,14 +587,34 @@ final class LibraryState extends ChangeNotifier {
 
     try {
       List<Track> tracks;
-      if (playlist.isLikedMusic && _likedTracksCache.isNotEmpty) {
-        tracks = _likedTracksCache;
-      } else if (_activePlaylist != null &&
+      if (_activePlaylist != null &&
           _canonicalPlaylistKey(_activePlaylist!.browseId) == key &&
-          _activePlaylistTracks.isNotEmpty) {
-        tracks = _activePlaylistTracks;
+          (_activePlaylistTracks.isNotEmpty || _activePlaylistLoading)) {
+        tracks = await ensureActivePlaylistFullyLoaded(
+          expectedPlaylistId: _activePlaylist!.playlistId,
+        );
+        if (_disposed || generation != _accountGeneration) {
+          return const CommandSuccess<void>();
+        }
+        if (tracks.isEmpty) {
+          final page = await _browseAdapter.fetchAllPlaylistTracks(
+            playlist.browseId,
+          );
+          if (_disposed || generation != _accountGeneration) {
+            return const CommandSuccess<void>();
+          }
+          tracks = page.tracks;
+          if (tracks.isNotEmpty) {
+            mergeTrackRatings(tracks);
+          }
+          await _recordPlaylistTrackIds(playlist.playlistId, tracks);
+        }
+      } else if (playlist.isLikedMusic && _likedTracksCache.isNotEmpty) {
+        tracks = _likedTracksCache;
       } else {
-        final page = await _browseAdapter.fetchPlaylist(playlist.browseId);
+        final page = await _browseAdapter.fetchAllPlaylistTracks(
+          playlist.browseId,
+        );
         if (_disposed || generation != _accountGeneration) {
           return const CommandSuccess<void>();
         }
@@ -622,6 +657,10 @@ final class LibraryState extends ChangeNotifier {
   LibraryPlaylist? get activePlaylist => _activePlaylist;
   List<Track> get activePlaylistTracks => _activePlaylistTracks;
   bool get activePlaylistLoading => _activePlaylistLoading;
+  bool get activePlaylistLoadingMore => _activePlaylistLoadingMore;
+  bool get activePlaylistHasMore =>
+      _activePlaylistContinuation != null &&
+      _activePlaylistContinuation!.isNotEmpty;
   AppFailure? get activePlaylistError => _activePlaylistError;
 
   ArtistPage? get activeArtist => _activeArtist;
@@ -643,7 +682,7 @@ final class LibraryState extends ChangeNotifier {
   /// Hydrates liked video IDs from the signed-in user's YouTube Music `VLLM` playlist.
   ///
   /// Best-effort: never throws or blocks playback/boot.
-  Future<CommandResult> hydrateLikedTracks({int maxPages = 5}) async {
+  Future<CommandResult> hydrateLikedTracks({int maxPages = 25}) async {
     if (_disposed || _hydratingLikes) {
       return CommandSuccess<int>(_likedVideoIds.length);
     }
@@ -908,15 +947,52 @@ final class LibraryState extends ChangeNotifier {
     _dislikedVideoIds.clear();
     _likedTracksCache = const [];
     _lastRatingError = null;
+    _activePlaylistGeneration++;
     _activePlaylist = null;
     _activePlaylistTracks = const [];
     _activePlaylistLoading = false;
+    _activePlaylistLoadingMore = false;
     _activePlaylistError = null;
+    _activePlaylistContinuation = null;
+    _activePlaylistContinuationUsesNext = false;
+    _activePlaylistPagesFetched = 0;
+    _activePlaylistSeenTokens.clear();
+    _activePlaylistSeenSetVideoIds.clear();
+    _activePlaylistSeenVideoIds.clear();
+    _activePlaylistFirstPageFuture = null;
+    _activePlaylistContinuationFuture = null;
     _notify();
   }
 
-  Future<CommandResult> openPlaylist(LibraryPlaylist playlist) async {
-    if (_disposed) return const CommandSuccess<void>();
+  void _resetActivePlaylistPaginationState() {
+    _activePlaylistContinuation = null;
+    _activePlaylistContinuationUsesNext = false;
+    _activePlaylistLoadingMore = false;
+    _activePlaylistPagesFetched = 0;
+    _activePlaylistSeenTokens.clear();
+    _activePlaylistSeenSetVideoIds.clear();
+    _activePlaylistSeenVideoIds.clear();
+    _activePlaylistContinuationFuture = null;
+  }
+
+  void _mergeRatingsQuietly(Iterable<Track> tracks) {
+    for (final track in tracks) {
+      final status = track.likeStatus;
+      if (status == TrackRating.liked) {
+        _likedVideoIds.add(track.videoId);
+        _dislikedVideoIds.remove(track.videoId);
+      } else if (status == TrackRating.disliked) {
+        _dislikedVideoIds.add(track.videoId);
+        _likedVideoIds.remove(track.videoId);
+      }
+    }
+  }
+
+  Future<CommandResult> openPlaylist(LibraryPlaylist playlist) {
+    if (_disposed) return Future.value(const CommandSuccess<void>());
+    final playlistGen = ++_activePlaylistGeneration;
+    final accountGen = _accountGeneration;
+    _resetActivePlaylistPaginationState();
     _activePlaylist = playlist;
     _activePlaylistTracks =
         playlist.isLikedMusic && _likedTracksCache.isNotEmpty
@@ -925,12 +1001,33 @@ final class LibraryState extends ChangeNotifier {
     _activePlaylistLoading = true;
     _activePlaylistError = null;
     _notify();
-    final generation = _accountGeneration;
+
+    late final Future<CommandResult> request;
+    request =
+        _openPlaylistFirstPage(
+          playlist: playlist,
+          accountGen: accountGen,
+          playlistGen: playlistGen,
+        ).whenComplete(() {
+          if (identical(_activePlaylistFirstPageFuture, request)) {
+            _activePlaylistFirstPageFuture = null;
+          }
+        });
+    _activePlaylistFirstPageFuture = request;
+    return request;
+  }
+
+  Future<CommandResult> _openPlaylistFirstPage({
+    required LibraryPlaylist playlist,
+    required int accountGen,
+    required int playlistGen,
+  }) async {
     try {
       final revision = _playlistRevision;
       final page = await _browseAdapter.fetchPlaylist(playlist.browseId);
       if (_disposed ||
-          generation != _accountGeneration ||
+          accountGen != _accountGeneration ||
+          playlistGen != _activePlaylistGeneration ||
           _activePlaylist?.playlistId != playlist.playlistId) {
         return const CommandSuccess<void>();
       }
@@ -954,23 +1051,59 @@ final class LibraryState extends ChangeNotifier {
                 : p,
         ]);
       }
-      _activePlaylistTracks = page.tracks;
+
+      final page1Tracks = <Track>[];
+      _activePlaylistSeenSetVideoIds.clear();
+      _activePlaylistSeenVideoIds.clear();
+      BrowseAdapter.appendUniquePlaylistTracks(
+        target: page1Tracks,
+        incoming: page.tracks,
+        seenSetVideoIds: _activePlaylistSeenSetVideoIds,
+        seenVideoIds: _activePlaylistSeenVideoIds,
+      );
+      _activePlaylistTracks = List<Track>.unmodifiable(page1Tracks);
+      _activePlaylistPagesFetched = 1;
+
+      final nextToken = page.continuation?.trim();
+      _activePlaylistContinuation = (nextToken != null && nextToken.isNotEmpty)
+          ? nextToken
+          : null;
+      _activePlaylistContinuationUsesNext = page.continuationUsesNext;
+
       if (playlist.isLikedMusic) {
-        _likedTracksCache = page.tracks;
-        _likedVideoIds.addAll(page.tracks.map((t) => t.videoId));
+        if (!activePlaylistHasMore) {
+          _likedTracksCache = _activePlaylistTracks;
+        }
+        _likedVideoIds.addAll(_activePlaylistTracks.map((t) => t.videoId));
         _dislikedVideoIds.removeAll(_likedVideoIds);
       } else {
-        mergeTrackRatings(page.tracks);
+        _mergeRatingsQuietly(_activePlaylistTracks);
       }
+
       _activePlaylistLoading = false;
-      final res = CommandSuccess<int>(page.tracks.length);
+      final res = CommandSuccess<int>(_activePlaylistTracks.length);
       _lastResult = res;
-      _notify();
-      await _recordPlaylistTrackIds(playlist.playlistId, page.tracks);
+
+      if (activePlaylistHasMore) {
+        // Show the first 100 tracks immediately and silently complete all
+        // remaining continuation pages in the background.
+        _startActivePlaylistContinuation(
+          playlist: _activePlaylist!,
+          accountGen: accountGen,
+          playlistGen: playlistGen,
+        );
+      } else {
+        _notify();
+        await _recordPlaylistTrackIds(
+          playlist.playlistId,
+          _activePlaylistTracks,
+        );
+      }
       return res;
     } catch (e) {
       if (_disposed ||
-          generation != _accountGeneration ||
+          accountGen != _accountGeneration ||
+          playlistGen != _activePlaylistGeneration ||
           _activePlaylist?.playlistId != playlist.playlistId) {
         return CommandFailure(mapInnerTubeException(e));
       }
@@ -982,6 +1115,184 @@ final class LibraryState extends ChangeNotifier {
       _notify();
       return res;
     }
+  }
+
+  Future<void> _startActivePlaylistContinuation({
+    required LibraryPlaylist playlist,
+    required int accountGen,
+    required int playlistGen,
+  }) {
+    final existing = _activePlaylistContinuationFuture;
+    if (existing != null) return existing;
+    if (_disposed ||
+        accountGen != _accountGeneration ||
+        playlistGen != _activePlaylistGeneration ||
+        !activePlaylistHasMore) {
+      return Future<void>.value();
+    }
+
+    _activePlaylistLoadingMore = true;
+    _notify();
+
+    late final Future<void> task;
+    task =
+        _runActivePlaylistContinuationLoop(
+          playlist: playlist,
+          accountGen: accountGen,
+          playlistGen: playlistGen,
+        ).whenComplete(() {
+          if (identical(_activePlaylistContinuationFuture, task)) {
+            _activePlaylistContinuationFuture = null;
+          }
+        });
+    _activePlaylistContinuationFuture = task;
+    return task;
+  }
+
+  Future<void> _runActivePlaylistContinuationLoop({
+    required LibraryPlaylist playlist,
+    required int accountGen,
+    required int playlistGen,
+  }) async {
+    bool isStillActive() =>
+        !_disposed &&
+        accountGen == _accountGeneration &&
+        playlistGen == _activePlaylistGeneration &&
+        _activePlaylist?.playlistId == playlist.playlistId;
+
+    try {
+      while (isStillActive()) {
+        final token = _activePlaylistContinuation?.trim();
+        if (token == null ||
+            token.isEmpty ||
+            _activePlaylistPagesFetched >=
+                BrowseAdapter.defaultMaxPlaylistPages) {
+          _activePlaylistContinuation = null;
+          break;
+        }
+        if (!_activePlaylistSeenTokens.add(token)) {
+          // Repeated continuation token — stop to prevent infinite loop.
+          _activePlaylistContinuation = null;
+          break;
+        }
+        final useNext = _activePlaylistContinuationUsesNext;
+        RadioPage nextPage;
+        try {
+          nextPage = await _browseAdapter.fetchPlaylistContinuation(
+            token,
+            useNextEndpoint: useNext,
+          );
+        } catch (_) {
+          // Allow scroll or explicit retry to resume from this token.
+          if (isStillActive()) {
+            _activePlaylistSeenTokens.remove(token);
+          }
+          break;
+        }
+
+        if (!isStillActive()) return;
+        _activePlaylistPagesFetched++;
+
+        final merged = List<Track>.of(_activePlaylistTracks);
+        final prevLen = merged.length;
+        final added = BrowseAdapter.appendUniquePlaylistTracks(
+          target: merged,
+          incoming: nextPage.tracks,
+          seenSetVideoIds: _activePlaylistSeenSetVideoIds,
+          seenVideoIds: _activePlaylistSeenVideoIds,
+        );
+
+        final nextToken = nextPage.continuation?.trim();
+        final reachedEnd =
+            nextToken == null ||
+            nextToken.isEmpty ||
+            _activePlaylistSeenTokens.contains(nextToken) ||
+            (added == 0 && nextPage.tracks.isEmpty);
+        _activePlaylistContinuation = reachedEnd ? null : nextToken;
+        _activePlaylistContinuationUsesNext = nextPage.continuationUsesNext;
+
+        if (added > 0) {
+          _activePlaylistTracks = List<Track>.unmodifiable(merged);
+          if (playlist.isLikedMusic) {
+            _likedVideoIds.addAll(
+              merged.skip(prevLen).map((track) => track.videoId),
+            );
+            _dislikedVideoIds.removeAll(_likedVideoIds);
+          } else {
+            _mergeRatingsQuietly(nextPage.tracks);
+          }
+          _notify();
+        }
+      }
+    } finally {
+      if (isStillActive()) {
+        _activePlaylistLoadingMore = false;
+        if (!activePlaylistHasMore) {
+          if (playlist.isLikedMusic) {
+            _likedTracksCache = _activePlaylistTracks;
+          }
+          unawaited(
+            _recordPlaylistTrackIds(playlist.playlistId, _activePlaylistTracks),
+          );
+        }
+        _notify();
+      }
+    }
+  }
+
+  /// Resumes fetching remaining continuation pages for the currently open
+  /// playlist (called by infinite-scroll listener when near the bottom, or
+  /// as a safe no-op if already complete / in flight).
+  Future<void> loadMoreActivePlaylistTracks() {
+    final playlist = _activePlaylist;
+    if (_disposed ||
+        playlist == null ||
+        _activePlaylistLoading ||
+        !activePlaylistHasMore) {
+      return Future<void>.value();
+    }
+    return _startActivePlaylistContinuation(
+      playlist: playlist,
+      accountGen: _accountGeneration,
+      playlistGen: _activePlaylistGeneration,
+    );
+  }
+
+  /// Guarantees that all continuation pages of the currently active playlist
+  /// have finished loading before returning the complete track list.
+  ///
+  /// Reuses any in-flight initial or background continuation future without
+  /// issuing duplicate HTTP requests, and returns an empty list if the user
+  /// navigated away to another playlist or switched accounts.
+  Future<List<Track>> ensureActivePlaylistFullyLoaded({
+    String? expectedPlaylistId,
+  }) async {
+    if (_disposed) return const [];
+    final accountGen = _accountGeneration;
+    final playlistGen = _activePlaylistGeneration;
+
+    bool isStillMatching() =>
+        !_disposed &&
+        accountGen == _accountGeneration &&
+        playlistGen == _activePlaylistGeneration &&
+        _activePlaylist != null &&
+        (expectedPlaylistId == null ||
+            _activePlaylist!.playlistId == expectedPlaylistId);
+
+    final firstPage = _activePlaylistFirstPageFuture;
+    if (firstPage != null) {
+      await firstPage;
+    }
+    if (!isStillMatching()) return const [];
+
+    final inFlightCont = _activePlaylistContinuationFuture;
+    if (inFlightCont != null) {
+      await inFlightCont;
+    } else if (activePlaylistHasMore) {
+      await loadMoreActivePlaylistTracks();
+    }
+    if (!isStillMatching()) return const [];
+    return _activePlaylistTracks;
   }
 
   int _albumOpenRequestCount = 0;
@@ -1020,6 +1331,9 @@ final class LibraryState extends ChangeNotifier {
         _playlists.where((p) => p.playlistId != id),
       );
       if (_activePlaylist?.playlistId == id) {
+        _activePlaylistGeneration++;
+        _resetActivePlaylistPaginationState();
+        _activePlaylistFirstPageFuture = null;
         _activePlaylist = null;
         _activePlaylistTracks = const [];
         _activePlaylistLoading = false;
@@ -1374,9 +1688,16 @@ final class LibraryState extends ChangeNotifier {
         return false;
       }
       if (_activePlaylist?.playlistId == pl.playlistId) {
+        final removedSetId = track.setVideoId?.trim();
+        if (removedSetId != null && removedSetId.isNotEmpty) {
+          _activePlaylistSeenSetVideoIds.remove(removedSetId);
+        }
         _activePlaylistTracks = _activePlaylistTracks
             .where((e) => e.setVideoId != track.setVideoId)
             .toList();
+        if (!_activePlaylistTracks.any((e) => e.videoId == track.videoId)) {
+          _activePlaylistSeenVideoIds.remove(track.videoId);
+        }
         _notify();
         await _recordPlaylistTrackIds(pl.playlistId, _activePlaylistTracks);
       } else {
@@ -1482,14 +1803,30 @@ final class LibraryState extends ChangeNotifier {
         return const CommandSuccess<void>();
       }
       if (_activePlaylist?.playlistId == playlist.playlistId) {
+        final playlistGen = _activePlaylistGeneration;
         try {
-          final page = await _browseAdapter.fetchPlaylist(playlist.browseId);
-          if (_disposed || generation != _accountGeneration) {
+          final page = await _browseAdapter.fetchAllPlaylistTracks(
+            playlist.browseId,
+          );
+          if (_disposed ||
+              generation != _accountGeneration ||
+              playlistGen != _activePlaylistGeneration) {
             return const CommandSuccess<void>();
           }
           if (_activePlaylist?.playlistId == playlist.playlistId) {
-            _activePlaylistTracks = page.tracks;
-            await _recordPlaylistTrackIds(playlist.playlistId, page.tracks);
+            _resetActivePlaylistPaginationState();
+            final refreshed = <Track>[];
+            BrowseAdapter.appendUniquePlaylistTracks(
+              target: refreshed,
+              incoming: page.tracks,
+              seenSetVideoIds: _activePlaylistSeenSetVideoIds,
+              seenVideoIds: _activePlaylistSeenVideoIds,
+            );
+            _activePlaylistTracks = List<Track>.unmodifiable(refreshed);
+            await _recordPlaylistTrackIds(
+              playlist.playlistId,
+              _activePlaylistTracks,
+            );
           }
         } catch (_) {
           /* The accepted write is independent of refreshing the view. */
@@ -1575,13 +1912,28 @@ final class LibraryState extends ChangeNotifier {
       }
 
       if (_activePlaylist?.playlistId == playlist.playlistId) {
+        final playlistGen = _activePlaylistGeneration;
         try {
-          final page = await _browseAdapter.fetchPlaylist(playlist.browseId);
+          final page = await _browseAdapter.fetchAllPlaylistTracks(
+            playlist.browseId,
+          );
           if (!_disposed &&
               generation == _accountGeneration &&
+              playlistGen == _activePlaylistGeneration &&
               _activePlaylist?.playlistId == playlist.playlistId) {
-            _activePlaylistTracks = page.tracks;
-            await _recordPlaylistTrackIds(playlist.playlistId, page.tracks);
+            _resetActivePlaylistPaginationState();
+            final refreshed = <Track>[];
+            BrowseAdapter.appendUniquePlaylistTracks(
+              target: refreshed,
+              incoming: page.tracks,
+              seenSetVideoIds: _activePlaylistSeenSetVideoIds,
+              seenVideoIds: _activePlaylistSeenVideoIds,
+            );
+            _activePlaylistTracks = List<Track>.unmodifiable(refreshed);
+            await _recordPlaylistTrackIds(
+              playlist.playlistId,
+              _activePlaylistTracks,
+            );
           }
         } catch (_) {}
       }

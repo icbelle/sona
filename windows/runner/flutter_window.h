@@ -18,6 +18,7 @@
 #include "win32_window.h"
 
 class WindowFileDropTarget;
+struct FileDropSession;
 
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
@@ -77,11 +78,13 @@ class FlutterWindow : public Win32Window {
       taskbar_controls_channel_;
   TaskbarControlsManager taskbar_controls_;
 
-  // Native OLE IDropTarget for dragging local/browser images & GIFs into Sona dialogs.
+  // Native OLE IDropTarget for dragging local/browser images & GIFs into Sona.
+  std::shared_ptr<FileDropSession> drop_session_;
   HWND drop_target_hwnd_ = nullptr;
   WindowFileDropTarget* drop_target_ = nullptr;
   HWND frame_drop_target_hwnd_ = nullptr;
   WindowFileDropTarget* frame_drop_target_ = nullptr;
+  bool wm_dropfiles_fallback_ = false;
 
   bool is_fullscreen_ = false;
   bool saved_was_maximized_ = false;

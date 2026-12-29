@@ -68,9 +68,14 @@ final class RadioAdapter {
     final contContents = asJsonMap(json['continuationContents']);
     final panelCont = asJsonMap(contContents?['playlistPanelContinuation']);
     if (panelCont != null) {
+      final rawContents = asJsonList(panelCont['contents']);
+      final nextToken =
+          extractContinuationToken(panelCont['continuations']) ??
+          extractContinuationItemToken(rawContents);
       return RadioPage(
-        tracks: _parsePanelContents(asJsonList(panelCont['contents'])),
-        continuation: extractContinuationToken(panelCont['continuations']),
+        tracks: _parsePanelContents(rawContents),
+        continuation: nextToken,
+        continuationUsesNext: nextToken != null,
       );
     }
 
@@ -128,9 +133,14 @@ final class RadioAdapter {
       );
     }
 
+    final rawPanelContents = asJsonList(playlistPanel['contents']);
+    final nextToken =
+        extractContinuationToken(playlistPanel['continuations']) ??
+        extractContinuationItemToken(rawPanelContents);
     return RadioPage(
-      tracks: _parsePanelContents(asJsonList(playlistPanel['contents'])),
-      continuation: extractContinuationToken(playlistPanel['continuations']),
+      tracks: _parsePanelContents(rawPanelContents),
+      continuation: nextToken,
+      continuationUsesNext: nextToken != null,
       lyricsBrowseId: lyricsBrowseId,
       relatedBrowseId: relatedBrowseId,
       chips: chips,

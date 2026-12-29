@@ -122,7 +122,15 @@ class _Rail extends State<SelectionRail> with SingleTickerProviderStateMixin {
   late final spring = AnimationController.unbounded(vsync: this, value: 1);
   Rect? start, end, clip;
   BuildContext? selected;
+  BuildContext? _lastMeasured;
   bool scheduled = false, scroll = false;
+
+  @visibleForTesting
+  Rect? get debugCurrentRect => Rect.lerp(start, end, spring.value);
+
+  @visibleForTesting
+  bool get debugIsAnimating => spring.isAnimating;
+
   @override
   void dispose() {
     spring.dispose();
@@ -137,13 +145,17 @@ class _Rail extends State<SelectionRail> with SingleTickerProviderStateMixin {
       scheduled = false;
       if (!mounted) return;
       final ctx = selected;
-      final root = context.findRenderObject() as RenderBox;
+      final root = context.findRenderObject();
+      if (root is! RenderBox || !root.attached || !root.hasSize) return;
       final target = ctx != null && ctx.mounted
           ? ctx.findRenderObject() as RenderBox?
           : null;
-      final snap = scroll || MediaQuery.disableAnimationsOf(context);
+      final sameItem = identical(ctx, _lastMeasured);
+      final snap =
+          (scroll && sameItem) || MediaQuery.disableAnimationsOf(context);
       scroll = false;
       if (target == null || !target.attached || !target.hasSize) {
+        _lastMeasured = null;
         if (end != null) setState(() => end = null);
         return;
       }
@@ -156,6 +168,7 @@ class _Rail extends State<SelectionRail> with SingleTickerProviderStateMixin {
           : box.localToGlobal(Offset.zero, ancestor: root) & box.size;
       if (rect == end && bounds == clip && !snap) return;
       if (rect == end && bounds == clip && !spring.isAnimating) return;
+      _lastMeasured = ctx;
       setState(() {
         start = Rect.lerp(start, end, spring.value) ?? rect;
         clip = bounds;

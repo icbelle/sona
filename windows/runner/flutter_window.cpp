@@ -96,10 +96,17 @@ std::wstring Utf8ToWide(const std::string& utf8) {
   return out;
 }
 
+std::string ToLowerAscii(std::string value) {
+  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
+    return static_cast<char>(std::tolower(c));
+  });
+  return value;
+}
+
 bool IsSafeHttpsUrl(const std::string& url) {
   constexpr const char kPrefix[] = "https://";
-  if (url.size() <= sizeof(kPrefix) - 1 || url.size() > 2048) return false;
-  if (url.compare(0, sizeof(kPrefix) - 1, kPrefix) != 0) return false;
+  if (url.size() <= sizeof(kPrefix) - 1 || url.size() > 4096) return false;
+  if (ToLowerAscii(url.substr(0, sizeof(kPrefix) - 1)) != kPrefix) return false;
   for (unsigned char ch : url) {
     if (ch <= 0x20 || ch == 0x7F || ch == '"' || ch == '\'' || ch == '<' ||
         ch == '>') {
@@ -107,6 +114,48 @@ bool IsSafeHttpsUrl(const std::string& url) {
     }
   }
   return true;
+}
+
+bool IsSafeDroppedImageUrl(const std::string& url) {
+  if (url.size() <= 8 || url.size() > 16384) return false;
+  const std::string lower_prefix =
+      ToLowerAscii(url.substr(0, std::min<size_t>(url.size(), 8)));
+  const bool is_https = lower_prefix.rfind("https://", 0) == 0;
+  const bool is_http = lower_prefix.rfind("http://", 0) == 0;
+  if (!is_https && !is_http) return false;
+  for (unsigned char ch : url) {
+    if (ch <= 0x20 || ch == 0x7F || ch == '"' || ch == '\'' || ch == '<' ||
+        ch == '>') {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::wstring DetectImageExtensionFromMagic(const uint8_t* data, size_t size) {
+  if (!data || size < 6) return {};
+  if (data[0] == 0x47 && data[1] == 0x49 && data[2] == 0x46 &&
+      data[3] == 0x38 && (data[4] == 0x37 || data[4] == 0x39) &&
+      data[5] == 0x61) {
+    return L".gif";
+  }
+  if (size >= 8 && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E &&
+      data[3] == 0x47 && data[4] == 0x0D && data[5] == 0x0A &&
+      data[6] == 0x1A && data[7] == 0x0A) {
+    return L".png";
+  }
+  if (data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF) {
+    return L".jpg";
+  }
+  if (size >= 12 && data[0] == 0x52 && data[1] == 0x49 && data[2] == 0x46 &&
+      data[3] == 0x46 && data[8] == 0x57 && data[9] == 0x45 &&
+      data[10] == 0x42 && data[11] == 0x50) {
+    return L".webp";
+  }
+  if (data[0] == 0x42 && data[1] == 0x4D) {
+    return L".bmp";
+  }
+  return {};
 }
 
 bool HasImageExtension(const std::wstring& path) {
@@ -234,62 +283,247 @@ std::wstring DecodeFileUriToWidePath(const std::string& uri) {
 }
 
 std::string UnescapeBasicHtmlEntities(std::string value) {
-  size_t pos = 0;
-  while ((pos = value.find("&amp;", pos)) != std::string::npos) {
-    value.replace(pos, 5, "&");
-    pos += 1;
+  const std::array<std::pair<const char*, const char*>, 9> replacements = {{
+      {"&amp;", "&"},
+      {"&#38;", "&"},
+      {"&#x26;", "&"},
+      {"&#X26;", "&"},
+      {"&#x2f;", "/"},
+      {"&#x2F;", "/"},
+      {"&#47;", "/"},
+      {"&quot;", "\""},
+      {"&#34;", "\""},
+  }};
+  for (const auto& [from, to] : replacements) {
+    const size_t from_len = std::strlen(from);
+    const size_t to_len = std::strlen(to);
+    size_t pos = 0;
+    while ((pos = value.find(from, pos)) != std::string::npos) {
+      value.replace(pos, from_len, to, to_len);
+      pos += to_len;
+    }
   }
   return value;
 }
 
 bool IsSafeDataImageUri(const std::string& uri) {
   constexpr const char kPrefix[] = "data:image/";
-  constexpr size_t kMaxDataUriBytes = 8 * 1024 * 1024;
+  constexpr size_t kMaxDataUriBytes = 16 * 1024 * 1024;
   if (uri.size() <= sizeof(kPrefix) - 1 || uri.size() > kMaxDataUriBytes) {
     return false;
   }
-  if (uri.compare(0, sizeof(kPrefix) - 1, kPrefix) != 0) return false;
-  const size_t marker = uri.find(";base64,");
+  if (ToLowerAscii(uri.substr(0, sizeof(kPrefix) - 1)) != kPrefix) {
+    return false;
+  }
+  const std::string lower = ToLowerAscii(uri.substr(0, std::min<size_t>(uri.size(), 96)));
+  const size_t marker = lower.find(";base64,");
   return marker != std::string::npos && marker + 8 < uri.size();
 }
 
-std::string ExtractImgSrcFromHtml(const std::string& html) {
-  std::string lower = html;
-  std::transform(lower.begin(), lower.end(), lower.begin(),
-                 [](unsigned char c) {
-                   return static_cast<char>(std::tolower(c));
-                 });
-  size_t pos = 0;
-  while ((pos = lower.find("<img", pos)) != std::string::npos) {
-    const size_t tag_end = lower.find('>', pos);
-    if (tag_end == std::string::npos) break;
-    size_t src_pos = lower.find("src=", pos);
-    if (src_pos != std::string::npos && src_pos < tag_end) {
-      size_t val_start = src_pos + 4;
-      while (val_start < tag_end &&
-             std::isspace(static_cast<unsigned char>(html[val_start]))) {
-        ++val_start;
+std::string NormalizeDroppedUrl(std::string value) {
+  const size_t first = value.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos) return {};
+  const size_t last = value.find_last_not_of(" \t\r\n");
+  value = UnescapeBasicHtmlEntities(value.substr(first, last - first + 1));
+  if (value.rfind("//", 0) == 0 && value.size() > 4) {
+    value = "https:" + value;
+  }
+  return value;
+}
+
+std::string UnwrapKnownImageRedirectUrl(const std::string& url) {
+  const std::string lower = ToLowerAscii(url);
+  // Google Images drags frequently place https://www.google.com/imgres?imgurl=...
+  // in UniformResourceLocatorW / <a href>. Unwrap the underlying image URL.
+  if (lower.find("/imgres?") != std::string::npos ||
+      lower.find("mediaurl=") != std::string::npos) {
+    const std::array<const char*, 2> keys = {"imgurl=", "mediaurl="};
+    for (const char* key : keys) {
+      const size_t key_len = std::strlen(key);
+      size_t pos = 0;
+      while ((pos = lower.find(key, pos)) != std::string::npos) {
+        if (pos > 0 && lower[pos - 1] != '?' && lower[pos - 1] != '&') {
+          pos += key_len;
+          continue;
+        }
+        const size_t val_start = pos + key_len;
+        const size_t val_end = url.find('&', val_start);
+        const std::string encoded =
+            url.substr(val_start, val_end == std::string::npos
+                                      ? std::string::npos
+                                      : val_end - val_start);
+        const std::string decoded = NormalizeDroppedUrl(PercentDecodeUtf8(encoded));
+        if (IsSafeDroppedImageUrl(decoded)) {
+          return decoded;
+        }
+        pos = val_start;
       }
-      if (val_start < tag_end) {
-        char quote = 0;
-        if (html[val_start] == '"' || html[val_start] == '\'') {
-          quote = html[val_start];
-          ++val_start;
-        }
-        size_t val_end = val_start;
-        while (val_end < tag_end) {
-          const char ch = html[val_end];
-          if (quote != 0 ? (ch == quote)
-                         : std::isspace(static_cast<unsigned char>(ch))) {
-            break;
-          }
-          ++val_end;
-        }
-        std::string candidate =
-            UnescapeBasicHtmlEntities(html.substr(val_start, val_end - val_start));
-        if (IsSafeHttpsUrl(candidate) || IsSafeDataImageUri(candidate)) {
+    }
+  }
+  return url;
+}
+
+std::string ExtractFirstUrlFromSrcset(const std::string& srcset) {
+  size_t pos = 0;
+  while (pos < srcset.size()) {
+    while (pos < srcset.size() &&
+           (std::isspace(static_cast<unsigned char>(srcset[pos])) ||
+            srcset[pos] == ',')) {
+      ++pos;
+    }
+    if (pos >= srcset.size()) break;
+    size_t end = pos;
+    while (end < srcset.size() &&
+           !std::isspace(static_cast<unsigned char>(srcset[end])) &&
+           srcset[end] != ',') {
+      ++end;
+    }
+    const std::string candidate = NormalizeDroppedUrl(srcset.substr(pos, end - pos));
+    if (IsSafeDroppedImageUrl(candidate) || IsSafeDataImageUri(candidate)) {
+      return candidate;
+    }
+    const size_t next_comma = srcset.find(',', end);
+    if (next_comma == std::string::npos) break;
+    pos = next_comma + 1;
+  }
+  return {};
+}
+
+std::string ExtractHtmlAttributeValue(const std::string& html,
+                                      const std::string& lower,
+                                      size_t tag_start,
+                                      size_t tag_end,
+                                      const char* attr_name) {
+  const size_t name_len = std::strlen(attr_name);
+  size_t cursor = tag_start;
+  while (cursor < tag_end) {
+    const size_t found = lower.find(attr_name, cursor);
+    if (found == std::string::npos || found >= tag_end) return {};
+    // Enforce strict attribute-name left boundary so "data-src" never matches "src".
+    if (found > tag_start) {
+      const char prev = lower[found - 1];
+      if (!std::isspace(static_cast<unsigned char>(prev)) && prev != '<' &&
+          prev != '/' && prev != '"' && prev != '\'') {
+        cursor = found + 1;
+        continue;
+      }
+    }
+    size_t eq = found + name_len;
+    while (eq < tag_end &&
+           std::isspace(static_cast<unsigned char>(lower[eq]))) {
+      ++eq;
+    }
+    if (eq >= tag_end || lower[eq] != '=') {
+      cursor = found + name_len;
+      continue;
+    }
+    size_t val_start = eq + 1;
+    while (val_start < tag_end &&
+           std::isspace(static_cast<unsigned char>(html[val_start]))) {
+      ++val_start;
+    }
+    if (val_start >= tag_end) return {};
+    char quote = 0;
+    if (html[val_start] == '"' || html[val_start] == '\'') {
+      quote = html[val_start];
+      ++val_start;
+    }
+    size_t val_end = val_start;
+    while (val_end < tag_end) {
+      const char ch = html[val_end];
+      if (quote != 0 ? (ch == quote)
+                     : std::isspace(static_cast<unsigned char>(ch))) {
+        break;
+      }
+      ++val_end;
+    }
+    return html.substr(val_start, val_end - val_start);
+  }
+  return {};
+}
+
+std::string ExtractImgSrcFromHtml(const std::string& html) {
+  const std::string lower = ToLowerAscii(html);
+  std::string fallback_data_uri;
+
+  auto scan_tag = [&](const char* tag_prefix) -> std::string {
+    const size_t prefix_len = std::strlen(tag_prefix);
+    size_t pos = 0;
+    while ((pos = lower.find(tag_prefix, pos)) != std::string::npos) {
+      const size_t after = pos + prefix_len;
+      if (after < lower.size() &&
+          !std::isspace(static_cast<unsigned char>(lower[after])) &&
+          lower[after] != '>' && lower[after] != '/') {
+        pos = after;
+        continue;
+      }
+      const size_t tag_end = lower.find('>', after);
+      if (tag_end == std::string::npos) break;
+
+      const std::array<const char*, 5> url_attrs = {
+          "src", "data-src", "data-original", "data-lazy-src", "data-url"};
+      for (const char* attr : url_attrs) {
+        const std::string raw =
+            ExtractHtmlAttributeValue(html, lower, after, tag_end, attr);
+        if (raw.empty()) continue;
+        const std::string candidate =
+            UnwrapKnownImageRedirectUrl(NormalizeDroppedUrl(raw));
+        if (IsSafeDroppedImageUrl(candidate)) {
           return candidate;
         }
+        if (fallback_data_uri.empty() && IsSafeDataImageUri(candidate)) {
+          fallback_data_uri = candidate;
+        }
+      }
+
+      const std::array<const char*, 2> srcset_attrs = {"srcset", "data-srcset"};
+      for (const char* attr : srcset_attrs) {
+        const std::string raw =
+            ExtractHtmlAttributeValue(html, lower, after, tag_end, attr);
+        if (raw.empty()) continue;
+        const std::string candidate =
+            UnwrapKnownImageRedirectUrl(ExtractFirstUrlFromSrcset(raw));
+        if (IsSafeDroppedImageUrl(candidate)) {
+          return candidate;
+        }
+        if (fallback_data_uri.empty() && IsSafeDataImageUri(candidate)) {
+          fallback_data_uri = candidate;
+        }
+      }
+
+      pos = tag_end + 1;
+    }
+    return {};
+  };
+
+  if (const std::string img = scan_tag("<img"); !img.empty()) {
+    return img;
+  }
+  if (const std::string src = scan_tag("<source"); !src.empty()) {
+    return src;
+  }
+  if (!fallback_data_uri.empty()) {
+    return fallback_data_uri;
+  }
+
+  // Fallback: <a href="..."> when dragging a linked image/GIF or Google imgres.
+  size_t pos = 0;
+  while ((pos = lower.find("<a", pos)) != std::string::npos) {
+    const size_t after = pos + 2;
+    if (after < lower.size() &&
+        !std::isspace(static_cast<unsigned char>(lower[after]))) {
+      pos = after;
+      continue;
+    }
+    const size_t tag_end = lower.find('>', after);
+    if (tag_end == std::string::npos) break;
+    const std::string raw =
+        ExtractHtmlAttributeValue(html, lower, after, tag_end, "href");
+    if (!raw.empty()) {
+      const std::string candidate =
+          UnwrapKnownImageRedirectUrl(NormalizeDroppedUrl(raw));
+      if (IsSafeDroppedImageUrl(candidate)) {
+        return candidate;
       }
     }
     pos = tag_end + 1;
@@ -332,39 +566,77 @@ std::vector<std::wstring> ExtractVirtualFileDrops(IDataObject* data_object,
   std::vector<std::wstring> out;
   if (!data_object) return out;
 
-  static const CLIPFORMAT cf_fgd = static_cast<CLIPFORMAT>(
+  static const CLIPFORMAT cf_fgd_w = static_cast<CLIPFORMAT>(
       ::RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORW));
+  static const CLIPFORMAT cf_fgd_a = static_cast<CLIPFORMAT>(
+      ::RegisterClipboardFormatW(CFSTR_FILEDESCRIPTORA));
   static const CLIPFORMAT cf_fc = static_cast<CLIPFORMAT>(
       ::RegisterClipboardFormatW(CFSTR_FILECONTENTS));
-  if (cf_fgd == 0 || cf_fc == 0) return out;
+  if (cf_fc == 0) return out;
 
-  FORMATETC fgd_fmt = {cf_fgd, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-  STGMEDIUM fgd_stg = {};
-  if (FAILED(data_object->GetData(&fgd_fmt, &fgd_stg))) {
-    return out;
-  }
+  auto accept_virtual_name = [](const std::wstring& name) -> bool {
+    if (name.empty()) return false;
+    if (HasImageExtension(name)) return true;
+    // Browsers sometimes emit extensionless virtual image entries (e.g. "download").
+    const size_t slash = name.find_last_of(L"\\/");
+    const size_t dot = name.find_last_of(L'.');
+    return dot == std::wstring::npos ||
+           (slash != std::wstring::npos && dot < slash);
+  };
 
   std::vector<std::pair<LONG, std::wstring>> candidates;
-  if (fgd_stg.tymed == TYMED_HGLOBAL && fgd_stg.hGlobal != nullptr) {
-    const auto* group =
-        static_cast<const FILEGROUPDESCRIPTORW*>(::GlobalLock(fgd_stg.hGlobal));
-    if (group != nullptr) {
-      const UINT count = std::min<UINT>(group->cItems, 16);
-      for (UINT i = 0; i < count; ++i) {
-        std::wstring name(group->fgd[i].cFileName);
-        if (HasImageExtension(name)) {
-          candidates.emplace_back(static_cast<LONG>(i), std::move(name));
+  if (cf_fgd_w != 0) {
+    FORMATETC fgd_fmt = {cf_fgd_w, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    STGMEDIUM fgd_stg = {};
+    if (SUCCEEDED(data_object->GetData(&fgd_fmt, &fgd_stg))) {
+      if (fgd_stg.tymed == TYMED_HGLOBAL && fgd_stg.hGlobal != nullptr) {
+        const auto* group = static_cast<const FILEGROUPDESCRIPTORW*>(
+            ::GlobalLock(fgd_stg.hGlobal));
+        if (group != nullptr) {
+          const UINT count = std::min<UINT>(group->cItems, 16);
+          for (UINT i = 0; i < count; ++i) {
+            std::wstring name(group->fgd[i].cFileName);
+            if (accept_virtual_name(name)) {
+              candidates.emplace_back(static_cast<LONG>(i), std::move(name));
+            }
+          }
+          ::GlobalUnlock(fgd_stg.hGlobal);
         }
       }
-      ::GlobalUnlock(fgd_stg.hGlobal);
+      ::ReleaseStgMedium(&fgd_stg);
     }
   }
-  ::ReleaseStgMedium(&fgd_stg);
+
+  if (candidates.empty() && cf_fgd_a != 0) {
+    FORMATETC fgd_fmt = {cf_fgd_a, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    STGMEDIUM fgd_stg = {};
+    if (SUCCEEDED(data_object->GetData(&fgd_fmt, &fgd_stg))) {
+      if (fgd_stg.tymed == TYMED_HGLOBAL && fgd_stg.hGlobal != nullptr) {
+        const auto* group = static_cast<const FILEGROUPDESCRIPTORA*>(
+            ::GlobalLock(fgd_stg.hGlobal));
+        if (group != nullptr) {
+          const UINT count = std::min<UINT>(group->cItems, 16);
+          for (UINT i = 0; i < count; ++i) {
+            std::wstring name = Utf8ToWide(std::string(group->fgd[i].cFileName));
+            if (accept_virtual_name(name)) {
+              candidates.emplace_back(static_cast<LONG>(i), std::move(name));
+            }
+          }
+          ::GlobalUnlock(fgd_stg.hGlobal);
+        }
+      }
+      ::ReleaseStgMedium(&fgd_stg);
+    }
+  }
 
   if (candidates.empty()) return out;
   if (!materialize) {
     for (const auto& entry : candidates) {
-      out.push_back(entry.second);
+      if (HasImageExtension(entry.second)) {
+        out.push_back(entry.second);
+      } else {
+        out.push_back(entry.second + L".png");
+      }
     }
     return out;
   }
@@ -378,6 +650,8 @@ std::vector<std::wstring> ExtractVirtualFileDrops(IDataObject* data_object,
 
     std::vector<uint8_t> bytes;
     if (fc_stg.tymed == TYMED_ISTREAM && fc_stg.pstm != nullptr) {
+      LARGE_INTEGER zero = {};
+      fc_stg.pstm->Seek(zero, STREAM_SEEK_SET, nullptr);
       std::array<uint8_t, 65536> buf = {};
       ULONG read_bytes = 0;
       while (SUCCEEDED(fc_stg.pstm->Read(
@@ -403,9 +677,17 @@ std::vector<std::wstring> ExtractVirtualFileDrops(IDataObject* data_object,
     ::ReleaseStgMedium(&fc_stg);
 
     if (!bytes.empty()) {
-      const std::wstring ext = ExtractFileExtensionLower(name);
-      const std::wstring saved = WriteBytesToDropTempFile(
-          bytes.data(), bytes.size(), ext.empty() ? L".png" : ext);
+      const std::wstring sniffed =
+          DetectImageExtensionFromMagic(bytes.data(), bytes.size());
+      const std::wstring name_ext = ExtractFileExtensionLower(name);
+      // Reject non-image virtual files (e.g. HTML/URL placeholders) so we fall
+      // through cleanly to HTML Format / URL / raw image extractors.
+      if (sniffed.empty() && !HasImageExtension(name)) {
+        continue;
+      }
+      const std::wstring ext = !sniffed.empty() ? sniffed : name_ext;
+      const std::wstring saved =
+          WriteBytesToDropTempFile(bytes.data(), bytes.size(), ext);
       if (!saved.empty()) {
         out.push_back(saved);
         break;
@@ -424,10 +706,25 @@ std::vector<std::wstring> ExtractRawImageDrops(IDataObject* data_object,
       static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"GIF"));
   static const CLIPFORMAT cf_png =
       static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"PNG"));
+  static const CLIPFORMAT cf_jfif =
+      static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"JFIF"));
+  static const CLIPFORMAT cf_mime_gif =
+      static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"image/gif"));
+  static const CLIPFORMAT cf_mime_png =
+      static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"image/png"));
+  static const CLIPFORMAT cf_mime_jpeg =
+      static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"image/jpeg"));
+  static const CLIPFORMAT cf_mime_webp =
+      static_cast<CLIPFORMAT>(::RegisterClipboardFormatW(L"image/webp"));
 
-  const std::array<std::pair<CLIPFORMAT, const wchar_t*>, 2> direct_formats = {{
+  const std::array<std::pair<CLIPFORMAT, const wchar_t*>, 7> direct_formats = {{
       {cf_gif, L".gif"},
+      {cf_mime_gif, L".gif"},
       {cf_png, L".png"},
+      {cf_mime_png, L".png"},
+      {cf_jfif, L".jpg"},
+      {cf_mime_jpeg, L".jpg"},
+      {cf_mime_webp, L".webp"},
   }};
 
   constexpr size_t kMaxDropBytes = 32 * 1024 * 1024;
@@ -531,7 +828,7 @@ std::vector<std::wstring> ExtractDroppedUrlCandidates(IDataObject* data_object) 
     if (SUCCEEDED(data_object->GetData(&fmt, &stg))) {
       if (stg.tymed == TYMED_HGLOBAL && stg.hGlobal != nullptr) {
         const SIZE_T sz = ::GlobalSize(stg.hGlobal);
-        if (sz > 0 && sz <= 512 * 1024) {
+        if (sz > 0 && sz <= 2 * 1024 * 1024) {
           const auto* raw = static_cast<const char*>(::GlobalLock(stg.hGlobal));
           if (raw != nullptr) {
             const size_t len = strnlen(raw, sz);
@@ -550,11 +847,36 @@ std::vector<std::wstring> ExtractDroppedUrlCandidates(IDataObject* data_object) 
     }
   }
 
+  auto try_push_utf8_url = [&](std::string raw_utf8) -> bool {
+    const std::string normalized = NormalizeDroppedUrl(std::move(raw_utf8));
+    if (normalized.empty()) return false;
+    const std::string lower_prefix =
+        ToLowerAscii(normalized.substr(0, std::min<size_t>(normalized.size(), 7)));
+    if (lower_prefix == "file://") {
+      const std::wstring local_path = DecodeFileUriToWidePath(normalized);
+      if (!local_path.empty()) {
+        out.push_back(local_path);
+        return true;
+      }
+      return false;
+    }
+    if (IsSafeDataImageUri(normalized)) {
+      out.push_back(Utf8ToWide(normalized));
+      return true;
+    }
+    const std::string unwrapped = UnwrapKnownImageRedirectUrl(normalized);
+    if (IsSafeDroppedImageUrl(unwrapped)) {
+      out.push_back(Utf8ToWide(unwrapped));
+      return true;
+    }
+    return false;
+  };
+
   // 2. Fallback to UniformResourceLocatorW / CF_UNICODETEXT (direct image URLs or file:/// URIs).
   static const CLIPFORMAT cf_url_w = static_cast<CLIPFORMAT>(
       ::RegisterClipboardFormatW(L"UniformResourceLocatorW"));
-  const std::array<CLIPFORMAT, 2> text_formats = {cf_url_w, CF_UNICODETEXT};
-  for (const CLIPFORMAT cf : text_formats) {
+  const std::array<CLIPFORMAT, 2> wide_formats = {cf_url_w, CF_UNICODETEXT};
+  for (const CLIPFORMAT cf : wide_formats) {
     if (cf == 0) continue;
     FORMATETC fmt = {cf, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
     STGMEDIUM stg = {};
@@ -562,7 +884,7 @@ std::vector<std::wstring> ExtractDroppedUrlCandidates(IDataObject* data_object) 
     std::wstring text;
     if (stg.tymed == TYMED_HGLOBAL && stg.hGlobal != nullptr) {
       const SIZE_T sz = ::GlobalSize(stg.hGlobal);
-      if (sz >= sizeof(wchar_t) && sz <= 16 * 1024) {
+      if (sz >= sizeof(wchar_t) && sz <= 64 * 1024) {
         const auto* raw =
             static_cast<const wchar_t*>(::GlobalLock(stg.hGlobal));
         if (raw != nullptr) {
@@ -574,21 +896,34 @@ std::vector<std::wstring> ExtractDroppedUrlCandidates(IDataObject* data_object) 
       }
     }
     ::ReleaseStgMedium(&stg);
+    if (try_push_utf8_url(WideToUtf8(text))) {
+      return out;
+    }
+  }
 
-    const size_t first = text.find_first_not_of(L" \t\r\n");
-    if (first == std::wstring::npos) continue;
-    const size_t last = text.find_last_not_of(L" \t\r\n");
-    text = text.substr(first, last - first + 1);
-    const std::string utf8 = WideToUtf8(text);
-    if (utf8.rfind("file://", 0) == 0 || utf8.rfind("FILE://", 0) == 0) {
-      const std::wstring local_path = DecodeFileUriToWidePath(utf8);
-      if (!local_path.empty()) {
-        out.push_back(local_path);
-        return out;
+  // 3. ANSI fallback: UniformResourceLocator / CF_TEXT (used by older Win32 apps/browsers).
+  static const CLIPFORMAT cf_url_a = static_cast<CLIPFORMAT>(
+      ::RegisterClipboardFormatW(L"UniformResourceLocator"));
+  const std::array<CLIPFORMAT, 2> ansi_formats = {cf_url_a, CF_TEXT};
+  for (const CLIPFORMAT cf : ansi_formats) {
+    if (cf == 0) continue;
+    FORMATETC fmt = {cf, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    STGMEDIUM stg = {};
+    if (FAILED(data_object->GetData(&fmt, &stg))) continue;
+    std::string text;
+    if (stg.tymed == TYMED_HGLOBAL && stg.hGlobal != nullptr) {
+      const SIZE_T sz = ::GlobalSize(stg.hGlobal);
+      if (sz > 0 && sz <= 64 * 1024) {
+        const auto* raw = static_cast<const char*>(::GlobalLock(stg.hGlobal));
+        if (raw != nullptr) {
+          const size_t len = strnlen(raw, sz);
+          text.assign(raw, len);
+          ::GlobalUnlock(stg.hGlobal);
+        }
       }
     }
-    if (IsSafeHttpsUrl(utf8)) {
-      out.push_back(text);
+    ::ReleaseStgMedium(&stg);
+    if (try_push_utf8_url(std::move(text))) {
       return out;
     }
   }
@@ -599,27 +934,38 @@ bool HasSupportedDropCandidate(const std::vector<std::wstring>& candidates) {
   for (const auto& item : candidates) {
     if (HasImageExtension(item)) return true;
     const std::string utf8 = WideToUtf8(item);
-    if (IsSafeHttpsUrl(utf8) || IsSafeDataImageUri(utf8)) return true;
+    if (IsSafeDroppedImageUrl(utf8) || IsSafeDataImageUri(utf8)) return true;
   }
   return false;
 }
 
 std::vector<std::wstring> ExtractAllDropCandidates(IDataObject* data_object,
                                                    bool materialize) {
+  std::vector<std::wstring> unsupported_fallback;
+
   // 1. Standard Windows Explorer local file paths (CF_HDROP).
+  //    Only return immediately when at least one path is a supported image/GIF;
+  //    if CF_HDROP only holds a .url shortcut or non-image file, keep checking
+  //    browser HTML/URL and raw image clipboard formats before falling back.
   auto paths = ExtractDroppedWidePaths(data_object);
-  if (!paths.empty()) return paths;
+  if (!paths.empty()) {
+    if (HasSupportedDropCandidate(paths)) return paths;
+    unsupported_fallback = std::move(paths);
+  }
 
   // 2. Virtual files from Windows Photos, ZIP archives, Phone Link, OneDrive, or browsers.
   auto virtual_files = ExtractVirtualFileDrops(data_object, materialize);
-  if (!virtual_files.empty()) return virtual_files;
+  if (HasSupportedDropCandidate(virtual_files)) return virtual_files;
 
   // 3. Browser / Discord / web image & GIF URLs (HTML <img src> / URL / file://).
   auto urls = ExtractDroppedUrlCandidates(data_object);
-  if (!urls.empty()) return urls;
+  if (HasSupportedDropCandidate(urls)) return urls;
 
-  // 4. Raw image payloads (PNG / GIF / DIB from Snipping Tool or image editors).
-  return ExtractRawImageDrops(data_object, materialize);
+  // 4. Raw image payloads (GIF / PNG / JPEG / WebP / DIB from Snipping Tool or editors).
+  auto raw_images = ExtractRawImageDrops(data_object, materialize);
+  if (HasSupportedDropCandidate(raw_images)) return raw_images;
+
+  return unsupported_fallback;
 }
 
 void AllowDragDropWindowMessages(HWND hwnd) {
@@ -632,25 +978,31 @@ void AllowDragDropWindowMessages(HWND hwnd) {
 
 }  // namespace
 
+// Shared drag-and-drop session state across both FLUTTERVIEW and the outer
+// Win32 frame window so dragging across the 36px custom titlebar into the
+// Flutter client surface never emits a spurious onFileDragLeave.
+struct FileDropSession {
+  bool enabled = false;
+  WindowFileDropTarget* active_owner = nullptr;
+  bool drag_has_supported = false;
+  ULONGLONG last_update_tick = 0;
+};
+
 class WindowFileDropTarget final : public IDropTarget {
  public:
   WindowFileDropTarget(
       HWND view_hwnd,
-      flutter::MethodChannel<flutter::EncodableValue>* channel)
-      : view_hwnd_(view_hwnd), channel_(channel) {}
-
-  void SetEnabled(bool enabled) {
-    enabled_ = enabled;
-    if (!enabled_) {
-      drag_active_ = false;
-      drag_has_supported_ = false;
-    }
-  }
+      flutter::MethodChannel<flutter::EncodableValue>* channel,
+      std::shared_ptr<FileDropSession> session)
+      : view_hwnd_(view_hwnd),
+        channel_(channel),
+        session_(std::move(session)) {}
 
   void Detach() {
-    enabled_ = false;
-    drag_active_ = false;
-    drag_has_supported_ = false;
+    if (session_ && session_->active_owner == this) {
+      session_->active_owner = nullptr;
+      session_->drag_has_supported = false;
+    }
     channel_ = nullptr;
     view_hwnd_ = nullptr;
   }
@@ -687,25 +1039,29 @@ class WindowFileDropTarget final : public IDropTarget {
                                       DWORD* effect) override {
     if (!effect) return E_INVALIDARG;
     const DWORD allowed = *effect;
-    if (!enabled_ || !channel_ || !view_hwnd_) {
-      drag_active_ = false;
-      drag_has_supported_ = false;
+    if (!session_ || !session_->enabled || !channel_ || !view_hwnd_) {
+      if (session_) {
+        session_->active_owner = nullptr;
+        session_->drag_has_supported = false;
+      }
       *effect = DROPEFFECT_NONE;
       return S_OK;
     }
     const auto candidates =
         ExtractAllDropCandidates(data_object, /*materialize=*/false);
     if (candidates.empty()) {
-      drag_active_ = false;
-      drag_has_supported_ = false;
+      if (session_->active_owner == this) {
+        session_->active_owner = nullptr;
+        session_->drag_has_supported = false;
+      }
       *effect = DROPEFFECT_NONE;
       return S_OK;
     }
-    drag_active_ = true;
-    drag_has_supported_ = HasSupportedDropCandidate(candidates);
-    *effect =
-        drag_has_supported_ ? ChooseDropEffect(allowed) : DROPEFFECT_NONE;
-    last_update_tick_ = ::GetTickCount64();
+    session_->active_owner = this;
+    session_->drag_has_supported = HasSupportedDropCandidate(candidates);
+    *effect = session_->drag_has_supported ? ChooseDropEffect(allowed)
+                                           : DROPEFFECT_NONE;
+    session_->last_update_tick = ::GetTickCount64();
     NotifyWithPaths("onFileDragEnter", pt, candidates);
     return S_OK;
   }
@@ -715,27 +1071,28 @@ class WindowFileDropTarget final : public IDropTarget {
                                      DWORD* effect) override {
     if (!effect) return E_INVALIDARG;
     const DWORD allowed = *effect;
-    if (!enabled_ || !drag_active_ || !channel_ || !view_hwnd_) {
+    if (!session_ || !session_->enabled || session_->active_owner != this ||
+        !channel_ || !view_hwnd_) {
       *effect = DROPEFFECT_NONE;
       return S_OK;
     }
-    *effect =
-        drag_has_supported_ ? ChooseDropEffect(allowed) : DROPEFFECT_NONE;
+    *effect = session_->drag_has_supported ? ChooseDropEffect(allowed)
+                                           : DROPEFFECT_NONE;
     const ULONGLONG now = ::GetTickCount64();
-    if (now - last_update_tick_ >= 32) {
-      last_update_tick_ = now;
+    if (now - session_->last_update_tick >= 32) {
+      session_->last_update_tick = now;
       NotifyPoint("onFileDragUpdate", pt);
     }
     return S_OK;
   }
 
   HRESULT STDMETHODCALLTYPE DragLeave() override {
-    drag_has_supported_ = false;
-    if (drag_active_ && channel_) {
-      drag_active_ = false;
-      channel_->InvokeMethod("onFileDragLeave", nullptr);
-    } else {
-      drag_active_ = false;
+    if (session_ && session_->active_owner == this) {
+      session_->active_owner = nullptr;
+      session_->drag_has_supported = false;
+      if (channel_) {
+        channel_->InvokeMethod("onFileDragLeave", nullptr);
+      }
     }
     return S_OK;
   }
@@ -746,9 +1103,11 @@ class WindowFileDropTarget final : public IDropTarget {
                                  DWORD* effect) override {
     if (!effect) return E_INVALIDARG;
     const DWORD allowed = *effect;
-    drag_active_ = false;
-    drag_has_supported_ = false;
-    if (!enabled_ || !channel_ || !view_hwnd_) {
+    if (session_) {
+      session_->active_owner = nullptr;
+      session_->drag_has_supported = false;
+    }
+    if (!session_ || !session_->enabled || !channel_ || !view_hwnd_) {
       *effect = DROPEFFECT_NONE;
       return S_OK;
     }
@@ -811,10 +1170,7 @@ class WindowFileDropTarget final : public IDropTarget {
   std::atomic<ULONG> ref_count_{1};
   HWND view_hwnd_ = nullptr;
   flutter::MethodChannel<flutter::EncodableValue>* channel_ = nullptr;
-  bool enabled_ = false;
-  bool drag_active_ = false;
-  bool drag_has_supported_ = false;
-  ULONGLONG last_update_tick_ = 0;
+  std::shared_ptr<FileDropSession> session_;
 };
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -914,11 +1270,15 @@ void FlutterWindow::SetupWindowChannel() {
         } else if (call.method_name() == "setFileDropEnabled") {
           const auto* enabled = std::get_if<bool>(call.arguments());
           const bool active = enabled != nullptr && *enabled;
-          if (drop_target_ != nullptr) {
-            drop_target_->SetEnabled(active);
+          if (drop_session_) {
+            drop_session_->enabled = active;
+            if (!active) {
+              drop_session_->active_owner = nullptr;
+              drop_session_->drag_has_supported = false;
+            }
           }
-          if (frame_drop_target_ != nullptr) {
-            frame_drop_target_->SetEnabled(active);
+          if (wm_dropfiles_fallback_ && GetHandle() != nullptr) {
+            ::DragAcceptFiles(GetHandle(), active ? TRUE : FALSE);
           }
           result->Success();
         } else if (call.method_name() == "openExternalUrl") {
@@ -1187,11 +1547,13 @@ void FlutterWindow::SetupFileDropTarget() {
 
   AllowDragDropWindowMessages(view_hwnd);
   AllowDragDropWindowMessages(frame_hwnd);
+  drop_session_ = std::make_shared<FileDropSession>();
 
   auto register_on = [&](HWND target_hwnd, WindowFileDropTarget*& slot,
                          HWND& hwnd_slot) {
     if (!target_hwnd) return;
-    slot = new WindowFileDropTarget(view_hwnd, window_channel_.get());
+    slot =
+        new WindowFileDropTarget(view_hwnd, window_channel_.get(), drop_session_);
     HRESULT hr = ::RegisterDragDrop(target_hwnd, slot);
     if (hr == DRAGDROP_E_ALREADYREGISTERED) {
       ::RevokeDragDrop(target_hwnd);
@@ -1210,9 +1572,18 @@ void FlutterWindow::SetupFileDropTarget() {
   if (frame_hwnd != nullptr && frame_hwnd != view_hwnd) {
     register_on(frame_hwnd, frame_drop_target_, frame_drop_target_hwnd_);
   }
+
+  // Fallback to classic WM_DROPFILES only if OLE RegisterDragDrop failed on
+  // both HWNDs (never enable both simultaneously on the same HWND).
+  wm_dropfiles_fallback_ =
+      (drop_target_hwnd_ == nullptr && frame_drop_target_hwnd_ == nullptr);
 }
 
 void FlutterWindow::TeardownFileDropTarget() {
+  if (wm_dropfiles_fallback_ && GetHandle() != nullptr) {
+    ::DragAcceptFiles(GetHandle(), FALSE);
+    wm_dropfiles_fallback_ = false;
+  }
   if (frame_drop_target_hwnd_ != nullptr) {
     ::RevokeDragDrop(frame_drop_target_hwnd_);
     frame_drop_target_hwnd_ = nullptr;
@@ -1231,6 +1602,7 @@ void FlutterWindow::TeardownFileDropTarget() {
     drop_target_->Release();
     drop_target_ = nullptr;
   }
+  drop_session_.reset();
 }
 
 void FlutterWindow::SetFullscreen(bool fullscreen) {
@@ -1478,6 +1850,48 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         ::DispatchMessageW(&pending);
       }
       break;
+    case WM_DROPFILES: {
+      HDROP hdrop = reinterpret_cast<HDROP>(wparam);
+      if (wm_dropfiles_fallback_ && drop_session_ && drop_session_->enabled &&
+          window_channel_ && flutter_controller_ &&
+          flutter_controller_->view()) {
+        HWND view_hwnd = flutter_controller_->view()->GetNativeWindow();
+        POINT pt = {};
+        ::DragQueryPoint(hdrop, &pt);
+        ::ClientToScreen(hwnd, &pt);
+        if (view_hwnd) {
+          ::ScreenToClient(view_hwnd, &pt);
+        }
+        UINT dpi = view_hwnd ? ::GetDpiForWindow(view_hwnd) : 96;
+        if (dpi == 0) dpi = 96;
+        const double scale = static_cast<double>(dpi) / 96.0;
+        const UINT count = ::DragQueryFileW(hdrop, 0xFFFFFFFF, nullptr, 0);
+        flutter::EncodableList encoded_paths;
+        encoded_paths.reserve(count);
+        for (UINT i = 0; i < count; ++i) {
+          const UINT len = ::DragQueryFileW(hdrop, i, nullptr, 0);
+          if (len == 0) continue;
+          std::wstring buf(static_cast<size_t>(len), L'\0');
+          if (::DragQueryFileW(hdrop, i, buf.data(), len + 1) > 0) {
+            encoded_paths.push_back(flutter::EncodableValue(WideToUtf8(buf)));
+          }
+        }
+        if (!encoded_paths.empty()) {
+          flutter::EncodableMap args;
+          args[flutter::EncodableValue("x")] =
+              flutter::EncodableValue(static_cast<double>(pt.x) / scale);
+          args[flutter::EncodableValue("y")] =
+              flutter::EncodableValue(static_cast<double>(pt.y) / scale);
+          args[flutter::EncodableValue("paths")] =
+              flutter::EncodableValue(std::move(encoded_paths));
+          window_channel_->InvokeMethod(
+              "onFileDrop",
+              std::make_unique<flutter::EncodableValue>(std::move(args)));
+        }
+      }
+      ::DragFinish(hdrop);
+      return 0;
+    }
     case WM_FONTCHANGE:
       if (flutter_controller_ && flutter_controller_->engine()) {
         flutter_controller_->engine()->ReloadSystemFonts();

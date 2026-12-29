@@ -94,7 +94,10 @@ final class _ProfileAvatarState extends State<ProfileAvatar> {
       _localFileExists = false;
       return;
     }
-    final file = File(clean);
+    final parsed = Uri.tryParse(clean);
+    final file = parsed != null && parsed.isScheme('file')
+        ? File.fromUri(parsed)
+        : File(clean);
     _localFile = file;
     // Evaluated once per source change (never on every build() repaint).
     _localFileExists = file.existsSync();

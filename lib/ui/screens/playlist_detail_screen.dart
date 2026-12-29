@@ -7,17 +7,20 @@ library;
 import 'package:ytmusic_client/ui/widgets/motion/notice_stack.dart';
 import 'package:ytmusic_client/ui/widgets/motion/remove_gesture.dart';
 
+import 'dart:async';
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:ytmusic_client/ui/widgets/motion/feed_entrance.dart';
 import 'package:ytmusic_client/state/app_state.dart';
 import 'package:ytmusic_client/state/models/models.dart';
+import 'package:ytmusic_client/state/playlist_cover_store.dart';
 import 'package:ytmusic_client/ui/i18n/app_strings.dart';
 import 'package:ytmusic_client/ui/theme/app_theme.dart';
 import 'package:ytmusic_client/ui/theme/sona_icons.dart';
 import 'package:ytmusic_client/ui/theme/formatters.dart';
 import 'package:ytmusic_client/ui/widgets/beat_indicator.dart';
+import 'package:ytmusic_client/ui/widgets/file_drop_zone.dart';
 import 'package:ytmusic_client/ui/widgets/motion/tactile_reorder_list.dart';
 import 'package:ytmusic_client/ui/widgets/playlist_editor.dart';
 import 'package:ytmusic_client/ui/widgets/download_progress.dart';
@@ -25,7 +28,7 @@ import 'package:ytmusic_client/ui/widgets/track_actions.dart';
 import 'package:ytmusic_client/ui/widgets/track_artwork.dart';
 import 'package:ytmusic_client/ui/widgets/track_tile.dart';
 
-final class PlaylistDetailScreen extends StatelessWidget {
+final class PlaylistDetailScreen extends StatefulWidget {
   const PlaylistDetailScreen({
     super.key,
     required this.appState,
@@ -38,7 +41,85 @@ final class PlaylistDetailScreen extends StatelessWidget {
   final String filterQuery;
 
   @override
+  State<PlaylistDetailScreen> createState() => _PlaylistDetailScreenState();
+}
+
+final class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
+  String? _busyAction;
+  String? _busyPlaylistId;
+
+  Future<void> _runFullPlaylistAction(
+    LibraryPlaylist playlist,
+    String action,
+    FutureOr<void> Function(List<Track> fullTracks) onReady,
+  ) async {
+    if (_busyAction != null && _busyPlaylistId == playlist.playlistId) return;
+    final lib = widget.appState.library;
+    if (!lib.activePlaylistHasMore && !lib.activePlaylistLoading) {
+      final current = lib.activePlaylistTracks;
+      if (current.isEmpty) return;
+      await onReady(current);
+      return;
+    }
+
+    setState(() {
+      _busyAction = action;
+      _busyPlaylistId = playlist.playlistId;
+    });
+    try {
+      final fullTracks = await lib.ensureActivePlaylistFullyLoaded(
+        expectedPlaylistId: playlist.playlistId,
+      );
+      if (!mounted || fullTracks.isEmpty) return;
+      await onReady(fullTracks);
+    } finally {
+      if (mounted &&
+          _busyAction == action &&
+          _busyPlaylistId == playlist.playlistId) {
+        setState(() {
+          _busyAction = null;
+          _busyPlaylistId = null;
+        });
+      }
+    }
+  }
+
+  void _playFromTrackIndex(
+    LibraryPlaylist playlist,
+    List<Track> allTracks,
+    int startIndex,
+  ) {
+    if (startIndex < 0 || startIndex >= allTracks.length) return;
+    final clickedTrack = allTracks[startIndex];
+    final initialCount = allTracks.length;
+    final rotated = [...allTracks.sublist(startIndex)];
+    final lib = widget.appState.library;
+    final hadMore = lib.activePlaylistHasMore;
+
+    unawaited(
+      widget.appState.queue
+          .loadTracks(rotated, origin: QueueOrigin.home, autoPlay: true)
+          .then((_) async {
+            if (!hadMore || !mounted) return;
+            final fullTracks = await lib.ensureActivePlaylistFullyLoaded(
+              expectedPlaylistId: playlist.playlistId,
+            );
+            if (!mounted || fullTracks.length <= initialCount) return;
+            await widget.appState.queue.appendPlaylistTailTracks(
+              fullTracks.sublist(initialCount),
+              expectedActiveVideoId: clickedTrack.videoId,
+              origin: QueueOrigin.home,
+            );
+          }),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final appState = widget.appState;
+    final strings = widget.strings;
+    final filterQuery = widget.filterQuery;
+
     return AnimatedBuilder(
       animation: Listenable.merge([
         appState.library,
@@ -77,6 +158,8 @@ final class PlaylistDetailScreen extends StatelessWidget {
                         t.artistLabel.toLowerCase().contains(query),
                   )
                   .toList();
+        final actionBusyHere =
+            _busyAction != null && _busyPlaylistId == playlist.playlistId;
 
         final displayTitle = playlist.isLikedMusic
             ? strings.likedMusicTitle
@@ -100,6 +183,7 @@ final class PlaylistDetailScreen extends StatelessWidget {
               lib.activePlaylistError == null &&
               tracks.isNotEmpty)
             if (playlist.canManage &&
+                !lib.activePlaylistHasMore &&
                 query.isEmpty &&
                 tracks.length > 1 &&
                 tracks.every(
@@ -162,16 +246,7 @@ final class PlaylistDetailScreen extends StatelessWidget {
                         track: track,
                         fromPlaylist: playlist,
                       ),
-                      onTap: () {
-                        final rotated = [
-                          ...allTracks.sublist(allTracks.indexOf(track)),
-                        ];
-                        appState.queue.loadTracks(
-                          rotated,
-                          origin: QueueOrigin.home,
-                          autoPlay: true,
-                        );
-                      },
+                      onTap: () => _playFromTrackIndex(playlist, allTracks, i),
                     ),
                   );
                 },
@@ -182,7 +257,9 @@ final class PlaylistDetailScreen extends StatelessWidget {
                 itemBuilder: (context, i) {
                   final track = tracks[i];
                   return RemoveGesture(
-                    key: ObjectKey(track),
+                    key: ValueKey(
+                      'yt-row-${track.setVideoId ?? '${track.videoId}_$i'}',
+                    ),
                     enabled:
                         playlist.isLikedMusic ||
                         (playlist.canManage && track.setVideoId != null),
@@ -223,391 +300,601 @@ final class PlaylistDetailScreen extends StatelessWidget {
                         fromPlaylist: playlist,
                       ),
                       onTap: () {
-                        final rotated = [
-                          ...allTracks.sublist(allTracks.indexOf(track)),
-                        ];
-                        appState.queue.loadTracks(
-                          rotated,
-                          origin: QueueOrigin.home,
-                          autoPlay: true,
-                        );
+                        final idx = query.isEmpty
+                            ? i
+                            : allTracks.indexOf(track);
+                        _playFromTrackIndex(playlist, allTracks, idx);
                       },
                     ),
                   );
                 },
               ),
+          if (!lib.activePlaylistLoading &&
+              lib.activePlaylistError == null &&
+              (lib.activePlaylistLoadingMore || lib.activePlaylistHasMore))
+            SliverToBoxAdapter(
+              key: const ValueKey('yt-playlist-loading-more'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 20),
+                child: Center(
+                  child: lib.activePlaylistLoadingMore
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            BeatIndicator.compact(
+                              size: 16,
+                              color: palette.accent,
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              strings.loading,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: AppColors.textMuted,
+                              ),
+                            ),
+                          ],
+                        )
+                      : OutlinedButton(
+                          onPressed: () =>
+                              unawaited(lib.loadMoreActivePlaylistTracks()),
+                          child: Text(strings.retry),
+                        ),
+                ),
+              ),
+            ),
         ];
 
         return ScrollConfiguration(
           behavior: const NoMouseDragScrollBehavior(),
-          child: FeedEntrance(
-            padding: EdgeInsets.fromLTRB(horizontalPad, 8, horizontalPad, 40),
-            trailingSlivers: trackSlivers,
-            children: [
-              // Hero Header
-              Wrap(
-                spacing: 20,
-                runSpacing: 16,
-                crossAxisAlignment: WrapCrossAlignment.end,
-                children: [
-                  TrackArtwork(
-                    url: heroThumb,
-                    size: isCompact ? 120 : 164,
-                    borderRadius: 10,
-                    keepPreviousOnChange: true,
-                  ),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 520),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (displaySubtitle.isNotEmpty)
-                          Text(
-                            displaySubtitle,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              color: AppColors.textMuted,
-                            ),
-                          ),
-                        const SizedBox(height: 6),
-                        Text(
-                          displayTitle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: isCompact ? 24 : 30,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -0.8,
-                            color: AppColors.textPrimary,
-                          ),
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (lib.activePlaylistHasMore &&
+                  !lib.activePlaylistLoadingMore &&
+                  notification.metrics.pixels >=
+                      notification.metrics.maxScrollExtent - 320) {
+                unawaited(lib.loadMoreActivePlaylistTracks());
+              }
+              return false;
+            },
+            child: FeedEntrance(
+              padding: EdgeInsets.fromLTRB(horizontalPad, 8, horizontalPad, 40),
+              trailingSlivers: trackSlivers,
+              children: [
+                // Hero Header
+                Wrap(
+                  spacing: 20,
+                  runSpacing: 16,
+                  crossAxisAlignment: WrapCrossAlignment.end,
+                  children: [
+                    if (playlist.canManage && !playlist.isLikedMusic)
+                      FileDropZone(
+                        key: Key(
+                          'playlist-detail-cover-drop-zone-${playlist.playlistId}',
                         ),
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
+                        onFileDropped: (dropped) => unawaited(() async {
+                          try {
+                            final file = await resolveDroppedImageToLocalFile(
+                              dropped,
+                            );
+                            if (!context.mounted) return;
+                            final saved = await saveLocalCover(
+                              context,
+                              appState,
+                              strings,
+                              playlist.playlistId,
+                              file.uri.toString(),
+                            );
+                            if (saved && context.mounted) {
+                              AppToastHost.show(
+                                context,
+                                message: strings.writeSuccess,
+                              );
+                            }
+                          } on FormatException {
+                            if (context.mounted) {
+                              AppToastHost.show(
+                                context,
+                                message: strings.unsupportedCoverFormat,
+                              );
+                            }
+                          } catch (_) {
+                            if (context.mounted) {
+                              AppToastHost.show(
+                                context,
+                                message: strings.coverSaveFailed,
+                              );
+                            }
+                          }
+                        }()),
+                        onUnsupportedFile: () {
+                          if (context.mounted) {
+                            AppToastHost.show(
+                              context,
+                              message: strings.unsupportedCoverFormat,
+                            );
+                          }
+                        },
+                        builder: (_, isDragHovering) {
+                          final artSize = isCompact ? 120.0 : 164.0;
+                          return AnimatedContainer(
+                            key: Key(
+                              'playlist-detail-cover-surface-${playlist.playlistId}',
+                            ),
+                            duration: const Duration(milliseconds: 160),
+                            curve: Curves.easeOutCubic,
+                            padding: EdgeInsets.all(isDragHovering ? 3 : 0),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(13),
+                              border: isDragHovering
+                                  ? Border.all(
+                                      color: palette.accent.withValues(
+                                        alpha: 0.9,
+                                      ),
+                                      width: 2,
+                                    )
+                                  : null,
+                            ),
+                            child: SizedBox(
+                              width: artSize,
+                              height: artSize,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  TrackArtwork(
+                                    url: heroThumb,
+                                    size: artSize,
+                                    borderRadius: 10,
+                                    keepPreviousOnChange: true,
+                                  ),
+                                  if (isDragHovering)
+                                    DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.65,
+                                        ),
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Center(
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(10),
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                SonaIcons.image,
+                                                size: 24,
+                                                color: palette.accent,
+                                              ),
+                                              const SizedBox(height: 6),
+                                              Text(
+                                                strings.dropCoverHint,
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: palette.accent,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      )
+                    else
+                      TrackArtwork(
+                        url: heroThumb,
+                        size: isCompact ? 120 : 164,
+                        borderRadius: 10,
+                        keepPreviousOnChange: true,
+                      ),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 520),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (displaySubtitle.isNotEmpty)
                             Text(
-                              strings.trackCountLabel(allTracks.length),
+                              displaySubtitle,
                               style: const TextStyle(
                                 fontSize: 13,
                                 color: AppColors.textMuted,
                               ),
                             ),
-                            if (allTracks.isNotEmpty &&
-                                allTracks.every(
-                                  (t) => appState.downloads.isDownloaded(
-                                    t.videoId,
-                                  ),
-                                )) ...[
-                              const SizedBox(width: 6),
-                              Tooltip(
-                                message: strings.tooltipDownloaded,
-                                child: Icon(
-                                  SonaIcons.downloaded,
-                                  key: Key(
-                                    'playlist_detail_downloaded_${playlist.playlistId}',
-                                  ),
-                                  size: 15,
-                                  color: AppColors.statusGreen,
+                          const SizedBox(height: 6),
+                          Text(
+                            displayTitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: isCompact ? 24 : 30,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.8,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                strings.trackCountLabel(allTracks.length),
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: AppColors.textMuted,
                                 ),
                               ),
-                            ],
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 8,
-                          children: [
-                            InkWell(
-                              onTap: allTracks.isEmpty
-                                  ? null
-                                  : () => appState.queue.loadTracks(
-                                      allTracks,
-                                      origin: QueueOrigin.home,
-                                      autoPlay: true,
+                              if (!lib.activePlaylistHasMore &&
+                                  allTracks.isNotEmpty &&
+                                  allTracks.every(
+                                    (t) => appState.downloads.isDownloaded(
+                                      t.videoId,
                                     ),
-                              borderRadius: BorderRadius.circular(999),
-                              child: Opacity(
-                                opacity: allTracks.isEmpty ? 0.45 : 1.0,
-                                child: Container(
-                                  height: 36,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.textPrimary,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        SonaIcons.play,
-                                        size: 18,
-                                        color: AppColors.bg,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        strings.playAll,
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: AppColors.bg,
-                                        ),
-                                      ),
-                                    ],
+                                  )) ...[
+                                const SizedBox(width: 6),
+                                Tooltip(
+                                  message: strings.tooltipDownloaded,
+                                  child: Icon(
+                                    SonaIcons.downloaded,
+                                    key: Key(
+                                      'playlist_detail_downloaded_${playlist.playlistId}',
+                                    ),
+                                    size: 15,
+                                    color: AppColors.statusGreen,
                                   ),
                                 ),
-                              ),
-                            ),
-                            InkWell(
-                              onTap: allTracks.isEmpty
-                                  ? null
-                                  : () {
-                                      final shuffled = List<Track>.from(
-                                        allTracks,
-                                      )..shuffle(Random());
-                                      appState.queue.loadTracks(
-                                        shuffled,
-                                        origin: QueueOrigin.home,
-                                        autoPlay: true,
-                                      );
-                                    },
-                              borderRadius: BorderRadius.circular(999),
-                              child: Opacity(
-                                opacity: allTracks.isEmpty ? 0.45 : 1.0,
-                                child: Container(
-                                  height: 36,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF24242B),
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(color: AppColors.border),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        SonaIcons.shuffle,
-                                        size: 16,
-                                        color: AppColors.textPrimary,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        strings.shufflePlay,
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: AppColors.textPrimary,
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 16),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 8,
+                            children: [
+                              InkWell(
+                                onTap: allTracks.isEmpty || actionBusyHere
+                                    ? null
+                                    : () => unawaited(
+                                        _runFullPlaylistAction(
+                                          playlist,
+                                          'play',
+                                          (fullTracks) =>
+                                              appState.queue.loadTracks(
+                                                fullTracks,
+                                                origin: QueueOrigin.home,
+                                                autoPlay: true,
+                                              ),
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                            InkWell(
-                              key: const ValueKey('yt-download-all'),
-                              onTap: allTracks.isEmpty
-                                  ? null
-                                  : () {
-                                      final queued = appState.downloads
-                                          .downloadTracks(allTracks);
-                                      AppToastHost.show(
-                                        context,
-                                        message: queued
-                                            ? strings.downloadQueued
-                                            : strings.writeFailure,
-                                      );
-                                    },
-                              borderRadius: BorderRadius.circular(999),
-                              child: Opacity(
-                                opacity: allTracks.isEmpty ? 0.45 : 1.0,
-                                child: Container(
-                                  height: 36,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF24242B),
-                                    borderRadius: BorderRadius.circular(999),
-                                    border: Border.all(color: AppColors.border),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        SonaIcons.download,
-                                        size: 16,
-                                        color: AppColors.textPrimary,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        strings.downloadAll,
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: AppColors.textPrimary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                            if (playlist.canManage)
-                              for (final delete in [false, true])
-                                TextButton(
-                                  key: ValueKey(
-                                    delete
-                                        ? 'yt-delete-playlist'
-                                        : 'yt-edit-playlist',
-                                  ),
-                                  onPressed:
-                                      lib.writingPlaylist(playlist.playlistId)
-                                      ? null
-                                      : () => managePlaylist(
-                                          context,
-                                          appState,
-                                          strings,
-                                          delete: delete,
-                                          yt: playlist,
-                                        ),
-                                  child: Text(
-                                    delete
-                                        ? strings.deletePlaylist
-                                        : strings.editPlaylist,
-                                    style: delete
-                                        ? const TextStyle(
-                                            color: AppColors.danger,
+                                borderRadius: BorderRadius.circular(999),
+                                child: Opacity(
+                                  opacity: allTracks.isEmpty ? 0.45 : 1.0,
+                                  child: Container(
+                                    height: 36,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.textPrimary,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (actionBusyHere &&
+                                            _busyAction == 'play')
+                                          const BeatIndicator.compact(
+                                            size: 14,
+                                            color: AppColors.bg,
                                           )
-                                        : null,
+                                        else
+                                          const Icon(
+                                            SonaIcons.play,
+                                            size: 18,
+                                            color: AppColors.bg,
+                                          ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          strings.playAll,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.bg,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                            if (!playlist.isLikedMusic)
-                              Builder(
-                                builder: (context) {
-                                  final isPinned = lib.isUserPinnedToSidebar(
-                                    playlist.browseId,
-                                  );
-                                  return InkWell(
-                                    onTap: () =>
-                                        lib.togglePinSidebarPlaylist(playlist),
-                                    borderRadius: BorderRadius.circular(999),
-                                    child: Container(
-                                      height: 36,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: isPinned
-                                            ? palette.accent.withValues(
-                                                alpha: 0.16,
-                                              )
-                                            : const Color(0xFF24242B),
-                                        borderRadius: BorderRadius.circular(
-                                          999,
+                              ),
+                              InkWell(
+                                onTap: allTracks.isEmpty || actionBusyHere
+                                    ? null
+                                    : () => unawaited(
+                                        _runFullPlaylistAction(
+                                          playlist,
+                                          'shuffle',
+                                          (fullTracks) async {
+                                            final shuffled = List<Track>.from(
+                                              fullTracks,
+                                            )..shuffle(Random());
+                                            await appState.queue.loadTracks(
+                                              shuffled,
+                                              origin: QueueOrigin.home,
+                                              autoPlay: true,
+                                            );
+                                          },
                                         ),
-                                        border: Border.all(
+                                      ),
+                                borderRadius: BorderRadius.circular(999),
+                                child: Opacity(
+                                  opacity: allTracks.isEmpty ? 0.45 : 1.0,
+                                  child: Container(
+                                    height: 36,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF24242B),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: AppColors.border,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (actionBusyHere &&
+                                            _busyAction == 'shuffle')
+                                          const BeatIndicator.compact(
+                                            size: 14,
+                                            color: AppColors.textPrimary,
+                                          )
+                                        else
+                                          const Icon(
+                                            SonaIcons.shuffle,
+                                            size: 16,
+                                            color: AppColors.textPrimary,
+                                          ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          strings.shufflePlay,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.textPrimary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              InkWell(
+                                key: const ValueKey('yt-download-all'),
+                                onTap: allTracks.isEmpty || actionBusyHere
+                                    ? null
+                                    : () => unawaited(
+                                        _runFullPlaylistAction(
+                                          playlist,
+                                          'download',
+                                          (fullTracks) {
+                                            final queued = appState.downloads
+                                                .downloadTracks(fullTracks);
+                                            if (!mounted) return;
+                                            AppToastHost.show(
+                                              this.context,
+                                              message: queued
+                                                  ? strings.downloadQueued
+                                                  : strings.writeFailure,
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                borderRadius: BorderRadius.circular(999),
+                                child: Opacity(
+                                  opacity: allTracks.isEmpty ? 0.45 : 1.0,
+                                  child: Container(
+                                    height: 36,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF24242B),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: AppColors.border,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (actionBusyHere &&
+                                            _busyAction == 'download')
+                                          const BeatIndicator.compact(
+                                            size: 14,
+                                            color: AppColors.textPrimary,
+                                          )
+                                        else
+                                          const Icon(
+                                            SonaIcons.download,
+                                            size: 16,
+                                            color: AppColors.textPrimary,
+                                          ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          strings.downloadAll,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.textPrimary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (playlist.canManage)
+                                for (final delete in [false, true])
+                                  TextButton(
+                                    key: ValueKey(
+                                      delete
+                                          ? 'yt-delete-playlist'
+                                          : 'yt-edit-playlist',
+                                    ),
+                                    onPressed:
+                                        lib.writingPlaylist(playlist.playlistId)
+                                        ? null
+                                        : () => managePlaylist(
+                                            context,
+                                            appState,
+                                            strings,
+                                            delete: delete,
+                                            yt: playlist,
+                                          ),
+                                    child: Text(
+                                      delete
+                                          ? strings.deletePlaylist
+                                          : strings.editPlaylist,
+                                      style: delete
+                                          ? const TextStyle(
+                                              color: AppColors.danger,
+                                            )
+                                          : null,
+                                    ),
+                                  ),
+                              if (!playlist.isLikedMusic)
+                                Builder(
+                                  builder: (context) {
+                                    final isPinned = lib.isUserPinnedToSidebar(
+                                      playlist.browseId,
+                                    );
+                                    return InkWell(
+                                      onTap: () => lib.togglePinSidebarPlaylist(
+                                        playlist,
+                                      ),
+                                      borderRadius: BorderRadius.circular(999),
+                                      child: Container(
+                                        height: 36,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                        ),
+                                        decoration: BoxDecoration(
                                           color: isPinned
                                               ? palette.accent.withValues(
-                                                  alpha: 0.45,
+                                                  alpha: 0.16,
                                                 )
-                                              : AppColors.border,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            isPinned
-                                                ? SonaIcons.pinActive
-                                                : SonaIcons.pin,
-                                            size: 16,
-                                            color: isPinned
-                                                ? palette.accent
-                                                : AppColors.textPrimary,
+                                              : const Color(0xFF24242B),
+                                          borderRadius: BorderRadius.circular(
+                                            999,
                                           ),
-                                          const SizedBox(width: 6),
-                                          Text(
-                                            isPinned
-                                                ? strings.actionUnpinFromSidebar
-                                                : strings.actionPinToSidebar,
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w600,
+                                          border: Border.all(
+                                            color: isPinned
+                                                ? palette.accent.withValues(
+                                                    alpha: 0.45,
+                                                  )
+                                                : AppColors.border,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              isPinned
+                                                  ? SonaIcons.pinActive
+                                                  : SonaIcons.pin,
+                                              size: 16,
                                               color: isPinned
                                                   ? palette.accent
                                                   : AppColors.textPrimary,
                                             ),
-                                          ),
-                                        ],
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              isPinned
+                                                  ? strings
+                                                        .actionUnpinFromSidebar
+                                                  : strings.actionPinToSidebar,
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w600,
+                                                color: isPinned
+                                                    ? palette.accent
+                                                    : AppColors.textPrimary,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                  );
-                                },
-                              ),
-                          ],
+                                    );
+                                  },
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                DownloadProgress(
+                  downloads: appState.downloads,
+                  strings: strings,
+                  accent: palette.accent,
+                ),
+                const SizedBox(height: 8),
+                const Divider(height: 1, color: AppColors.border),
+                const SizedBox(height: 12),
+
+                if (lib.activePlaylistLoading)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 40),
+                    child: Center(
+                      child: BeatIndicator(
+                        color: palette.accent,
+                        label: strings.loading,
+                        showTimer: true,
+                      ),
+                    ),
+                  )
+                else if (lib.activePlaylistError != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 32),
+                    child: Column(
+                      children: [
+                        Text(
+                          lib.activePlaylistError!.userMessage,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: AppColors.textMuted),
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton(
+                          onPressed: () => lib.openPlaylist(playlist),
+                          child: Text(strings.retry),
                         ),
                       ],
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              DownloadProgress(
-                downloads: appState.downloads,
-                strings: strings,
-                accent: palette.accent,
-              ),
-              const SizedBox(height: 8),
-              const Divider(height: 1, color: AppColors.border),
-              const SizedBox(height: 12),
-
-              if (lib.activePlaylistLoading)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 40),
-                  child: Center(
-                    child: BeatIndicator(
-                      color: palette.accent,
-                      label: strings.loading,
-                      showTimer: true,
-                    ),
-                  ),
-                )
-              else if (lib.activePlaylistError != null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 32),
-                  child: Column(
-                    children: [
-                      Text(
-                        lib.activePlaylistError!.userMessage,
-                        textAlign: TextAlign.center,
+                  )
+                else if (tracks.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 36),
+                    child: Center(
+                      child: Text(
+                        query.isNotEmpty
+                            ? strings.filterNoMatches(filterQuery.trim())
+                            : strings.playlistEmpty,
                         style: const TextStyle(color: AppColors.textMuted),
                       ),
-                      const SizedBox(height: 12),
-                      OutlinedButton(
-                        onPressed: () => lib.openPlaylist(playlist),
-                        child: Text(strings.retry),
-                      ),
-                    ],
-                  ),
-                )
-              else if (tracks.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 36),
-                  child: Center(
-                    child: Text(
-                      query.isNotEmpty
-                          ? strings.filterNoMatches(filterQuery.trim())
-                          : strings.playlistEmpty,
-                      style: const TextStyle(color: AppColors.textMuted),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         );
       },

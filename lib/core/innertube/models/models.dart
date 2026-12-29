@@ -848,11 +848,13 @@ final class RadioMoodChip {
   int get hashCode => Object.hash(label, playlistId, params, isSelected);
 }
 
-/// Page returned by `RadioAdapter` (`next` `RDAMVM<videoId>`, `params: wAEB`).
+/// Page returned by `RadioAdapter` (`next` `RDAMVM<videoId>`, `params: wAEB`)
+/// or playlist `browse` (`VL...`) pagination.
 final class RadioPage {
   const RadioPage({
     required this.tracks,
     this.continuation,
+    this.continuationUsesNext = false,
     this.playlistDescription,
     this.playlistPrivacy,
     this.isEditablePlaylist,
@@ -863,6 +865,7 @@ final class RadioPage {
 
   final List<Track> tracks;
   final String? continuation;
+  final bool continuationUsesNext;
   final String? playlistDescription;
   final String? playlistPrivacy;
   final bool? isEditablePlaylist;
@@ -875,6 +878,7 @@ final class RadioPage {
       other is RadioPage &&
       _listEquals(other.tracks, tracks) &&
       other.continuation == continuation &&
+      other.continuationUsesNext == continuationUsesNext &&
       other.playlistDescription == playlistDescription &&
       other.playlistPrivacy == playlistPrivacy &&
       other.isEditablePlaylist == isEditablePlaylist &&
@@ -886,6 +890,7 @@ final class RadioPage {
   int get hashCode => Object.hash(
     Object.hashAll(tracks),
     continuation,
+    continuationUsesNext,
     playlistDescription,
     playlistPrivacy,
     isEditablePlaylist,

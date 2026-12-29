@@ -135,8 +135,7 @@ final class SettingsState extends ChangeNotifier {
   static const int fixedQueueNoticeMs = 2500;
   bool _reducedMotion = defaultReducedMotion;
   PlayerBarLayout _playerBarLayout = PlayerBarLayout.youtubeMusic;
-  SidebarPlaylistLayout _sidebarPlaylistLayout =
-      SidebarPlaylistLayout.youtubeMusic;
+  SidebarPlaylistLayout _sidebarPlaylistLayout = SidebarPlaylistLayout.artwork;
 
   static const _deviceFlags = {
     'hasSeenAccountOnboarding',
@@ -538,9 +537,9 @@ final class SettingsState extends ChangeNotifier {
   bool get isCenteredPlayerBarLayout =>
       _playerBarLayout == PlayerBarLayout.centered;
 
-  SidebarPlaylistLayout get sidebarPlaylistLayout => _sidebarPlaylistLayout;
-  bool get showSidebarPlaylistArtwork =>
-      _sidebarPlaylistLayout == SidebarPlaylistLayout.artwork;
+  SidebarPlaylistLayout get sidebarPlaylistLayout =>
+      SidebarPlaylistLayout.artwork;
+  bool get showSidebarPlaylistArtwork => true;
 
   /// Performance / Reduced Motion mode: simplifies spring animations and disables live GPU backdrop.
   bool get reducedMotion => _reducedMotion;
@@ -725,7 +724,7 @@ final class SettingsState extends ChangeNotifier {
     'localAutoplay': true,
     'heatwaveEnabled': defaultResonanceEnabled,
     'playerBarLayout': PlayerBarLayout.youtubeMusic.storageValue,
-    'sidebarPlaylistLayout': SidebarPlaylistLayout.youtubeMusic.storageValue,
+    'sidebarPlaylistLayout': SidebarPlaylistLayout.artwork.storageValue,
     'reducedMotion': defaultReducedMotion,
     'performanceMode': false,
     'pauseAnimationsWhenUnfocused': true,
@@ -772,11 +771,8 @@ final class SettingsState extends ChangeNotifier {
     _playerBarLayout = PlayerBarLayout.fromStorage(
       _records['${prefix}playerBarLayout'] ?? defaults['playerBarLayout'],
     );
-    _sidebarPlaylistLayout = SidebarPlaylistLayout.fromStorage(
-      _records['${prefix}sidebarPlaylistLayout'] ??
-          _records['${prefix}playlistArtworkLayout'] ??
-          defaults['sidebarPlaylistLayout'],
-    );
+    // Sidebar playlists always display cover art layout.
+    _sidebarPlaylistLayout = SidebarPlaylistLayout.artwork;
     _reducedMotion = value<bool>('reducedMotion');
     _performanceMode = value<bool>('performanceMode') || _reducedMotion;
     _pauseAnimationsWhenUnfocused = value<bool>('pauseAnimationsWhenUnfocused');
@@ -1461,14 +1457,9 @@ final class SettingsState extends ChangeNotifier {
   Future<CommandResult> setSidebarPlaylistLayout(
     SidebarPlaylistLayout layout,
   ) async {
-    if (_sidebarPlaylistLayout == layout) {
-      return CommandSuccess<SidebarPlaylistLayout>(_sidebarPlaylistLayout);
-    }
-    _sidebarPlaylistLayout = layout;
-    notifyListeners();
-    return _saveAppearance({
-      'sidebarPlaylistLayout': layout.storageValue,
-    }, layout);
+    // Cover art layout is permanently active for sidebar playlists.
+    _sidebarPlaylistLayout = SidebarPlaylistLayout.artwork;
+    return CommandSuccess<SidebarPlaylistLayout>(_sidebarPlaylistLayout);
   }
 
   Future<CommandResult> setResonanceEnabled(bool enabled) async {

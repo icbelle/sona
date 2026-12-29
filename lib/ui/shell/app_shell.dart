@@ -119,6 +119,8 @@ final class AppShell extends StatefulWidget {
 final class _AppShellState extends State<AppShell>
     with TickerProviderStateMixin {
   static const double _desktopBreakpoint = 900.0;
+  static const double _sidebarAutoCollapseBreakpoint = 1000.0;
+  static const double _compactRailBreakpoint = 560.0;
   static const MethodChannel _windowChannel = MethodChannel(
     'ytmusic_client/window',
   );
@@ -135,6 +137,7 @@ final class _AppShellState extends State<AppShell>
 
   final _accountLink = LayerLink(), _performanceLink = LayerLink();
   bool _sidebarExpanded = true;
+  bool _sidebarNarrowExpanded = false;
   bool _queueDrawerOpen = true;
   bool _nowPlayingOpen = false;
   bool _nowPlayingMounted = false;
@@ -254,6 +257,12 @@ final class _AppShellState extends State<AppShell>
   final AppToastController _toastController = AppToastController();
   final LayerLink _searchLayerLink = LayerLink();
   final GlobalKey _searchFieldKey = GlobalKey();
+  final GlobalKey _desktopWorkspaceKey = GlobalKey(
+    debugLabel: 'desktop-workspace',
+  );
+  final GlobalKey _compactWorkspaceKey = GlobalKey(
+    debugLabel: 'compact-workspace',
+  );
   bool _suggestionsVisible = false;
   bool _looksLikeLink(String raw) => widget.appState.links.looksLikeLink(raw);
 
@@ -1453,6 +1462,12 @@ final class _AppShellState extends State<AppShell>
                                   palette,
                                   width,
                                 )
+                              : width >= _compactRailBreakpoint
+                              ? _buildCompactRailShell(
+                                  context,
+                                  strings,
+                                  palette,
+                                )
                               : _buildMobileShell(context, strings, palette),
                         ),
                       ),
@@ -1519,10 +1534,12 @@ final class _AppShellState extends State<AppShell>
   Widget _buildDesktopWorkspaceBackdrop({
     required BuildContext context,
     required AppPaletteColors palette,
+    required GlobalKey workspaceKey,
     required Widget child,
   }) {
+    final keyedChild = KeyedSubtree(key: workspaceKey, child: child);
     if (SharedShoreScope.isOuterShoreActive(context)) {
-      return child;
+      return keyedChild;
     }
 
     final app = widget.appState;
@@ -1531,43 +1548,40 @@ final class _AppShellState extends State<AppShell>
         app.settings.reducedMotion || MediaQuery.disableAnimationsOf(context);
     final isHome = _activeTab == _NavTab.home;
 
-    // Lightweight static dynamic-theme ambient wash used when Shore is off,
-    // reduced motion is active, or on non-Home tabs so the transparent right
-    // sidebar and frameless Lyrics preview still float over Sona's live theme.
-    Widget ambientGradient(Widget content) => Stack(
+    final ambientColors = [
+      Color.alphaBlend(
+        palette.accent.withValues(alpha: 0.16),
+        palette.darkSurface,
+      ),
+      Color.alphaBlend(
+        palette.dominant.withValues(alpha: 0.20),
+        AppColors.panelDeep,
+      ),
+      AppColors.bg,
+    ];
+
+    // Lightweight smoothly-interpolated dynamic-theme ambient wash used when
+    // Shore is off, reduced motion is active, or on non-Home tabs so the
+    // transparent right sidebar and frameless Lyrics preview float over Sona's
+    // live theme with smooth color transitions and 0 idle FPS.
+    Widget ambientGradient(Widget content) => AnimatedAmbientGradient(
       key: const ValueKey('desktop-ambient-backdrop'),
-      fit: StackFit.expand,
-      children: [
-        RepaintBoundary(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: RadialGradient(
-                center: const Alignment(0.55, 0.35),
-                radius: 1.35,
-                colors: [
-                  Color.alphaBlend(
-                    palette.accent.withValues(alpha: 0.16),
-                    palette.darkSurface,
-                  ),
-                  Color.alphaBlend(
-                    palette.dominant.withValues(alpha: 0.20),
-                    AppColors.panelDeep,
-                  ),
-                  AppColors.bg,
-                ],
-              ),
-            ),
-          ),
-        ),
-        content,
-      ],
+      center: const Alignment(0.55, 0.35),
+      radius: 1.35,
+      reducedMotion: reducedMotion,
+      colors: ambientColors,
+      child: content,
     );
 
     if (isHome) {
       if (app.settings.performanceMode) {
         return SharedShoreScope(
           outerShoreActive: true,
-          child: PerformanceBackdrop(palette: palette, child: child),
+          child: PerformanceBackdrop(
+            palette: palette,
+            reducedMotion: MediaQuery.disableAnimationsOf(context),
+            child: keyedChild,
+          ),
         );
       }
       if (!reducedMotion) {
@@ -1575,31 +1589,18 @@ final class _AppShellState extends State<AppShell>
           outerShoreActive: true,
           child: ValueListenableBuilder<bool>(
             valueListenable: app.settings.liveBackdrop,
-            child: child,
+            child: keyedChild,
             builder: (_, enabled, content) => ShoreBackdrop(
               enabled: enabled,
               palette: app.palette.palette,
               isPlaying: pbSnap.phase == PlaybackPhase.playing,
               hasTrack: pbSnap.track != null,
               reducedMotion: reducedMotion,
-              fallback: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    center: const Alignment(0.55, 0.35),
-                    radius: 1.35,
-                    colors: [
-                      Color.alphaBlend(
-                        palette.accent.withValues(alpha: 0.16),
-                        palette.darkSurface,
-                      ),
-                      Color.alphaBlend(
-                        palette.dominant.withValues(alpha: 0.20),
-                        AppColors.panelDeep,
-                      ),
-                      AppColors.bg,
-                    ],
-                  ),
-                ),
+              fallback: AnimatedAmbientGradient(
+                center: const Alignment(0.55, 0.35),
+                radius: 1.35,
+                reducedMotion: reducedMotion,
+                colors: ambientColors,
               ),
               child: content!,
             ),
@@ -1608,7 +1609,7 @@ final class _AppShellState extends State<AppShell>
       }
     }
 
-    return ambientGradient(child);
+    return ambientGradient(keyedChild);
   }
 
   Widget _buildDesktopShell(
@@ -1618,6 +1619,10 @@ final class _AppShellState extends State<AppShell>
     double viewportWidth,
   ) {
     final showQueue = _queueDrawerOpen && viewportWidth >= 1040;
+    final isNarrowDesktop = viewportWidth < _sidebarAutoCollapseBreakpoint;
+    final effectiveSidebarExpanded = isNarrowDesktop
+        ? _sidebarNarrowExpanded
+        : _sidebarExpanded;
 
     return Column(
       children: [
@@ -1633,6 +1638,7 @@ final class _AppShellState extends State<AppShell>
                 child: _buildDesktopWorkspaceBackdrop(
                   context: context,
                   palette: palette,
+                  workspaceKey: _desktopWorkspaceKey,
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
                     child: Row(
@@ -1643,7 +1649,7 @@ final class _AppShellState extends State<AppShell>
                               ? Duration.zero
                               : const Duration(milliseconds: 240),
                           curve: Curves.easeOutCubic,
-                          width: _sidebarExpanded ? 236 : 72,
+                          width: effectiveSidebarExpanded ? 236 : 72,
                           child: _FloatingPanel(
                             color: AppColors.panel,
                             child: _DesktopSidebar(
@@ -1651,11 +1657,16 @@ final class _AppShellState extends State<AppShell>
                               appState: widget.appState,
                               strings: strings,
                               selected: _activeTab,
-                              expanded: _sidebarExpanded,
+                              expanded: effectiveSidebarExpanded,
                               accentColor: palette.accent,
-                              onToggleExpand: () => setState(
-                                () => _sidebarExpanded = !_sidebarExpanded,
-                              ),
+                              onToggleExpand: () => setState(() {
+                                if (isNarrowDesktop) {
+                                  _sidebarNarrowExpanded =
+                                      !_sidebarNarrowExpanded;
+                                } else {
+                                  _sidebarExpanded = !_sidebarExpanded;
+                                }
+                              }),
                               onSelect: _selectTab,
                               onOpenPlaylist: _openPlaylist,
                               onCreatePlaylist: () =>
@@ -1741,7 +1752,92 @@ final class _AppShellState extends State<AppShell>
   }
 
   // ---------------------------------------------------------------------------
-  // Mobile / Narrow Shell (< 900px)
+  // Shrunk Desktop / Compact Rail Shell (560px .. 899px)
+  // ---------------------------------------------------------------------------
+
+  Widget _buildCompactRailShell(
+    BuildContext context,
+    AppStrings strings,
+    AppPaletteColors palette,
+  ) {
+    return SafeArea(
+      bottom: false,
+      child: Column(
+        children: [
+          Expanded(
+            child: _buildDesktopWorkspaceBackdrop(
+              context: context,
+              palette: palette,
+              workspaceKey: _compactWorkspaceKey,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 72,
+                      child: _FloatingPanel(
+                        color: AppColors.panel,
+                        child: _DesktopSidebar(
+                          key: const ValueKey('desktop-sidebar'),
+                          appState: widget.appState,
+                          strings: strings,
+                          selected: _activeTab,
+                          expanded: false,
+                          accentColor: palette.accent,
+                          onToggleExpand: () =>
+                              _mobileScaffoldKey.currentState?.openDrawer(),
+                          onSelect: _selectTab,
+                          onOpenPlaylist: _openPlaylist,
+                          onCreatePlaylist: () =>
+                              _showCreatePlaylistDialog(strings),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _FloatingPanel(
+                        color: _activeTab == _NavTab.home
+                            ? Colors.transparent
+                            : AppColors.bg,
+                        child: Column(
+                          children: [
+                            _buildTopBar(
+                              context,
+                              strings,
+                              palette,
+                              compact: true,
+                              showDrawerButton: false,
+                            ),
+                            AppUpdateBanner(
+                              updates: widget.appState.updates,
+                              strings: strings,
+                            ),
+                            Expanded(child: _buildActiveScreen(strings)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          _playerSlot(
+            _MobileMiniPlayer(
+              appState: widget.appState,
+              strings: strings,
+              accentColor: palette.accent,
+              onTap: () => _openNowPlaying(NowPlayingTab.player),
+              onOpenQueue: () => _openMobileQueueSheet(strings, palette.accent),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mobile / Narrow Shell (< 560px)
   // ---------------------------------------------------------------------------
 
   Widget _buildMobileShell(
@@ -1809,6 +1905,7 @@ final class _AppShellState extends State<AppShell>
     AppStrings strings,
     AppPaletteColors palette, {
     required bool compact,
+    bool showDrawerButton = true,
   }) {
     final settings = widget.appState.settings;
     final auth = settings.authStatus;
@@ -1843,7 +1940,7 @@ final class _AppShellState extends State<AppShell>
         children: [
           Row(
             children: [
-              if (compact) ...[
+              if (compact && showDrawerButton) ...[
                 _TopCircleIconBtn(
                   icon: SonaIcons.sidebarToggle,
                   tooltip: strings.toggleSidebarTooltip,
@@ -1851,7 +1948,7 @@ final class _AppShellState extends State<AppShell>
                       _mobileScaffoldKey.currentState?.openDrawer(),
                 ),
                 const SizedBox(width: 6),
-              ] else ...[
+              ] else if (!compact) ...[
                 _TopCircleIconBtn(
                   icon: SonaIcons.back,
                   tooltip: strings.navBack,
@@ -2491,9 +2588,7 @@ final class _DesktopSidebar extends StatelessWidget {
                                   cover: appState.settings.playlistCover(
                                     pl.playlistId,
                                   ),
-                                  showArtwork: appState
-                                      .settings
-                                      .showSidebarPlaylistArtwork,
+                                  showArtwork: true,
                                   playlist: pl,
                                   title: displayTitle,
                                   subtitle: displaySub,
@@ -2523,8 +2618,74 @@ final class _DesktopSidebar extends StatelessWidget {
                       },
                     ),
             ),
-          ] else
-            const Spacer(),
+          ] else ...[
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Divider(height: 1, color: AppColors.border),
+            ),
+            Expanded(
+              child: lib.playlistsLoading && lib.orderedSidebarPlaylists.isEmpty
+                  ? const Center(child: BeatIndicator.compact(size: 16))
+                  : ListenableBuilder(
+                      listenable: appState.downloads.statusChanges,
+                      builder: (context, _) {
+                        final sidebarPlaylists = ytCollections(appState);
+                        if (sidebarPlaylists.isEmpty) {
+                          return const SizedBox.shrink();
+                        }
+                        return ScrollConfiguration(
+                          behavior: const NoMouseDragScrollBehavior().copyWith(
+                            scrollbars: false,
+                          ),
+                          child: ListView.separated(
+                            key: const Key('compact-sidebar-playlists'),
+                            padding: const EdgeInsets.only(top: 2, bottom: 8),
+                            itemCount: sidebarPlaylists.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 6),
+                            itemBuilder: (context, index) {
+                              final pl = sidebarPlaylists[index];
+                              final isSelected =
+                                  activePlaylistId == pl.browseId;
+                              final displayTitle = pl.isLikedMusic
+                                  ? strings.likedMusicTitle
+                                  : strings.localizeItemTitle(pl.title);
+
+                              return TrackDestination(
+                                key: ValueKey('compact_${pl.playlistId}'),
+                                app: appState,
+                                accent: accentColor,
+                                yt: pl,
+                                child: _CompactSidebarPlaylistTile(
+                                  cover: appState.settings.playlistCover(
+                                    pl.playlistId,
+                                  ),
+                                  playlist: pl,
+                                  title: displayTitle,
+                                  isFullyDownloaded: lib
+                                      .isPlaylistFullyDownloaded(
+                                        pl.playlistId,
+                                        appState.downloads.isDownloaded,
+                                      ),
+                                  selected: isSelected,
+                                  accentColor: accentColor,
+                                  strings: strings,
+                                  onTap: () => onOpenPlaylist(pl),
+                                  onSecondaryTapDown: (pos) =>
+                                      _showSidebarPlaylistContextMenu(
+                                        context,
+                                        pos,
+                                        pl,
+                                      ),
+                                ),
+                              );
+                            },
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
         ],
       ),
     );
@@ -2742,18 +2903,14 @@ final class _SidebarPlaylistTileState extends State<_SidebarPlaylistTile> {
           child: Row(
             children: [
               if (widget.showArtwork) ...[
-                TrackArtwork(
+                _SidebarPlaylistArt(
                   key: Key(
                     'sidebar_playlist_art_${widget.playlist.playlistId}',
                   ),
-                  url:
-                      widget.cover ??
-                      pickBestThumbnailUrl(widget.playlist.thumbnails),
+                  playlist: widget.playlist,
+                  cover: widget.cover,
                   size: 36,
                   borderRadius: 6,
-                  fallbackIcon: widget.playlist.isLikedMusic
-                      ? SonaIcons.heartActive
-                      : SonaIcons.playlist,
                 ),
                 const SizedBox(width: 10),
               ],
@@ -2879,6 +3036,170 @@ final class _SidebarPlaylistTileState extends State<_SidebarPlaylistTile> {
   }
 }
 
+final class _SidebarPlaylistArt extends StatelessWidget {
+  const _SidebarPlaylistArt({
+    super.key,
+    required this.playlist,
+    required this.cover,
+    required this.size,
+    required this.borderRadius,
+  });
+
+  final LibraryPlaylist playlist;
+  final String? cover;
+  final double size;
+  final double borderRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    final resolvedUrl = cover ?? pickBestThumbnailUrl(playlist.thumbnails);
+    if (playlist.isLikedMusic &&
+        (resolvedUrl == null || resolvedUrl.trim().isEmpty)) {
+      return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(borderRadius),
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF7B61FF), Color(0xFFE879F9)],
+          ),
+        ),
+        child: Center(
+          child: Icon(
+            SonaIcons.likeActive,
+            size: size * 0.5,
+            color: Colors.white,
+          ),
+        ),
+      );
+    }
+    return TrackArtwork(
+      url: resolvedUrl,
+      size: size,
+      borderRadius: borderRadius,
+      fallbackIcon: playlist.isLikedMusic
+          ? SonaIcons.likeActive
+          : SonaIcons.playlist,
+    );
+  }
+}
+
+final class _CompactSidebarPlaylistTile extends StatefulWidget {
+  const _CompactSidebarPlaylistTile({
+    required this.playlist,
+    required this.cover,
+    required this.title,
+    required this.isFullyDownloaded,
+    required this.selected,
+    required this.accentColor,
+    required this.strings,
+    required this.onTap,
+    this.onSecondaryTapDown,
+  });
+
+  final LibraryPlaylist playlist;
+  final String? cover;
+  final String title;
+  final bool isFullyDownloaded;
+  final bool selected;
+  final Color accentColor;
+  final AppStrings strings;
+  final VoidCallback onTap;
+  final void Function(Offset globalPosition)? onSecondaryTapDown;
+
+  @override
+  State<_CompactSidebarPlaylistTile> createState() =>
+      _CompactSidebarPlaylistTileState();
+}
+
+final class _CompactSidebarPlaylistTileState
+    extends State<_CompactSidebarPlaylistTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: widget.title,
+      waitDuration: const Duration(milliseconds: 300),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          key: Key('compact_sidebar_playlist_${widget.playlist.playlistId}'),
+          onTap: widget.onTap,
+          onSecondaryTapDown: widget.onSecondaryTapDown == null
+              ? null
+              : (d) => widget.onSecondaryTapDown!(d.globalPosition),
+          child: Center(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              width: 46,
+              height: 46,
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: widget.selected
+                    ? widget.accentColor.withValues(alpha: 0.14)
+                    : (_hovered
+                          ? Colors.white.withValues(alpha: 0.06)
+                          : Colors.transparent),
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(
+                  color: widget.selected
+                      ? widget.accentColor
+                      : (_hovered
+                            ? Colors.white.withValues(alpha: 0.12)
+                            : Colors.transparent),
+                  width: widget.selected ? 1.8 : 1.0,
+                ),
+              ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _SidebarPlaylistArt(
+                    key: Key(
+                      'sidebar_playlist_art_${widget.playlist.playlistId}',
+                    ),
+                    playlist: widget.playlist,
+                    cover: widget.cover,
+                    size: 42,
+                    borderRadius: 9,
+                  ),
+                  if (widget.isFullyDownloaded)
+                    Positioned(
+                      right: -1,
+                      bottom: -1,
+                      child: Container(
+                        width: 15,
+                        height: 15,
+                        decoration: const BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppColors.panel,
+                        ),
+                        child: Center(
+                          child: Icon(
+                            SonaIcons.downloaded,
+                            key: Key(
+                              'sidebar_playlist_downloaded_${widget.playlist.playlistId}',
+                            ),
+                            size: 13,
+                            color: AppColors.statusGreen,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 final class _SidebarNavItem extends StatefulWidget {
   const _SidebarNavItem({
     required this.icon,
@@ -2907,6 +3228,7 @@ final class _SidebarNavItemState extends State<_SidebarNavItem> {
 
   @override
   Widget build(BuildContext context) {
+    final isCompact = !widget.expanded;
     final child = MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -2917,7 +3239,7 @@ final class _SidebarNavItemState extends State<_SidebarNavItem> {
           duration: const Duration(milliseconds: 140),
           padding: EdgeInsets.symmetric(
             horizontal: widget.expanded ? 12 : 0,
-            vertical: 9,
+            vertical: isCompact ? 10 : 9,
           ),
           decoration: BoxDecoration(
             color: widget.selected
@@ -2927,39 +3249,52 @@ final class _SidebarNavItemState extends State<_SidebarNavItem> {
                       : Colors.transparent),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: Row(
-            mainAxisAlignment: widget.expanded
-                ? MainAxisAlignment.start
-                : MainAxisAlignment.center,
-            children: [
-              Icon(
-                widget.selected ? widget.activeIcon : widget.icon,
-                size: 19,
-                color: widget.selected
-                    ? AppColors.textPrimary
-                    : (_hovered ? AppColors.iconHover : AppColors.iconMuted),
-              ),
-              if (widget.expanded) ...[
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Text(
-                    widget.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: widget.selected
-                          ? FontWeight.w600
-                          : FontWeight.w500,
-                      color: widget.selected || _hovered
-                          ? AppColors.textPrimary
-                          : AppColors.textMuted,
+          child: isCompact
+              ? SizedBox(
+                  height: 22,
+                  child: Center(
+                    child: Icon(
+                      widget.selected ? widget.activeIcon : widget.icon,
+                      size: 20,
+                      color: widget.selected
+                          ? widget.accentColor
+                          : (_hovered
+                                ? AppColors.iconHover
+                                : AppColors.iconMuted),
                     ),
                   ),
+                )
+              : Row(
+                  mainAxisAlignment: MainAxisAlignment.start,
+                  children: [
+                    Icon(
+                      widget.selected ? widget.activeIcon : widget.icon,
+                      size: 19,
+                      color: widget.selected
+                          ? AppColors.textPrimary
+                          : (_hovered
+                                ? AppColors.iconHover
+                                : AppColors.iconMuted),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Text(
+                        widget.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: widget.selected
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: widget.selected || _hovered
+                              ? AppColors.textPrimary
+                              : AppColors.textMuted,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ],
-          ),
         ),
       ),
     );

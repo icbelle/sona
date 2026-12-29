@@ -372,10 +372,7 @@ final class AppState {
       playOrEnqueueTracks:
           (tracks, {required bool enqueueOnly, String? sourceLabel}) async {
             if (enqueueOnly) {
-              for (final t in tracks) {
-                queue.addToQueue(t);
-              }
-              return CommandSuccess<int>(tracks.length);
+              return queue.addTracksToQueue(tracks, origin: QueueOrigin.home);
             }
             return queue.loadTracks(
               tracks,

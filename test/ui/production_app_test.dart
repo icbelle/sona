@@ -575,26 +575,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(app.settings.playerBarLayout, PlayerBarLayout.centered);
 
-    final sidebarLayoutTrigger = find.byKey(
-      const Key('settings_sidebar_playlist_layout'),
-    );
-    await tester.ensureVisible(sidebarLayoutTrigger);
-    await tester.pumpAndSettle();
+    // Sidebar playlist layout selector is removed; cover art layout is always active.
     expect(
-      app.settings.sidebarPlaylistLayout,
-      SidebarPlaylistLayout.youtubeMusic,
+      find.byKey(const Key('settings_sidebar_playlist_layout')),
+      findsNothing,
     );
-    await tester.tap(sidebarLayoutTrigger);
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const Key('sidebar-playlist-layout-menu')),
-      findsOneWidget,
-    );
-    await tester.tap(
-      find.byKey(const ValueKey('sidebar-playlist-layout-artwork')),
-    );
-    await tester.pumpAndSettle();
     expect(app.settings.sidebarPlaylistLayout, SidebarPlaylistLayout.artwork);
+    expect(app.settings.showSidebarPlaylistArtwork, isTrue);
     expect(app.queue.snapshot.items, isEmpty);
     await tester.ensureVisible(pause);
     await tester.pumpAndSettle();

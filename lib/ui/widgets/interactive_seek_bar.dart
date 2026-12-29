@@ -438,16 +438,27 @@ final class _InteractiveSeekBarState extends State<InteractiveSeekBar> {
                           ),
                         ),
                       ),
-                    // Active played segment
+                    // Active played segment (width updates instantaneously for
+                    // crisp scrubbing; only the color smoothly transitions on
+                    // theme/track changes).
                     if (fillWidth > 0)
                       Positioned(
                         left: horizontalPad,
-                        child: Container(
-                          width: fillWidth,
-                          height: trackHeight,
-                          decoration: BoxDecoration(
-                            color: activeColor,
-                            borderRadius: BorderRadius.circular(999),
+                        child: TweenAnimationBuilder<Color?>(
+                          tween: ColorTween(end: activeColor),
+                          duration: AppTheme.effectiveAccentControlDuration(
+                            disableAnimations: MediaQuery.disableAnimationsOf(
+                              context,
+                            ),
+                          ),
+                          curve: Curves.easeInOutCubic,
+                          builder: (context, animatedColor, _) => Container(
+                            width: fillWidth,
+                            height: trackHeight,
+                            decoration: BoxDecoration(
+                              color: animatedColor ?? activeColor,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
                           ),
                         ),
                       ),

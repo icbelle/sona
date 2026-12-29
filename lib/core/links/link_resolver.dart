@@ -137,7 +137,7 @@ final class LinkResolver {
             'Parsed playlist link has no playlistId.',
           );
         }
-        final page = await browseAdapter.fetchPlaylist(playlistId);
+        final page = await browseAdapter.fetchAllPlaylistTracks(playlistId);
         if (page.tracks.isEmpty) {
           throw FormatException(
             'Playlist $playlistId returned no playable tracks.',
@@ -173,7 +173,7 @@ final class LinkResolver {
             browseId.startsWith('PL') ||
             browseId.startsWith('RD');
         if (isPlayableBrowse) {
-          final page = await browseAdapter.fetchPlaylist(browseId);
+          final page = await browseAdapter.fetchAllPlaylistTracks(browseId);
           if (page.tracks.isEmpty) {
             throw FormatException(
               'Browse target $browseId returned no playable tracks.',

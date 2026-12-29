@@ -286,19 +286,17 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // Radial accent glow + deep obsidian scrim (strictly clipped to NowPlaying bounds)
+              // Smoothly animated radial accent glow + deep obsidian scrim
+              // (strictly clipped to NowPlaying bounds).
               Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: const Alignment(-0.45, -0.15),
-                      radius: 1.15,
-                      colors: [
-                        palette.accent.withValues(alpha: 0.20),
-                        Colors.transparent,
-                      ],
-                    ),
-                  ),
+                child: AnimatedAmbientGradient(
+                  center: const Alignment(-0.45, -0.15),
+                  radius: 1.15,
+                  reducedMotion: reducedMotion,
+                  colors: [
+                    palette.accent.withValues(alpha: 0.20),
+                    Colors.transparent,
+                  ],
                 ),
               ),
               Positioned.fill(

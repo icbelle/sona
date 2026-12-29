@@ -29,17 +29,24 @@ bool isSupportedCoverFilePath(String path) {
   return kSupportedCoverFileExtensions.contains(lower.substring(dot));
 }
 
-/// Returns `true` when [candidate] is either a supported local image/GIF path
-/// or an `https://` URL dropped from a web browser/app.
+/// Returns `true` when [candidate] is either a supported local image/GIF path,
+/// a `data:image/...;base64,...` URI, or an `http(s)://` URL dropped from a web
+/// browser/app.
 bool isSupportedCoverDropCandidate(String candidate) {
   final trimmed = candidate.trim();
   if (trimmed.isEmpty) return false;
   if (isSupportedCoverFilePath(trimmed)) return true;
-  if (trimmed.startsWith('data:image/') && trimmed.contains(';base64,')) {
+  final lowerPrefix = trimmed
+      .substring(0, trimmed.length < 96 ? trimmed.length : 96)
+      .toLowerCase();
+  if (lowerPrefix.startsWith('data:image/') &&
+      lowerPrefix.contains(';base64,')) {
     return true;
   }
   final uri = Uri.tryParse(trimmed);
-  return uri != null && uri.isScheme('https') && uri.host.isNotEmpty;
+  return uri != null &&
+      (uri.isScheme('https') || uri.isScheme('http')) &&
+      uri.host.isNotEmpty;
 }
 
 /// Coordinates native Windows OLE file drag-and-drop events from
@@ -118,20 +125,40 @@ final class NativeFileDropDispatcher {
     ];
   }
 
+  static _FileDropZoneState? _activeModalZone() {
+    for (var i = _zones.length - 1; i >= 0; i--) {
+      final zone = _zones[i];
+      if (zone.mounted && zone.widget.acceptWindowDrop) {
+        return zone;
+      }
+    }
+    return null;
+  }
+
   @visibleForTesting
   static void debugDispatchDragEnter(
     Offset globalPosition,
     List<String> paths,
   ) {
+    final modal = _activeModalZone();
     for (final zone in List<_FileDropZoneState>.of(_zones)) {
-      zone._onDragEnter(globalPosition, paths);
+      if (modal != null && !identical(zone, modal)) {
+        zone._onDragLeave();
+      } else {
+        zone._onDragEnter(globalPosition, paths);
+      }
     }
   }
 
   @visibleForTesting
   static void debugDispatchDragUpdate(Offset globalPosition) {
+    final modal = _activeModalZone();
     for (final zone in List<_FileDropZoneState>.of(_zones)) {
-      zone._onDragUpdate(globalPosition);
+      if (modal != null && !identical(zone, modal)) {
+        zone._onDragLeave();
+      } else {
+        zone._onDragUpdate(globalPosition);
+      }
     }
   }
 
@@ -144,6 +171,16 @@ final class NativeFileDropDispatcher {
 
   @visibleForTesting
   static void debugDispatchDrop(Offset globalPosition, List<String> paths) {
+    final modal = _activeModalZone();
+    if (modal != null) {
+      for (final zone in List<_FileDropZoneState>.of(_zones)) {
+        if (!identical(zone, modal)) {
+          zone._onDragLeave();
+        }
+      }
+      modal._onDrop(globalPosition, paths);
+      return;
+    }
     for (final zone in List<_FileDropZoneState>.of(_zones.reversed)) {
       if (zone._onDrop(globalPosition, paths)) {
         break;

@@ -9,6 +9,11 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 const int kMaxCoverBytes = 32 * 1024 * 1024;
+const String _kBrowserUserAgent =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const String _kImageAcceptHeader =
+    'image/gif,image/png,image/jpeg,image/webp;q=0.85,image/*;q=0.7,*/*;q=0.5';
 
 String? _detectImageExtensionFromBytes(List<int> raw) {
   if (_isGifBytes(raw)) return '.gif';
@@ -43,12 +48,103 @@ String? _detectImageExtensionFromBytes(List<int> raw) {
   return null;
 }
 
+/// Unwraps common search-engine image-redirect URLs (e.g. Google Images
+/// `imgres?imgurl=...` or Bing `mediaurl=...`) back to the underlying image URL.
+String unwrapDroppedImageUrl(String rawUrl) {
+  final trimmed = rawUrl.trim();
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null || !(uri.isScheme('https') || uri.isScheme('http'))) {
+    return trimmed;
+  }
+  for (final param in const ['imgurl', 'mediaurl']) {
+    final nested = uri.queryParameters[param]?.trim();
+    if (nested != null && nested.isNotEmpty) {
+      final parsed = Uri.tryParse(nested);
+      if (parsed != null &&
+          (parsed.isScheme('https') || parsed.isScheme('http')) &&
+          parsed.host.isNotEmpty) {
+        return nested;
+      }
+    }
+  }
+  return trimmed;
+}
+
+bool _looksLikeHtmlBytes(List<int> bytes) {
+  var i = 0;
+  while (i < bytes.length &&
+      i < 64 &&
+      (bytes[i] == 0x20 ||
+          bytes[i] == 0x09 ||
+          bytes[i] == 0x0A ||
+          bytes[i] == 0x0D ||
+          bytes[i] == 0xEF ||
+          bytes[i] == 0xBB ||
+          bytes[i] == 0xBF)) {
+    i++;
+  }
+  if (i >= bytes.length) return false;
+  return bytes[i] == 0x3C; // '<'
+}
+
+String? _extractMetaImageUrlFromHtml(String html, Uri baseUri) {
+  final metaPattern = RegExp(
+    r'<meta\b[^>]*>',
+    caseSensitive: false,
+    multiLine: true,
+  );
+  final attrPattern = RegExp(
+    r'''([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''',
+  );
+
+  String? fallbackImage;
+  for (final match in metaPattern.allMatches(html)) {
+    final tag = match.group(0)!;
+    String? key;
+    String? content;
+    for (final attr in attrPattern.allMatches(tag)) {
+      final name = attr.group(1)!.toLowerCase();
+      final value = (attr.group(2) ?? attr.group(3) ?? attr.group(4) ?? '')
+          .replaceAll('&amp;', '&')
+          .trim();
+      if (name == 'property' || name == 'name') {
+        key = value.toLowerCase();
+      } else if (name == 'content') {
+        content = value;
+      }
+    }
+    if (key == null || content == null || content.isEmpty) continue;
+    const allowedKeys = {
+      'og:image',
+      'og:image:secure_url',
+      'og:image:url',
+      'twitter:image',
+      'twitter:image:src',
+    };
+    if (!allowedKeys.contains(key)) continue;
+    final resolved = baseUri.resolve(content);
+    if (!(resolved.isScheme('https') || resolved.isScheme('http')) ||
+        resolved.host.isEmpty) {
+      continue;
+    }
+    final urlStr = resolved.toString();
+    if (resolved.path.toLowerCase().endsWith('.gif')) {
+      return urlStr;
+    }
+    fallbackImage ??= urlStr;
+  }
+  return fallbackImage;
+}
+
 /// Decodes a `data:image/...;base64,...` URI (e.g., dragged from Google Images
 /// in a browser) into a temporary local image/GIF file.
 Future<String> materializeDataImageUriToTemp(String dataUri) async {
   final trimmed = dataUri.trim();
-  final marker = trimmed.indexOf(';base64,');
-  if (!trimmed.startsWith('data:image/') || marker < 0) {
+  final lowerPrefix = trimmed
+      .substring(0, trimmed.length < 96 ? trimmed.length : 96)
+      .toLowerCase();
+  final marker = lowerPrefix.indexOf(';base64,');
+  if (!lowerPrefix.startsWith('data:image/') || marker < 0) {
     throw const FormatException('Invalid data image URI.');
   }
   final encoded = trimmed
@@ -73,41 +169,82 @@ Future<String> materializeDataImageUriToTemp(String dataUri) async {
   return out.path;
 }
 
-/// Downloads an `https://` image or animated GIF dropped from a browser/app
-/// into a temporary local file after verifying size and magic bytes.
-Future<String> downloadDroppedCoverToTemp(String rawUrl) async {
-  final uri = Uri.tryParse(rawUrl.trim());
-  if (uri == null || !uri.isScheme('https') || uri.host.isEmpty) {
-    throw const FormatException('Only https:// image URLs are supported.');
+Future<({int statusCode, Uint8List bytes})> _fetchDroppedBytes(
+  HttpClient client,
+  Uri uri, {
+  String? referer,
+}) async {
+  final request = await client.getUrl(uri).timeout(const Duration(seconds: 12));
+  request.followRedirects = true;
+  request.maxRedirects = 6;
+  request.headers.set(HttpHeaders.userAgentHeader, _kBrowserUserAgent);
+  request.headers.set(HttpHeaders.acceptHeader, _kImageAcceptHeader);
+  if (referer != null && referer.isNotEmpty) {
+    request.headers.set(HttpHeaders.refererHeader, referer);
   }
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-  try {
-    final request = await client
-        .getUrl(uri)
-        .timeout(const Duration(seconds: 12));
-    request.headers.set(
-      HttpHeaders.acceptHeader,
-      'image/gif,image/webp,image/png,image/jpeg,image/*;q=0.9,*/*;q=0.1',
-    );
-    final response = await request.close().timeout(const Duration(seconds: 15));
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw const FormatException('Cover image download failed.');
-    }
-    if (response.contentLength > kMaxCoverBytes) {
+  final response = await request.close().timeout(const Duration(seconds: 15));
+  if (response.contentLength > kMaxCoverBytes) {
+    await response.drain<void>();
+    throw const FormatException('Cover image exceeds size limit.');
+  }
+  final builder = BytesBuilder(copy: false);
+  var total = 0;
+  await for (final chunk in response.timeout(const Duration(seconds: 15))) {
+    total += chunk.length;
+    if (total > kMaxCoverBytes) {
       throw const FormatException('Cover image exceeds size limit.');
     }
-    final builder = BytesBuilder(copy: false);
-    var total = 0;
-    await for (final chunk in response.timeout(const Duration(seconds: 15))) {
-      total += chunk.length;
-      if (total > kMaxCoverBytes) {
-        throw const FormatException('Cover image exceeds size limit.');
-      }
-      builder.add(chunk);
+    builder.add(chunk);
+  }
+  return (statusCode: response.statusCode, bytes: builder.takeBytes());
+}
+
+/// Downloads an `http(s)://` image or animated GIF dropped from a browser/app
+/// into a temporary local file after verifying size and magic bytes.
+///
+/// Uses a standard browser `User-Agent`, retries with a same-origin `Referer`
+/// if a CDN blocks hotlinking with HTTP 403, unwraps Google/Bing image redirect
+/// URLs, and extracts `og:image` / `twitter:image` once if a GIF/image share
+/// page (such as Tenor or Giphy) was dropped instead of the direct `<img>`.
+Future<String> downloadDroppedCoverToTemp(
+  String rawUrl, {
+  HttpClient Function()? httpClientFactory,
+  int maxHtmlFollows = 1,
+}) async {
+  final normalized = unwrapDroppedImageUrl(rawUrl);
+  final uri = Uri.tryParse(normalized);
+  if (uri == null ||
+      !(uri.isScheme('https') || uri.isScheme('http')) ||
+      uri.host.isEmpty) {
+    throw const FormatException('Only http(s):// image URLs are supported.');
+  }
+  final client = (httpClientFactory?.call() ?? HttpClient())
+    ..connectionTimeout = const Duration(seconds: 12)
+    ..userAgent = _kBrowserUserAgent;
+  try {
+    var result = await _fetchDroppedBytes(client, uri);
+    if (result.statusCode == HttpStatus.forbidden) {
+      result = await _fetchDroppedBytes(client, uri, referer: '${uri.origin}/');
     }
-    final bytes = builder.takeBytes();
+    if (result.statusCode < 200 || result.statusCode >= 300) {
+      throw const FormatException('Cover image download failed.');
+    }
+    final bytes = result.bytes;
     final ext = _detectImageExtensionFromBytes(bytes);
     if (ext == null) {
+      if (maxHtmlFollows > 0 &&
+          bytes.length <= 512 * 1024 &&
+          _looksLikeHtmlBytes(bytes)) {
+        final html = utf8.decode(bytes, allowMalformed: true);
+        final metaUrl = _extractMetaImageUrlFromHtml(html, uri);
+        if (metaUrl != null && metaUrl != normalized) {
+          return await downloadDroppedCoverToTemp(
+            metaUrl,
+            httpClientFactory: httpClientFactory,
+            maxHtmlFollows: maxHtmlFollows - 1,
+          );
+        }
+      }
       throw const FormatException('Dropped URL did not return an image.');
     }
     final digest = sha256.convert(bytes).toString().substring(0, 16);
@@ -119,6 +256,47 @@ Future<String> downloadDroppedCoverToTemp(String rawUrl) async {
   } finally {
     client.close(force: true);
   }
+}
+
+/// Resolves any dropped image/GIF input (`data:image/`, `http(s)://`, `file://`,
+/// or a local filesystem path) into a verified existing local [File].
+Future<File> resolveDroppedImageToLocalFile(
+  String rawInput, {
+  HttpClient Function()? httpClientFactory,
+}) async {
+  final trimmed = rawInput.trim();
+  if (trimmed.isEmpty) {
+    throw const FormatException('Empty cover drop input.');
+  }
+  final lowerPrefix = trimmed
+      .substring(0, trimmed.length < 96 ? trimmed.length : 96)
+      .toLowerCase();
+  final isDataImage =
+      lowerPrefix.startsWith('data:image/') && lowerPrefix.contains(';base64,');
+  final uri = isDataImage ? null : Uri.tryParse(trimmed);
+  final isWebUrl =
+      uri != null &&
+      (uri.isScheme('https') || uri.isScheme('http')) &&
+      uri.host.isNotEmpty;
+
+  final String localPath;
+  if (isDataImage) {
+    localPath = await materializeDataImageUriToTemp(trimmed);
+  } else if (isWebUrl) {
+    localPath = await downloadDroppedCoverToTemp(
+      trimmed,
+      httpClientFactory: httpClientFactory,
+    );
+  } else if (uri != null && uri.isScheme('file')) {
+    localPath = File.fromUri(uri).path;
+  } else {
+    localPath = trimmed;
+  }
+  final file = File(localPath);
+  if (!await file.exists()) {
+    throw const FormatException('Dropped cover file does not exist.');
+  }
+  return file;
 }
 
 final class PlaylistCoverStore {
@@ -137,12 +315,60 @@ final class PlaylistCoverStore {
   final String stem;
 
   Future<String> importFile(String uri) {
-    final path = File.fromUri(Uri.parse(uri)).path;
+    final parsed = Uri.tryParse(uri);
+    final path = parsed != null && parsed.isScheme('file')
+        ? File.fromUri(parsed).path
+        : uri;
     return Isolate.run(() => _storeCover(path, folder, stem));
   }
 
   Future<void> discard(String previous) async {
-    final old = File.fromUri(Uri.parse(previous));
+    final parsed = Uri.tryParse(previous);
+    final old = parsed != null && parsed.isScheme('file')
+        ? File.fromUri(parsed)
+        : File(previous);
+    if (p.equals(old.parent.path, folder) &&
+        p.basename(old.path).startsWith('$stem-')) {
+      try {
+        await old.delete();
+      } on FileSystemException {
+        /* Already removed or in use. */
+      }
+    }
+  }
+}
+
+/// Persists dropped/picked custom profile images and animated GIFs into a
+/// profile-local folder so temp-directory cleanup never breaks profile avatars.
+final class ProfileAvatarStore {
+  ProfileAvatarStore(String account, {String? root})
+    : folder = p.join(
+        root ??
+            Platform.environment['LOCALAPPDATA'] ??
+            Directory.systemTemp.path,
+        'ytmusic_client',
+        'profile_avatars',
+        account,
+      ),
+      stem = 'avatar';
+
+  final String folder;
+  final String stem;
+
+  Future<String> importFile(String pathOrUri) async {
+    final parsed = Uri.tryParse(pathOrUri);
+    final path = parsed != null && parsed.isScheme('file')
+        ? File.fromUri(parsed).path
+        : pathOrUri;
+    final storedUri = await Isolate.run(() => _storeCover(path, folder, stem));
+    return File.fromUri(Uri.parse(storedUri)).path;
+  }
+
+  Future<void> discard(String previousPath) async {
+    final parsed = Uri.tryParse(previousPath);
+    final old = parsed != null && parsed.isScheme('file')
+        ? File.fromUri(parsed)
+        : File(previousPath);
     if (p.equals(old.parent.path, folder) &&
         p.basename(old.path).startsWith('$stem-')) {
       try {
@@ -170,7 +396,8 @@ bool _hasValidGifStructure(List<int> raw) {
   final height = raw[8] | (raw[9] << 8);
   if (width <= 0 || height <= 0) return false;
   // Require GIF trailer byte (0x3B) near the end of the file.
-  for (var i = raw.length - 1; i >= 13 && i >= raw.length - 16; i--) {
+  final minScan = raw.length > 64 ? raw.length - 64 : 13;
+  for (var i = raw.length - 1; i >= minScan && i >= 13; i--) {
     if (raw[i] == 0x3B) return true;
   }
   return false;

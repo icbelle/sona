@@ -16,11 +16,13 @@ import 'package:ytmusic_client/state/update_state.dart';
 import 'package:ytmusic_client/ui/widgets/release_notes_dialog.dart';
 import 'package:ytmusic_client/state/commands.dart';
 import 'package:ytmusic_client/state/models/models.dart';
+import 'package:ytmusic_client/state/playlist_cover_store.dart';
 import 'package:ytmusic_client/ui/i18n/app_strings.dart';
 import 'package:ytmusic_client/ui/theme/app_theme.dart';
 import 'package:ytmusic_client/ui/theme/sona_icons.dart';
 import 'package:ytmusic_client/ui/widgets/app_controls.dart';
 import 'package:ytmusic_client/ui/widgets/feedback_dialog.dart';
+import 'package:ytmusic_client/ui/widgets/file_drop_zone.dart';
 import 'package:ytmusic_client/ui/widgets/global_hotkeys_card.dart';
 import 'package:ytmusic_client/ui/widgets/profile_avatar.dart';
 import 'package:ytmusic_client/ui/widgets/sona_select_menu.dart';
@@ -59,6 +61,7 @@ final class _SettingsScreenState extends State<SettingsScreen> {
 
   String? _statusMessage;
   bool _statusIsError = false;
+  bool _loadingDroppedAvatar = false;
   String? _syncedAccountId;
   bool _profileControllersSynced = false;
 
@@ -119,24 +122,75 @@ final class _SettingsScreenState extends State<SettingsScreen> {
     super.dispose();
   }
 
+  Future<void> _applyProfileAvatarInput(
+    String rawInput,
+    AppStrings strings, {
+    bool persistLocalCopy = false,
+  }) async {
+    final trimmed = rawInput.trim();
+    if (trimmed.isEmpty || !mounted) return;
+    final uri = Uri.tryParse(trimmed);
+    final isWebUrl =
+        uri != null &&
+        (uri.isScheme('https') || uri.isScheme('http')) &&
+        uri.host.isNotEmpty;
+    if (isWebUrl && mounted) {
+      setState(() => _loadingDroppedAvatar = true);
+    }
+    final settings = widget.appState.settings;
+    final accountScope = settings.libraryScope;
+    final previousAvatar = settings.customAvatarPath;
+    try {
+      final resolvedFile = await resolveDroppedImageToLocalFile(trimmed);
+      final String targetPath;
+      if (persistLocalCopy) {
+        final store = ProfileAvatarStore(accountScope);
+        targetPath = await store.importFile(resolvedFile.uri.toString());
+        if (accountScope != settings.libraryScope) return;
+        if (previousAvatar != null && previousAvatar != targetPath) {
+          await store.discard(previousAvatar);
+        }
+      } else {
+        targetPath = resolvedFile.path;
+      }
+      if (!mounted || accountScope != settings.libraryScope) return;
+      _profileAvatarController.text = targetPath;
+      final res = await settings.setCustomProfile(
+        avatarPath: targetPath,
+        updateDisplayName: false,
+        updateAvatarPath: true,
+      );
+      if (!mounted) return;
+      setState(() => _loadingDroppedAvatar = false);
+      if (res.ok) {
+        _showStatus(strings.profilePhotoUpdatedToast);
+      } else if (res case CommandFailure(:final failure)) {
+        _showStatus(failure.userMessage, isError: true);
+      }
+    } on FormatException {
+      if (mounted) {
+        setState(() => _loadingDroppedAvatar = false);
+      }
+      _showStatus(strings.unsupportedCoverFormat, isError: true);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _loadingDroppedAvatar = false);
+      }
+      _showStatus(strings.coverSaveFailed, isError: true);
+    }
+  }
+
   Future<void> _pickLocalProfileImage(AppStrings strings) async {
     try {
       final pickedPath = await _windowChannel.invokeMethod<String?>(
         'pickImageFile',
       );
       if (pickedPath == null || pickedPath.trim().isEmpty || !mounted) return;
-      _profileAvatarController.text = pickedPath.trim();
-      final res = await widget.appState.settings.setCustomProfile(
-        avatarPath: pickedPath.trim(),
-        updateDisplayName: false,
-        updateAvatarPath: true,
+      await _applyProfileAvatarInput(
+        pickedPath.trim(),
+        strings,
+        persistLocalCopy: false,
       );
-      if (!mounted) return;
-      if (res.ok) {
-        _showStatus(strings.profilePhotoUpdatedToast);
-      } else if (res case CommandFailure(:final failure)) {
-        _showStatus(failure.userMessage, isError: true);
-      }
     } on MissingPluginException {
       _showStatus(strings.profilePickerUnavailable, isError: true);
     } on PlatformException catch (e) {
@@ -866,164 +920,202 @@ final class _SettingsScreenState extends State<SettingsScreen> {
         ? AppColors.statusGreen
         : AppColors.textMuted;
 
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppColors.card,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border),
+    return FileDropZone(
+      key: const Key('settings-profile-drop-zone'),
+      onFileDropped: (path) => unawaited(
+        _applyProfileAvatarInput(path, strings, persistLocalCopy: true),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    strings.profileSectionTitle,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    strings.profileSectionSubtitle(service),
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: AppColors.textMuted,
-                    ),
-                  ),
-                ],
-              ),
-              StatusPill(label: sourceLabel, color: sourceColor, filled: true),
-            ],
+      onUnsupportedFile: () =>
+          _showStatus(strings.unsupportedCoverFormat, isError: true),
+      builder: (context, isDragHovering) => AnimatedContainer(
+        key: const Key('settings-profile-drop-surface'),
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: isDragHovering
+              ? Color.alphaBlend(
+                  palette.accent.withValues(alpha: 0.10),
+                  AppColors.card,
+                )
+              : AppColors.card,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isDragHovering
+                ? palette.accent.withValues(alpha: 0.85)
+                : AppColors.border,
+            width: isDragHovering ? 1.5 : 1,
           ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              ProfileAvatar(
-                source: effectiveAvatar,
-                initials: initials,
-                size: 56,
-                borderColor: AppColors.border,
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      effectiveName ?? fallback,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      strings.profileSectionTitle,
                       style: const TextStyle(
-                        fontSize: 16,
+                        fontSize: 15,
                         fontWeight: FontWeight.w700,
                         color: AppColors.textPrimary,
                       ),
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 2),
                     Text(
-                      detail,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      isDragHovering
+                          ? strings.dropCoverHint
+                          : (_loadingDroppedAvatar
+                                ? strings.loading
+                                : strings.profileSectionSubtitle(service)),
+                      style: TextStyle(
                         fontSize: 12.5,
-                        color: AppColors.textMuted,
+                        fontWeight: isDragHovering
+                            ? FontWeight.w600
+                            : FontWeight.w400,
+                        color: isDragHovering
+                            ? palette.accent
+                            : AppColors.textMuted,
                       ),
                     ),
                   ],
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(
-                width: 260,
-                child: TextField(
-                  controller: _profileNameController,
-                  style: const TextStyle(fontSize: 13),
-                  decoration: InputDecoration(
-                    labelText: strings.profileDisplayNameLabel,
-                    hintText: strings.profileDisplayNameHint(service),
-                    fillColor: const Color(0xFF141418),
-                    isDense: true,
+                StatusPill(
+                  label: sourceLabel,
+                  color: sourceColor,
+                  filled: true,
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                ProfileAvatar(
+                  source: effectiveAvatar,
+                  initials: initials,
+                  size: 56,
+                  borderColor: isDragHovering
+                      ? palette.accent
+                      : AppColors.border,
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        effectiveName ?? fallback,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        detail,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-              SizedBox(
-                width: 320,
-                child: TextField(
-                  controller: _profileAvatarController,
-                  style: const TextStyle(fontSize: 13),
-                  decoration: InputDecoration(
-                    labelText: strings.profileAvatarUrlLabel,
-                    hintText: strings.profileAvatarUrlHint,
-                    fillColor: const Color(0xFF141418),
-                    isDense: true,
+              ],
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(
+                  width: 260,
+                  child: TextField(
+                    controller: _profileNameController,
+                    style: const TextStyle(fontSize: 13),
+                    decoration: InputDecoration(
+                      labelText: strings.profileDisplayNameLabel,
+                      hintText: strings.profileDisplayNameHint(service),
+                      fillColor: const Color(0xFF141418),
+                      isDense: true,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _PrimaryWhitePillButton(
-                icon: SonaIcons.check,
-                label: strings.profileSave,
-                onPressed: () async {
-                  final res = await settings.setCustomProfile(
-                    displayName: _profileNameController.text,
-                    avatarPath: _profileAvatarController.text,
-                  );
-                  if (!mounted) return;
-                  if (res.ok) {
-                    _showStatus(strings.profileSavedToast);
-                  } else if (res case CommandFailure(:final failure)) {
-                    _showStatus(failure.userMessage, isError: true);
-                  }
-                },
-              ),
-              _SurfacePillButton(
-                icon: SonaIcons.image,
-                label: strings.profileChoosePhoto,
-                onPressed: () => _pickLocalProfileImage(strings),
-              ),
-              if (settings.hasCustomProfile)
-                _SurfacePillButton(
-                  icon: SonaIcons.refresh,
-                  label: strings.profileReset(service),
+                SizedBox(
+                  width: 320,
+                  child: TextField(
+                    controller: _profileAvatarController,
+                    style: const TextStyle(fontSize: 13),
+                    decoration: InputDecoration(
+                      labelText: strings.profileAvatarUrlLabel,
+                      hintText: strings.profileAvatarUrlHint,
+                      fillColor: const Color(0xFF141418),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _PrimaryWhitePillButton(
+                  icon: SonaIcons.check,
+                  label: strings.profileSave,
                   onPressed: () async {
-                    _profileNameController.clear();
-                    _profileAvatarController.clear();
-                    final res = await settings.resetCustomProfile();
+                    final res = await settings.setCustomProfile(
+                      displayName: _profileNameController.text,
+                      avatarPath: _profileAvatarController.text,
+                    );
                     if (!mounted) return;
                     if (res.ok) {
-                      _showStatus(strings.profileResetToast(service));
+                      _showStatus(strings.profileSavedToast);
                     } else if (res case CommandFailure(:final failure)) {
                       _showStatus(failure.userMessage, isError: true);
                     }
                   },
                 ),
-            ],
-          ),
-        ],
+                _SurfacePillButton(
+                  icon: SonaIcons.image,
+                  label: strings.profileChoosePhoto,
+                  onPressed: _loadingDroppedAvatar
+                      ? null
+                      : () => _pickLocalProfileImage(strings),
+                ),
+                if (settings.hasCustomProfile)
+                  _SurfacePillButton(
+                    icon: SonaIcons.refresh,
+                    label: strings.profileReset(service),
+                    onPressed: () async {
+                      _profileNameController.clear();
+                      _profileAvatarController.clear();
+                      final res = await settings.resetCustomProfile();
+                      if (!mounted) return;
+                      if (res.ok) {
+                        _showStatus(strings.profileResetToast(service));
+                      } else if (res case CommandFailure(:final failure)) {
+                        _showStatus(failure.userMessage, isError: true);
+                      }
+                    },
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1166,37 +1258,6 @@ final class _SettingsScreenState extends State<SettingsScreen> {
               ],
               onSelected: (layout) =>
                   unawaited(settings.setPlayerBarLayout(layout)),
-            ),
-          ),
-          _SettingsRow(
-            stacked: true,
-            title: strings.sidebarPlaylistLayoutTitle,
-            subtitle: strings.sidebarPlaylistLayoutSubtitle,
-            trailing: SonaSelectMenu<SidebarPlaylistLayout>(
-              key: const Key('settings_sidebar_playlist_layout'),
-              selectedValue: settings.sidebarPlaylistLayout,
-              semanticLabel: strings.sidebarPlaylistLayoutTitle,
-              reducedMotion: settings.performanceMode,
-              width: 210,
-              menuWidth: 210,
-              menuKey: const Key('sidebar-playlist-layout-menu'),
-              highlightKey: const Key('sidebar-playlist-layout-highlight'),
-              options: [
-                SonaSelectOption(
-                  value: SidebarPlaylistLayout.youtubeMusic,
-                  label: strings.layoutYouTubeMusic,
-                  itemKey: const ValueKey(
-                    'sidebar-playlist-layout-youtubeMusic',
-                  ),
-                ),
-                SonaSelectOption(
-                  value: SidebarPlaylistLayout.artwork,
-                  label: strings.layoutArtworkSidebar,
-                  itemKey: const ValueKey('sidebar-playlist-layout-artwork'),
-                ),
-              ],
-              onSelected: (layout) =>
-                  unawaited(settings.setSidebarPlaylistLayout(layout)),
             ),
           ),
           _SettingsRow(
@@ -1569,10 +1630,10 @@ final class _ThemeModeButtonState extends State<_ThemeModeButton> {
       child: GestureDetector(
         onTap: widget.onTap,
         child: AnimatedContainer(
-          duration: disableAnim
-              ? Duration.zero
-              : const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
+          duration: AppTheme.effectiveAccentControlDuration(
+            disableAnimations: disableAnim,
+          ),
+          curve: Curves.easeInOutCubic,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
           decoration: BoxDecoration(
             color: widget.selected
@@ -1773,11 +1834,15 @@ final class _AudioDeviceRadioCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorDuration = AppTheme.effectiveAccentControlDuration(
+      disableAnimations: MediaQuery.disableAnimationsOf(context),
+    );
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
+        duration: colorDuration,
+        curve: Curves.easeInOutCubic,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
           color: selected
@@ -1839,7 +1904,8 @@ final class _AudioDeviceRadioCard extends StatelessWidget {
             ),
             const SizedBox(width: 10),
             AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
+              duration: colorDuration,
+              curve: Curves.easeInOutCubic,
               width: 16,
               height: 16,
               decoration: BoxDecoration(
@@ -2080,14 +2146,32 @@ final class _EqualizerCurveCardState extends State<_EqualizerCurveCard> {
                                 children: [
                                   Positioned.fill(
                                     child: RepaintBoundary(
-                                      child: CustomPaint(
-                                        painter: _EqBezierCurvePainter(
-                                          gainsDb: eq.bandGainsDb,
-                                          accentColor: eq.enabled
+                                      child: TweenAnimationBuilder<Color?>(
+                                        tween: ColorTween(
+                                          end: eq.enabled
                                               ? accentColor
                                               : AppColors.textDim,
-                                          enabled: eq.enabled,
                                         ),
+                                        duration:
+                                            AppTheme.effectiveAccentControlDuration(
+                                              disableAnimations:
+                                                  MediaQuery.disableAnimationsOf(
+                                                    context,
+                                                  ),
+                                            ),
+                                        curve: Curves.easeInOutCubic,
+                                        builder: (context, animatedAccent, _) =>
+                                            CustomPaint(
+                                              painter: _EqBezierCurvePainter(
+                                                gainsDb: eq.bandGainsDb,
+                                                accentColor:
+                                                    animatedAccent ??
+                                                    (eq.enabled
+                                                        ? accentColor
+                                                        : AppColors.textDim),
+                                                enabled: eq.enabled,
+                                              ),
+                                            ),
                                       ),
                                     ),
                                   ),
@@ -2374,11 +2458,15 @@ final class _EqPresetChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colorDuration = AppTheme.effectiveAccentControlDuration(
+      disableAnimations: MediaQuery.disableAnimationsOf(context),
+    );
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(999),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
+        duration: colorDuration,
+        curve: Curves.easeInOutCubic,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
           color: selected

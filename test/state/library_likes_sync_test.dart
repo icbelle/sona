@@ -767,16 +767,17 @@ void main() {
       expect(settings.heatwaveEnabled, isTrue);
       expect(settings.queueNoticeDuration, const Duration(milliseconds: 2500));
       expect(settings.playerBarLayout, PlayerBarLayout.youtubeMusic);
-      expect(
-        settings.sidebarPlaylistLayout,
-        SidebarPlaylistLayout.youtubeMusic,
-      );
+      expect(settings.sidebarPlaylistLayout, SidebarPlaylistLayout.artwork);
+      expect(settings.showSidebarPlaylistArtwork, isTrue);
 
       await settings.setPlayerBarLayout(PlayerBarLayout.centered);
-      await settings.setSidebarPlaylistLayout(SidebarPlaylistLayout.artwork);
+      await settings.setSidebarPlaylistLayout(
+        SidebarPlaylistLayout.youtubeMusic,
+      );
       await settings.setResonanceEnabled(false);
       expect(settings.heatwaveEnabled, isFalse);
       expect(settings.isCenteredPlayerBarLayout, isTrue);
+      expect(settings.sidebarPlaylistLayout, SidebarPlaylistLayout.artwork);
       expect(settings.showSidebarPlaylistArtwork, isTrue);
 
       final reloaded = SettingsState(auth: auth, settingsStore: store);

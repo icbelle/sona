@@ -23,6 +23,13 @@ final class AppToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final colorDuration = AppTheme.effectiveAccentControlDuration(
+      disableAnimations: disableAnim,
+    );
+    final alignDuration = disableAnim
+        ? Duration.zero
+        : const Duration(milliseconds: 200);
     return Semantics(
       toggled: value,
       label: semanticLabel,
@@ -33,8 +40,8 @@ final class AppToggle extends StatelessWidget {
         child: GestureDetector(
           onTap: onChanged != null ? () => onChanged!(!value) : null,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.easeOutCubic,
+            duration: colorDuration,
+            curve: Curves.easeInOutCubic,
             width: 40,
             height: 22,
             padding: const EdgeInsets.all(3),
@@ -43,10 +50,12 @@ final class AppToggle extends StatelessWidget {
               borderRadius: BorderRadius.circular(999),
             ),
             child: AnimatedAlign(
-              duration: const Duration(milliseconds: 200),
+              duration: alignDuration,
               curve: Curves.easeOutCubic,
               alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-              child: Container(
+              child: AnimatedContainer(
+                duration: colorDuration,
+                curve: Curves.easeInOutCubic,
                 width: 16,
                 height: 16,
                 decoration: BoxDecoration(

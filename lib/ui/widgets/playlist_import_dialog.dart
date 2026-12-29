@@ -5,7 +5,6 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -127,28 +126,16 @@ final class _PlaylistImportDialogState extends State<_PlaylistImportDialog> {
   Future<void> _applyCoverPath(String rawInput) async {
     final trimmed = rawInput.trim();
     if (trimmed.isEmpty) return;
-    final isDataImage =
-        trimmed.startsWith('data:image/') && trimmed.contains(';base64,');
-    final uri = isDataImage ? null : Uri.tryParse(trimmed);
-    final isHttps = uri != null && uri.isScheme('https') && uri.host.isNotEmpty;
-    if (isHttps && mounted) {
+    final uri = Uri.tryParse(trimmed);
+    final isWebUrl =
+        uri != null &&
+        (uri.isScheme('https') || uri.isScheme('http')) &&
+        uri.host.isNotEmpty;
+    if (isWebUrl && mounted) {
       setState(() => _loadingDroppedCover = true);
     }
     try {
-      final String localPath;
-      if (isDataImage) {
-        localPath = await materializeDataImageUriToTemp(trimmed);
-      } else if (isHttps) {
-        localPath = await downloadDroppedCoverToTemp(trimmed);
-      } else if (uri != null && uri.isScheme('file')) {
-        localPath = File.fromUri(uri).path;
-      } else {
-        localPath = trimmed;
-      }
-      final file = File(localPath);
-      if (!await file.exists()) {
-        throw const FormatException();
-      }
+      final file = await resolveDroppedImageToLocalFile(trimmed);
       if (!mounted) return;
       setState(() {
         _customCoverFileUri = file.uri.toString();

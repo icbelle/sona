@@ -1439,6 +1439,82 @@ final class QueueState extends ChangeNotifier {
     return res;
   }
 
+  /// Appends a batch of [tracks] (e.g. a 500+ song playlist) to the user's
+  /// explicit queue in a single state update and persistence write.
+  Future<CommandResult> addTracksToQueue(
+    List<Track> tracks, {
+    QueueOrigin origin = QueueOrigin.home,
+  }) async {
+    if (tracks.isEmpty) return const CommandSuccess<int>(0);
+    if (_snapshot.items.isEmpty) {
+      _snapshot = _snapshot.copyWith(autoplayEnabled: false);
+      return loadTracks(tracks, origin: origin, autoPlay: true);
+    }
+
+    var curIdx = _snapshot.currentIndex;
+    if (curIdx >= _primaryItems.length && curIdx < _snapshot.items.length) {
+      final playing = _snapshot.items[curIdx].copyWith(isAutoplay: false);
+      _primaryItems = List<QueueItem>.unmodifiable([..._primaryItems, playing]);
+      _autoplayItems = List<QueueItem>.unmodifiable(
+        _autoplayItems.where((i) => i.track.videoId != playing.track.videoId),
+      );
+      curIdx = _primaryItems.length - 1;
+    }
+
+    final appended = _tracksToQueueItems(tracks, origin, isAutoplay: false);
+    _primaryItems = List<QueueItem>.unmodifiable([
+      ..._primaryItems,
+      ...appended,
+    ]);
+    final effective = _effectiveItems(autoplay: false);
+    _snapshot = _snapshot.copyWith(
+      items: effective,
+      currentIndex: effective.isEmpty
+          ? -1
+          : curIdx.clamp(0, effective.length - 1),
+      primaryCount: _primaryItems.length,
+      autoplayEnabled: false,
+    );
+    final res = CommandSuccess<int>(appended.length);
+    _lastResult = res;
+    notifyListeners();
+    await _onQueueMutated?.call();
+    return res;
+  }
+
+  /// Appends continuation tracks loaded after playback already started from
+  /// an active playlist, without restarting playback or toggling autoplay.
+  Future<void> appendPlaylistTailTracks(
+    List<Track> extraTracks, {
+    required String expectedActiveVideoId,
+    QueueOrigin origin = QueueOrigin.home,
+  }) async {
+    if (extraTracks.isEmpty) return;
+    if (_snapshot.currentItem?.track.videoId != expectedActiveVideoId) return;
+    final appended = _tracksToQueueItems(
+      extraTracks,
+      origin,
+      isAutoplay: false,
+    );
+    _primaryItems = List<QueueItem>.unmodifiable([
+      ..._primaryItems,
+      ...appended,
+    ]);
+    if (_unshuffledPrimary != null) {
+      _unshuffledPrimary = List<QueueItem>.unmodifiable([
+        ..._unshuffledPrimary!,
+        ...appended,
+      ]);
+    }
+    final effective = _effectiveItems();
+    _snapshot = _snapshot.copyWith(
+      items: effective,
+      primaryCount: _primaryItems.length,
+    );
+    notifyListeners();
+    await _onQueueMutated?.call();
+  }
+
   void _maybeAutoExtend() {
     if (!_snapshot.autoplayEnabled ||
         !_snapshot.hasMore ||

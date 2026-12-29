@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ytmusic_client/state/models/models.dart';
 import 'package:ytmusic_client/ui/widgets/motion/feed_entrance.dart';
+import 'package:ytmusic_client/ui/widgets/performance_backdrop.dart';
 
 import 'visual_effects_preferences.dart';
 import 'visual_frame_clock.dart';
@@ -180,6 +181,14 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
   Offset get debugOrigin => origin;
   bool get debugIsAppVisible =>
       lifecycleAllowsAnimation(_life, pauseWhenUnfocused: _pause);
+  bool get _canBlendColor =>
+      _progress < 1.0 &&
+      widget.enabled &&
+      debugIsAppVisible &&
+      _enabled &&
+      !widget.reducedMotion &&
+      !widget.isTransitioning;
+
   bool get debugCanTick =>
       widget.enabled &&
       (!_player || widget.isPlaying) &&
@@ -217,6 +226,7 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
     end = readPalette();
     start = widget.scene.memory ?? end;
     inks = List.of(start);
+    _progress = listEquals(start, end) ? 1.0 : 0.0;
     if (widget.enabled &&
         !widget.reducedMotion &&
         WidgetsBinding.instance is WidgetsFlutterBinding) {
@@ -288,7 +298,7 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
       start = List.of(inks);
       end = next;
       _progress = 0;
-      if (widget.reducedMotion || (_player && !widget.isPlaying)) {
+      if (widget.reducedMotion) {
         _blend(2);
         frame.value++;
       }
@@ -322,7 +332,7 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
   }
 
   void _sync() {
-    final active = debugCanTick && shader != null;
+    final active = (debugCanTick || _canBlendColor) && shader != null;
     // Schedule only useful frames, including on 144/240 Hz displays.
     _clock.setInterval(
       !active
@@ -331,7 +341,7 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
               hasTrack: _player || widget.hasTrack || widget.isPlaying,
             ),
     );
-    final listen = active && _player;
+    final listen = debugCanTick && shader != null && _player;
     if (_meter != listen) {
       _session++;
       _meter = listen;
@@ -407,16 +417,21 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
   void _advancePlayer(Duration elapsed) {
     final seconds = elapsed.inMicroseconds / Duration.microsecondsPerSecond;
     final dt = math.min(.072, seconds);
-    _poll(dt);
-    focus = Offset.lerp(focus, _destination, 1 - math.exp(-dt * 9))!;
     _blend(seconds);
-    _age += dt;
-    _presence +=
-        ((_inside ? 1.0 : 0.0) - _presence) *
-        (1 - math.exp(-dt * (_inside ? 7 : 4)));
-    _trail = Offset.lerp(_trail, focus, 1 - math.exp(-dt * 5))!;
-    _stepPlayerEnvelope(dt);
+    if (debugCanTick) {
+      _poll(dt);
+      focus = Offset.lerp(focus, _destination, 1 - math.exp(-dt * 9))!;
+      _age += dt;
+      _presence +=
+          ((_inside ? 1.0 : 0.0) - _presence) *
+          (1 - math.exp(-dt * (_inside ? 7 : 4)));
+      _trail = Offset.lerp(_trail, focus, 1 - math.exp(-dt * 5))!;
+      _stepPlayerEnvelope(dt);
+    }
     frame.value++;
+    if (!debugCanTick && _progress >= 1.0) {
+      _sync();
+    }
   }
 
   @override
@@ -493,22 +508,16 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
             children: [
               if (!widget.enabled)
                 RepaintBoundary(child: widget.fallback)
+              else if (shader == null || widget.reducedMotion)
+                AnimatedAmbientGradient(
+                  center: const Alignment(-0.7, 0.7),
+                  radius: 1.4,
+                  reducedMotion: widget.reducedMotion,
+                  colors: [Color(widget.palette.darkSurfaceArgb), Colors.black],
+                )
               else
                 RepaintBoundary(
-                  child: shader == null || widget.reducedMotion
-                      ? DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.bottomLeft,
-                              end: Alignment.topCenter,
-                              colors: [
-                                Color(widget.palette.darkSurfaceArgb),
-                                Colors.black,
-                              ],
-                            ),
-                          ),
-                        )
-                      : CustomPaint(painter: _ScenePainter(this)),
+                  child: CustomPaint(painter: _ScenePainter(this)),
                 ),
               if (!_player && widget.enabled)
                 IgnorePointer(

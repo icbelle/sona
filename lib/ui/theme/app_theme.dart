@@ -255,15 +255,44 @@ abstract final class AppTheme {
   static const Duration accentDuration = Duration(milliseconds: 2000);
   static const Duration reducedAccentDuration = Duration(milliseconds: 250);
 
+  /// Smooth, isolated backdrop & accent control transition timings used in
+  /// place of root `MaterialApp` `ThemeData.lerp` so switching static theme
+  /// colors or tracks fades silkily across every screen at 0 idle FPS without
+  /// rebuilding 300+ Material widgets per frame.
+  static const Duration backdropTransitionDuration = Duration(
+    milliseconds: 650,
+  );
+  static const Duration reducedBackdropTransitionDuration = Duration(
+    milliseconds: 220,
+  );
+  static const Duration accentControlTransitionDuration = Duration(
+    milliseconds: 360,
+  );
+
   /// Instant root `MaterialApp` theme swap so track-change palette updates
   /// never trigger a multi-second `AnimatedTheme` full-tree `ThemeData.lerp`
-  /// rebuild storm. Ambient shaders (`ShoreBackdrop` / `ResonanceBackdrop`)
-  /// still blend palette colors smoothly over [accentDuration] on the GPU.
+  /// rebuild storm. Ambient shaders (`ShoreBackdrop` / `ResonanceBackdrop`),
+  /// [AnimatedAmbientGradient] backdrops, and accent controls interpolate
+  /// smoothly without full-tree theme churn.
   static const Duration rootThemeAnimationDuration = Duration.zero;
   static const Curve accentCurve = Curves.easeInOutCubic;
 
   static Duration effectiveAccentDuration({required bool reducedMotion}) =>
       reducedMotion ? reducedAccentDuration : accentDuration;
+
+  static Duration effectiveBackdropTransitionDuration({
+    required bool reducedMotion,
+    required bool disableAnimations,
+  }) {
+    if (disableAnimations) return Duration.zero;
+    return reducedMotion
+        ? reducedBackdropTransitionDuration
+        : backdropTransitionDuration;
+  }
+
+  static Duration effectiveAccentControlDuration({
+    required bool disableAnimations,
+  }) => disableAnimations ? Duration.zero : accentControlTransitionDuration;
 
   static AppPaletteColors? _cachedPaletteColors;
   static ThemeData? _cachedDarkTheme;
