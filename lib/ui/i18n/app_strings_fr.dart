@@ -1243,6 +1243,21 @@ final class _FrStrings extends AppStrings {
   @override
   String get listeningAccountFilter => 'Filtrer les statistiques par compte';
   @override
+  String get searchHistoryNoMatch => 'Aucune recherche correspondante';
+  @override
+  String get playlistDropNetwork =>
+      'Vérifiez la connexion et réessayez d’ajouter le titre.';
+  @override
+  String get playlistDropAuth =>
+      'Vérifiez le compte connecté et les droits sur cette playlist.';
+  @override
+  String get playlistDropFailure =>
+      'Ajout impossible. Choisis une playlist modifiable ou vérifie ton compte.';
+  @override
+  String get playlistReadOnly => 'Playlist en lecture seule';
+  @override
+  String hotkeyAlternative(String keys) => 'Essaie $keys';
+  @override
   String get searchHistoryEmpty => 'Aucun historique de recherche';
   @override
   String get actionPinToSidebar => 'Épingler dans la barre latérale';

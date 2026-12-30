@@ -113,6 +113,7 @@ final class PlayerAdapter {
     final lower = error.toString().toLowerCase();
     return lower.contains('handshakeexception') ||
         lower.contains('tlsexception') ||
+        lower.contains('tls handshake') ||
         lower.contains('decode_error') ||
         lower.contains('tls13_client') ||
         lower.contains('ssl_handshake') ||
@@ -497,6 +498,9 @@ final class PlayerAdapter {
         lastOtherFailure = e;
         continue;
       } on InnerTubeException catch (e) {
+        if (isTlsProbeError(e)) {
+          sawTlsFailure = true;
+        }
         logs.add(
           '[player] ${candidate.clientName}: ${e.runtimeType} (${e.message})',
         );

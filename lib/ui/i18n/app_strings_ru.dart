@@ -1285,6 +1285,21 @@ final class _RuStrings extends AppStrings {
   @override
   String get listeningAccountFilter => 'Фильтр статистики по аккаунту';
   @override
+  String get searchHistoryNoMatch => 'В истории нет совпадений';
+  @override
+  String get playlistDropNetwork =>
+      'Проверьте подключение и повторите добавление трека.';
+  @override
+  String get playlistDropAuth =>
+      'Проверьте аккаунт и права на изменение плейлиста.';
+  @override
+  String get playlistDropFailure =>
+      'Не удалось добавить трек. Выберите редактируемый плейлист или проверьте аккаунт.';
+  @override
+  String get playlistReadOnly => 'Плейлист только для чтения';
+  @override
+  String hotkeyAlternative(String keys) => 'Попробуйте $keys';
+  @override
   String get searchHistoryEmpty => 'История поиска пуста';
   @override
   String get actionPinToSidebar => 'Закрепить слева';

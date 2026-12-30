@@ -48,41 +48,115 @@ class _Destination extends State<TrackDestination>
     super.dispose();
   }
 
+  Future<bool?>? _permission;
+  bool _readOnly = false;
+  bool get canDrop =>
+      widget.yt.isLikedMusic || (widget.yt.canManage && !_readOnly);
+
+  @override
+  void didUpdateWidget(TrackDestination oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.yt.playlistId != widget.yt.playlistId ||
+        oldWidget.yt.isEditable != widget.yt.isEditable ||
+        oldWidget.app != widget.app) {
+      _permission = null;
+      _readOnly = false;
+    }
+  }
+
+  bool enter(DragTargetDetails<SonaTrackDragData> details) {
+    if (details.data.scope != widget.app.settings.libraryScope || !canDrop) {
+      return false;
+    }
+    if (!widget.yt.isLikedMusic && widget.yt.isEditable == null) {
+      final scope = details.data.scope;
+      final pending = widget.app.library.checkDropPermission(widget.yt);
+      _permission = pending;
+      pending.then((value) {
+        if (mounted &&
+            identical(_permission, pending) &&
+            scope == widget.app.settings.libraryScope &&
+            value == false) {
+          setState(() => _readOnly = true);
+        }
+      });
+    }
+    return true;
+  }
+
   Future<void> accept(SonaTrackDragData d) async {
     final app = widget.app;
-    if (!MediaQuery.disableAnimationsOf(context)) pulse.forward(from: 0);
     final y = widget.yt;
-    final t = d.track;
-    final ok = y.isLikedMusic
-        ? app.library.isLiked(t.videoId) ||
-              await app.library.setTrackRating(t, TrackRating.liked)
-                  is CommandSuccess
-        : await app.library.addTrackToPlaylist(playlist: y, videoId: t.videoId)
-              is CommandSuccess<String>;
-    if (!mounted || d.scope != app.settings.libraryScope) return;
+    final generation = app.library.accountGeneration;
+    bool current() =>
+        identical(app, widget.app) &&
+        generation == app.library.accountGeneration &&
+        d.scope == app.settings.libraryScope &&
+        widget.yt.playlistId == y.playlistId;
+    if (!mounted || !current()) return;
+    final allowed = await _permission;
+    if (!mounted || !current()) return;
     final strings = AppStrings.ofCode(app.settings.localeCode);
-    AppToastHost.show(
-      context,
-      message: ok ? strings.writeSuccess : strings.writeFailure,
-    );
+    if (allowed == false || !canDrop) {
+      AppToastHost.show(context, message: strings.playlistReadOnly);
+      return;
+    }
+    final t = d.track;
+    final result = y.isLikedMusic
+        ? app.library.isLiked(t.videoId)
+              ? const CommandSuccess<void>()
+              : await app.library.setTrackRating(t, TrackRating.liked)
+        : await app.library.addTrackToPlaylist(playlist: y, videoId: t.videoId);
+    if (!mounted || !current()) return;
+    if (result.ok && !MediaQuery.disableAnimationsOf(context)) {
+      pulse.forward(from: 0);
+    }
+    final message = switch (result) {
+      CommandSuccess() => strings.writeSuccess,
+      CommandFailure(failure: InvalidState()) => strings.playlistReadOnly,
+      CommandFailure(failure: NetworkFailure()) => strings.playlistDropNetwork,
+      CommandFailure(failure: AuthRequired()) => strings.playlistDropAuth,
+      _ => strings.playlistDropFailure,
+    };
+    AppToastHost.show(context, message: message);
   }
 
   @override
   Widget build(BuildContext context) {
     return DragTarget<SonaTrackDragData>(
-      onWillAcceptWithDetails: (d) =>
-          d.data.scope == widget.app.settings.libraryScope,
+      onWillAcceptWithDetails: enter,
+      onLeave: (_) {
+        _permission = null;
+        _readOnly = false;
+      },
       onAcceptWithDetails: (d) => accept(d.data),
-      builder: (_, list, _) => ClipRRect(
+      builder: (_, list, rejected) => ClipRRect(
         borderRadius: BorderRadius.circular(12),
         child: AnimatedContainer(
           duration: MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
               : const Duration(milliseconds: 140),
-          color: widget.accent.withValues(alpha: list.isEmpty ? 0 : .25),
+          color: widget.accent.withValues(
+            alpha: list.isEmpty || !canDrop ? 0 : .25,
+          ),
           child: CustomPaint(
             foregroundPainter: _Wave(pulse, widget.accent),
-            child: widget.child,
+            child: (rejected.isNotEmpty || list.isNotEmpty) && !canDrop
+                ? Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Opacity(opacity: 0.45, child: widget.child),
+                      Icon(
+                        SonaIcons.removeCircle,
+                        size: 20,
+                        color: AppColors.danger,
+                        semanticLabel: AppStrings.ofCode(
+                          widget.app.settings.localeCode,
+                        ).playlistReadOnly,
+                      ),
+                    ],
+                  )
+                : widget.child,
           ),
         ),
       ),

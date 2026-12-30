@@ -29,7 +29,7 @@ final class SearchAdapter {
   static SearchFilter? inferFilterFromTitle(String title) {
     final lower = title.trim().toLowerCase();
     if (lower.isEmpty) return null;
-    if (lower == 'songs') return SearchFilter.songs;
+    if (lower == 'songs' || lower == 'şarkılar') return SearchFilter.songs;
     if (lower == 'videos' || lower.contains('music video')) {
       return SearchFilter.videos;
     }
@@ -55,7 +55,79 @@ final class SearchAdapter {
       'query': trimmed,
       'params': ?params,
     });
-    return parseSearchResponse(json, query: trimmed, filter: filter);
+    final results = parseSearchResponse(json, query: trimmed, filter: filter);
+    if (filter != SearchFilter.all) return results;
+    // One optional lookup for the whole page when a song has no parsed artist
+    // credit at all. Never match by title or ranking.
+    final missing = _items(results)
+        .whereType<FeedTrack>()
+        .map((item) => item.track)
+        .where((t) => !t.isVideo && t.artists.isEmpty)
+        .map((t) => t.videoId)
+        .toSet();
+    if (missing.isEmpty) return results;
+    try {
+      final songs = await search(
+        trimmed,
+        filter: SearchFilter.songs,
+      ).timeout(const Duration(seconds: 2));
+      final byId = {
+        for (final item in _items(songs).whereType<FeedTrack>())
+          if (missing.contains(item.track.videoId) &&
+              item.track.artists.isNotEmpty)
+            item.track.videoId: item.track.artists,
+      };
+      if (byId.isEmpty) return results;
+      FeedItem complete(FeedItem item) {
+        if (item is! FeedTrack) return item;
+        final track = item.track;
+        final artists = byId[track.videoId];
+        if (artists == null || track.artists.firstOrNull?.id != null) {
+          return item;
+        }
+        return FeedTrack(
+          track: track.withCredits(
+            artists,
+            creditedSubtitle(track.subtitle, artists),
+          ),
+        );
+      }
+
+      return SearchResults(
+        query: results.query,
+        filter: filter,
+        spellCorrection: results.spellCorrection,
+        continuation: results.continuation,
+        topResult: results.topResult == null
+            ? null
+            : complete(results.topResult!),
+        topResultSubItems: List.unmodifiable(
+          results.topResultSubItems.map(complete),
+        ),
+        shelves: List.unmodifiable(
+          results.shelves.map(
+            (s) => SearchShelf(
+              title: s.title,
+              isVideoShelf: s.isVideoShelf,
+              showAllParams: s.showAllParams,
+              showAllFilter: s.showAllFilter,
+              continuation: s.continuation,
+              items: List.unmodifiable(s.items.map(complete)),
+            ),
+          ),
+        ),
+      );
+    } catch (_) {
+      return results;
+    }
+  }
+
+  static Iterable<FeedItem> _items(SearchResults results) sync* {
+    if (results.topResult case final item?) yield item;
+    yield* results.topResultSubItems;
+    for (final shelf in results.shelves) {
+      yield* shelf.items;
+    }
   }
 
   /// Fetches the next page of results for a search continuation token.
@@ -105,21 +177,14 @@ final class SearchAdapter {
     if (primary.isEmpty) return null;
     try {
       final results = await search(primary, filter: SearchFilter.artists);
-      FeedArtist? match;
-      if (results.topResult is FeedArtist) {
-        match = results.topResult! as FeedArtist;
-      } else {
-        for (final shelf in results.shelves) {
-          for (final item in shelf.items) {
-            if (item is FeedArtist) {
-              match = item;
-              break;
-            }
-          }
-          if (match != null) break;
-        }
-      }
-      if (match == null) return null;
+      final exact = <String, FeedArtist>{
+        for (final item in _items(results).whereType<FeedArtist>())
+          if (item.name.trim().toLowerCase() == primary.toLowerCase() &&
+              item.browseId.isNotEmpty)
+            item.browseId: item,
+      };
+      if (exact.length != 1) return null;
+      final match = exact.values.single;
       String? avatarUrl;
       if (match.thumbnails.isNotEmpty) {
         final sorted = List<Thumbnail>.of(match.thumbnails)
@@ -225,6 +290,69 @@ final class SearchAdapter {
     return out;
   }
 
+  // A zero-result response may still contain playable recommendation shelves.
+  // Inspect notice containers only, never track titles or descriptions.
+  static bool _emptyNotice(Map<String, dynamic> section) {
+    if (section.containsKey('musicNoResultsRenderer') ||
+        section.containsKey('noResultsRenderer')) {
+      return true;
+    }
+    for (final key in [
+      'messageRenderer',
+      'musicMessageRenderer',
+      'backgroundPromoRenderer',
+      'musicDescriptionShelfRenderer',
+    ]) {
+      final message = asJsonMap(section[key]);
+      if (message == null) continue;
+      for (final field in [
+        'text',
+        'title',
+        'bodyText',
+        'description',
+        'message',
+      ]) {
+        final value =
+            extractRunsText(message[field])?.toLowerCase().trim() ?? '';
+        if (value.startsWith('no results') ||
+            value.startsWith('no matches') ||
+            value.startsWith("we couldn't find") ||
+            value.contains('did not match any')) {
+          return true;
+        }
+      }
+    }
+    for (final key in [
+      'itemSectionRenderer',
+      'musicCardShelfRenderer',
+      'musicShelfRenderer',
+    ]) {
+      final container = asJsonMap(section[key]);
+      if (container == null) continue;
+      for (final child in asJsonList(container['contents'])) {
+        final nested = asJsonMap(child);
+        if (nested != null && _emptyNotice(nested)) return true;
+      }
+    }
+    return false;
+  }
+
+  static bool _suggestionShelf(String name) => const {
+    'recently played',
+    'listen again',
+    'suggestions',
+    'recommended',
+    'recommended for you',
+    'you might also like',
+    'you may also like',
+    'you might like',
+    'people also listen to',
+    'popular right now',
+    'related searches',
+    'similar results',
+    'recent searches',
+  }.contains(name.trim().toLowerCase());
+
   static SearchResults _parseSectionContents(
     List<dynamic> rawSections, {
     required String query,
@@ -236,8 +364,20 @@ final class SearchAdapter {
     final topResultSubItems = <FeedItem>[];
     final seenInlineKeys = <String>{};
     final shelves = <SearchShelf>[];
+    final menuArtistIdsByVideoId = <String, String>{};
     String? topLevelContinuation = initialContinuation;
     String? firstShelfContinuation;
+
+    ArtistRef? cardOwnerArtist(FeedItem? hero) => switch (hero) {
+      FeedArtist(:final browseId, :final name)
+          when browseId.trim().isNotEmpty && name.trim().isNotEmpty =>
+        ArtistRef(id: browseId, name: name),
+      FeedAlbum(:final artistBrowseId, :final artistName)
+          when (artistBrowseId ?? '').trim().isNotEmpty &&
+              (artistName ?? '').trim().isNotEmpty =>
+        ArtistRef(id: artistBrowseId, name: artistName!),
+      _ => null,
+    };
 
     void addInlineItems(List<FeedItem> parsed) {
       for (final item in parsed) {
@@ -249,6 +389,7 @@ final class SearchAdapter {
 
     void addMusicShelf(Map<String, dynamic> musicShelf) {
       final title = extractRunsText(musicShelf['title']) ?? '';
+      if (_suggestionShelf(title)) return;
       final resolvedTitle = title.isEmpty
           ? _fallbackTitleForFilter(filter)
           : title;
@@ -261,6 +402,7 @@ final class SearchAdapter {
           rawShelfItems,
           shelfTitle: resolvedTitle,
           forceVideo: isVideoShelf,
+          menuArtistIdsByVideoId: menuArtistIdsByVideoId,
         ),
       );
       final bottomSearch = asJsonMap(
@@ -290,6 +432,9 @@ final class SearchAdapter {
     for (final rawSection in rawSections) {
       final section = asJsonMap(rawSection);
       if (section == null) continue;
+      if (_emptyNotice(section)) {
+        return SearchResults(query: query, filter: filter);
+      }
 
       if (section.containsKey('continuationItemRenderer')) {
         topLevelContinuation ??= extractContinuationItemToken([section]);
@@ -299,9 +444,11 @@ final class SearchAdapter {
       if (section.containsKey('musicResponsiveListItemRenderer') ||
           section.containsKey('musicTwoRowItemRenderer')) {
         addInlineItems(
-          HomeAdapter.parseShelfItems([
-            section,
-          ], forceVideo: filter == SearchFilter.videos),
+          HomeAdapter.parseShelfItems(
+            [section],
+            forceVideo: filter == SearchFilter.videos,
+            menuArtistIdsByVideoId: menuArtistIdsByVideoId,
+          ),
         );
         continue;
       }
@@ -320,6 +467,8 @@ final class SearchAdapter {
             HomeAdapter.parseShelfItems(
               subContents,
               forceVideo: filter == SearchFilter.videos,
+              fallbackArtist: cardOwnerArtist(parsedHero),
+              menuArtistIdsByVideoId: menuArtistIdsByVideoId,
             ),
           );
         }
@@ -375,6 +524,8 @@ final class SearchAdapter {
               HomeAdapter.parseShelfItems(
                 asJsonList(nestedCard['contents']),
                 forceVideo: filter == SearchFilter.videos,
+                fallbackArtist: cardOwnerArtist(parsedHero),
+                menuArtistIdsByVideoId: menuArtistIdsByVideoId,
               ),
             );
             continue;
@@ -383,12 +534,130 @@ final class SearchAdapter {
           if (child.containsKey('musicResponsiveListItemRenderer') ||
               child.containsKey('musicTwoRowItemRenderer')) {
             addInlineItems(
-              HomeAdapter.parseShelfItems([
-                child,
-              ], forceVideo: filter == SearchFilter.videos),
+              HomeAdapter.parseShelfItems(
+                [child],
+                forceVideo: filter == SearchFilter.videos,
+                menuArtistIdsByVideoId: menuArtistIdsByVideoId,
+              ),
             );
           }
         }
+      }
+    }
+
+    // Resolve remaining uncredited tracks whose menu "Go to artist" browseId
+    // matches an explicitly verified artist present on the same search page.
+    if (menuArtistIdsByVideoId.isNotEmpty) {
+      final knownArtistsById = <String, ArtistRef>{};
+      void registerArtist(String? rawId, String? rawName) {
+        final normalized = BrowseAdapter.normalizeArtistChannelId(rawId);
+        final name = rawName?.trim() ?? '';
+        if (normalized.isEmpty || name.isEmpty) return;
+        knownArtistsById.putIfAbsent(
+          normalized,
+          () => ArtistRef(id: rawId?.trim(), name: name),
+        );
+      }
+
+      void collectFromItem(FeedItem item) {
+        switch (item) {
+          case FeedArtist(:final browseId, :final name):
+            registerArtist(browseId, name);
+          case FeedAlbum(:final artistBrowseId, :final artistName):
+            registerArtist(artistBrowseId, artistName);
+          case FeedTrack(:final track):
+            for (final a in track.artists) {
+              registerArtist(a.id, a.name);
+            }
+          case FeedPlaylist():
+            break;
+        }
+      }
+
+      if (topResult != null) collectFromItem(topResult);
+      for (final item in topResultSubItems) {
+        collectFromItem(item);
+      }
+      for (final shelf in shelves) {
+        for (final item in shelf.items) {
+          collectFromItem(item);
+        }
+      }
+
+      if (knownArtistsById.isNotEmpty) {
+        FeedItem fillFromMenu(FeedItem item) {
+          if (item is! FeedTrack || item.track.artists.isNotEmpty) return item;
+          final rawMenuId = menuArtistIdsByVideoId[item.track.videoId];
+          if (rawMenuId == null) return item;
+          final matched =
+              knownArtistsById[BrowseAdapter.normalizeArtistChannelId(
+                rawMenuId,
+              )];
+          if (matched == null) return item;
+          final credits = [matched];
+          return FeedTrack(
+            track: item.track.withCredits(
+              credits,
+              creditedSubtitle(item.track.subtitle, credits),
+            ),
+          );
+        }
+
+        if (topResult != null) topResult = fillFromMenu(topResult);
+        for (var i = 0; i < topResultSubItems.length; i++) {
+          topResultSubItems[i] = fillFromMenu(topResultSubItems[i]);
+        }
+        for (var i = 0; i < shelves.length; i++) {
+          final shelf = shelves[i];
+          shelves[i] = SearchShelf(
+            title: shelf.title,
+            items: List<FeedItem>.unmodifiable(shelf.items.map(fillFromMenu)),
+            isVideoShelf: shelf.isVideoShelf,
+            showAllParams: shelf.showAllParams,
+            showAllFilter: shelf.showAllFilter,
+            continuation: shelf.continuation,
+          );
+        }
+      }
+    }
+
+    // Unlabelled fallback for long identifier-like queries. Do not apply
+    // literal matching to ordinary searches or corrected queries.
+    if (spellCorrection == null &&
+        RegExp(r'^[A-Za-z0-9]{16,}$').hasMatch(query) &&
+        RegExp('[0-9]').hasMatch(query) &&
+        RegExp('[a-zA-Z]').hasMatch(query)) {
+      final token = query.toLowerCase();
+      bool matches(FeedItem item) {
+        final fields = switch (item) {
+          FeedTrack(:final track) => [
+            track.videoId,
+            track.title,
+            track.artistLabel,
+            track.album?.name,
+            track.subtitle,
+          ],
+          FeedAlbum(:final album, :final browseId, :final subtitle) => [
+            browseId,
+            album.name,
+            subtitle,
+          ],
+          FeedArtist(:final name, :final browseId) => [browseId, name],
+          FeedPlaylist(:final title, :final browseId) => [browseId, title],
+        };
+        return fields.nonNulls
+            .join()
+            .toLowerCase()
+            .replaceAll(RegExp('[^a-z0-9]'), '')
+            .contains(token);
+      }
+
+      if (![
+        ?topResult,
+        ...topResultSubItems,
+        for (final shelf in shelves) ...shelf.items,
+      ].any(matches)) {
+        return SearchResults(query: query, filter: filter);
       }
     }
 
@@ -691,7 +960,7 @@ final class SearchAdapter {
 
     final videoId = asNonEmptyString(watch?['videoId']);
     if (videoId != null) {
-      final byline = parseBylineRuns(card['subtitle']);
+      final byline = parseTrackByline(card);
       final subtitleLower = (rawSubtitle ?? '').toLowerCase();
       final videoType = extractMusicVideoType(watch);
       final isVideo =
@@ -714,7 +983,7 @@ final class SearchAdapter {
           explicit: hasExplicitBadge(card['subtitleBadges']),
           videoType: videoType,
           isVideo: isVideo,
-          subtitle: rawSubtitle,
+          subtitle: creditedSubtitle(rawSubtitle, byline.artists),
         ),
       );
     }

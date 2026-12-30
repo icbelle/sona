@@ -18,6 +18,7 @@ import 'package:ytmusic_client/ui/widgets/beat_indicator.dart';
 import 'package:ytmusic_client/ui/widgets/motion/sliding_tabs.dart';
 import 'package:ytmusic_client/ui/widgets/track_actions.dart';
 import 'package:ytmusic_client/ui/widgets/track_artwork.dart';
+import 'package:ytmusic_client/ui/widgets/track_tile.dart';
 
 final class SearchScreen extends StatelessWidget {
   const SearchScreen({
@@ -36,15 +37,21 @@ final class SearchScreen extends StatelessWidget {
   Future<void> _activateFeedItem(FeedItem item) async {
     switch (item) {
       case FeedTrack(:final track):
-        await appState.queue.startRadio(track, autoPlay: true);
+        await appState.queue.playSearchTrack(track);
       case FeedArtist(:final browseId, :final name):
         await appState.library.openArtist(browseId: browseId, artistName: name);
-      case FeedAlbum(:final browseId, :final album, :final subtitle):
+      case FeedAlbum(
+        :final browseId,
+        :final album,
+        :final subtitle,
+        :final thumbnails,
+      ):
         if (onOpenPlaylist != null) {
           onOpenPlaylist!(
             LibraryPlaylist(
               browseId: browseId,
               title: album.name,
+              thumbnails: thumbnails,
               subtitle: subtitle ?? '',
             ),
           );
@@ -1024,231 +1031,241 @@ final class _SearchResultRowState extends State<_SearchResultRow> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onSecondaryTapDown: (d) => showFeedItemContextMenu(
-          context: context,
-          globalPosition: d.globalPosition,
-          appState: widget.appState,
-          strings: widget.strings,
-          item: item,
-          onPlay: widget.onTap,
-        ),
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          margin: const EdgeInsets.symmetric(vertical: 2),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: _hovered || widget.isActive
-                ? AppColors.cardHover
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
+      child: Material(
+        type: MaterialType.transparency,
+        child: TrackRowInk(
+          borderRadius: BorderRadius.circular(8),
+          onSecondaryTapDown: (d) => showFeedItemContextMenu(
+            context: context,
+            globalPosition: d.globalPosition,
+            appState: widget.appState,
+            strings: widget.strings,
+            item: item,
+            onPlay: widget.onTap,
           ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: artW,
-                height: artH,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    TrackArtwork(
-                      url: thumbUrl,
-                      size: artH,
-                      width: artW,
-                      height: artH,
-                      borderRadius: isRound ? 999 : 6,
-                      fallbackIcon: isRound
-                          ? SonaIcons.artist
-                          : (isVideo
-                                ? SonaIcons.videoMode
-                                : SonaIcons.musicNote),
-                    ),
-                    if (_hovered || widget.isActive)
-                      Container(
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.52),
-                          borderRadius: BorderRadius.circular(
-                            isRound ? 999 : 6,
-                          ),
-                        ),
-                        child: Icon(
-                          isRound
-                              ? SonaIcons.artist
-                              : (widget.isPlaying
-                                    ? SonaIcons.pause
-                                    : SonaIcons.play),
-                          size: 22,
-                          color: Colors.white,
-                        ),
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            margin: const EdgeInsets.symmetric(vertical: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: _hovered || widget.isActive
+                  ? AppColors.cardHover
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: artW,
+                  height: artH,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      TrackArtwork(
+                        url: thumbUrl,
+                        size: artH,
+                        width: artW,
+                        height: artH,
+                        borderRadius: isRound ? 999 : 6,
+                        fallbackIcon: isRound
+                            ? SonaIcons.artist
+                            : (isVideo
+                                  ? SonaIcons.videoMode
+                                  : SonaIcons.musicNote),
                       ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      children: [
-                        if (track?.explicit == true) ...[
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                              vertical: 1,
-                            ),
-                            margin: const EdgeInsets.only(right: 6),
-                            decoration: BoxDecoration(
-                              color: AppColors.textDim.withValues(alpha: 0.3),
-                              borderRadius: BorderRadius.circular(3),
-                            ),
-                            child: const Text(
-                              'E',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.textMuted,
-                              ),
+                      if (_hovered || widget.isActive)
+                        Container(
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.52),
+                            borderRadius: BorderRadius.circular(
+                              isRound ? 999 : 6,
                             ),
                           ),
-                        ],
-                        Expanded(
-                          child: Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: widget.isActive
-                                  ? widget.accentColor
-                                  : AppColors.textPrimary,
-                            ),
+                          child: Icon(
+                            isRound
+                                ? SonaIcons.artist
+                                : (widget.isPlaying
+                                      ? SonaIcons.pause
+                                      : SonaIcons.play),
+                            size: 22,
+                            color: Colors.white,
                           ),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    if (widget.showTypeBadge)
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                       Row(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1.5,
-                            ),
-                            margin: const EdgeInsets.only(right: 7),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.07),
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.08),
+                          if (track?.explicit == true) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 1,
+                              ),
+                              margin: const EdgeInsets.only(right: 6),
+                              decoration: BoxDecoration(
+                                color: AppColors.textDim.withValues(alpha: 0.3),
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                              child: const Text(
+                                'E',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.textMuted,
+                                ),
                               ),
                             ),
-                            child: Text(
-                              _typeBadgeLabel(item, widget.strings),
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textMuted,
-                              ),
-                            ),
-                          ),
+                          ],
                           Expanded(
                             child: Text(
-                              _stripLeadingTypeToken(subtitle),
+                              title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                color: AppColors.textMuted,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: widget.isActive
+                                    ? widget.accentColor
+                                    : AppColors.textPrimary,
                               ),
                             ),
                           ),
                         ],
-                      )
-                    else
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: AppColors.textMuted,
-                        ),
                       ),
-                  ],
-                ),
-              ),
-              if (track != null && (_hovered || downloaded)) ...[
-                IconButton(
-                  tooltip: downloaded
-                      ? widget.strings.tooltipDownloaded
-                      : widget.strings.actionDownload,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: downloaded
-                      ? null
-                      : () => widget.appState.downloads.downloadTrack(track),
-                  icon: Icon(
-                    downloaded ? SonaIcons.checkCircleFill : SonaIcons.download,
-                    size: 18,
-                    color: downloaded
-                        ? AppColors.statusGreen
-                        : AppColors.textMuted,
+                      const SizedBox(height: 2),
+                      if (widget.showTypeBadge)
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1.5,
+                              ),
+                              margin: const EdgeInsets.only(right: 7),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.07),
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.08),
+                                ),
+                              ),
+                              child: Text(
+                                _typeBadgeLabel(item, widget.strings),
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                _stripLeadingTypeToken(
+                                  subtitle,
+                                  widget.strings,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                            ),
+                          ],
+                        )
+                      else
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
-              ],
-              if (_hovered && track != null)
-                TrackRowHoverActions(
-                  compact: true,
-                  rating: widget.appState.library.ratingFor(track.videoId),
-                  strings: widget.strings,
-                  onLike: () => widget.appState.library.toggleLike(track),
-                  onDislike: () => widget.appState.library.toggleDislike(track),
-                  onMoreTap: (pos) => showTrackContextMenu(
-                    context: context,
-                    globalPosition: pos,
-                    appState: widget.appState,
-                    strings: widget.strings,
-                    track: track,
-                  ),
-                )
-              else if (_hovered)
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTapDown: (d) => showFeedItemContextMenu(
-                    context: context,
-                    globalPosition: d.globalPosition,
-                    appState: widget.appState,
-                    strings: widget.strings,
-                    item: item,
-                    onPlay: widget.onTap,
-                  ),
-                  child: const SizedBox(
-                    width: 30,
-                    height: 30,
-                    child: Icon(
-                      SonaIcons.more,
+                if (track != null && (_hovered || downloaded)) ...[
+                  IconButton(
+                    tooltip: downloaded
+                        ? widget.strings.tooltipDownloaded
+                        : widget.strings.actionDownload,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: downloaded
+                        ? null
+                        : () => widget.appState.downloads.downloadTrack(track),
+                    icon: Icon(
+                      downloaded
+                          ? SonaIcons.checkCircleFill
+                          : SonaIcons.download,
                       size: 18,
-                      color: AppColors.textPrimary,
+                      color: downloaded
+                          ? AppColors.statusGreen
+                          : AppColors.textMuted,
                     ),
                   ),
-                )
-              else if (durationText != null)
-                Padding(
-                  padding: const EdgeInsets.only(left: 8, right: 6),
-                  child: Text(
-                    durationText,
-                    style: const TextStyle(
-                      fontSize: 12.5,
-                      color: AppColors.textDim,
-                      fontFeatures: [FontFeature.tabularFigures()],
+                ],
+                if (_hovered && track != null)
+                  TrackRowHoverActions(
+                    compact: true,
+                    rating: widget.appState.library.ratingFor(track.videoId),
+                    strings: widget.strings,
+                    onLike: () => widget.appState.library.toggleLike(track),
+                    onDislike: () =>
+                        widget.appState.library.toggleDislike(track),
+                    onMoreTap: (pos) => showTrackContextMenu(
+                      context: context,
+                      globalPosition: pos,
+                      appState: widget.appState,
+                      strings: widget.strings,
+                      track: track,
+                    ),
+                  )
+                else if (_hovered)
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: (d) => showFeedItemContextMenu(
+                      context: context,
+                      globalPosition: d.globalPosition,
+                      appState: widget.appState,
+                      strings: widget.strings,
+                      item: item,
+                      onPlay: widget.onTap,
+                    ),
+                    child: const SizedBox(
+                      width: 30,
+                      height: 30,
+                      child: Icon(
+                        SonaIcons.more,
+                        size: 18,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  )
+                else if (durationText != null)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8, right: 6),
+                    child: Text(
+                      durationText,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppColors.textDim,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1329,16 +1346,28 @@ String _typeBadgeLabel(FeedItem item, AppStrings strings) {
   };
 }
 
-String _stripLeadingTypeToken(String subtitle) {
+String _stripLeadingTypeToken(String subtitle, AppStrings strings) {
   final parts = subtitle.split(RegExp(r'\s*[•·]\s*'));
   if (parts.length <= 1) return subtitle;
-  const redundant = <String>{
+  final redundant = <String>{
     'song',
     'video',
     'music video',
     'album',
     'artist',
     'playlist',
+    'şarkı',
+    'şarki',
+    'video klip',
+    'müzik videosu',
+    'albüm',
+    'sanatçı',
+    'çalma listesi',
+    strings.itemTrack.toLowerCase(),
+    strings.itemVideo.toLowerCase(),
+    strings.itemAlbum.toLowerCase(),
+    strings.itemArtist.toLowerCase(),
+    strings.itemPlaylist.toLowerCase(),
   };
   if (redundant.contains(parts.first.trim().toLowerCase())) {
     return parts.sublist(1).join(' · ');

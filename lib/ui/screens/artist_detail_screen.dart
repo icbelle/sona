@@ -38,11 +38,17 @@ final class ArtistDetailScreen extends StatelessWidget {
         await appState.queue.startRadio(track, autoPlay: true);
       case FeedArtist(:final browseId, :final name):
         await appState.library.openArtist(browseId: browseId, artistName: name);
-      case FeedAlbum(:final browseId, :final album, :final subtitle):
+      case FeedAlbum(
+        :final browseId,
+        :final album,
+        :final subtitle,
+        :final thumbnails,
+      ):
         onOpenPlaylist(
           LibraryPlaylist(
             browseId: browseId,
             title: album.name,
+            thumbnails: thumbnails,
             subtitle: subtitle ?? '',
           ),
         );
@@ -132,7 +138,10 @@ final class ArtistDetailScreen extends StatelessWidget {
                       onPressed: () {
                         final req = lib.activeArtistRequestedName;
                         if (req != null && req.isNotEmpty) {
-                          lib.openArtist(artistName: req);
+                          lib.openArtist(
+                            browseId: lib.requestedArtistId,
+                            artistName: req,
+                          );
                         }
                       },
                       child: Text(strings.retry),
@@ -240,7 +249,7 @@ final class ArtistDetailScreen extends StatelessWidget {
             ],
 
             // Horizontal Shelves (Albums, Singles, Videos, Related Artists)
-            for (final row in page.shelves) ...[
+            for (final (index, row) in page.shelves.indexed) ...[
               Text(
                 strings.localizeShelfTitle(row.title),
                 style: const TextStyle(
@@ -254,6 +263,7 @@ final class ArtistDetailScreen extends StatelessWidget {
               SizedBox(
                 height: 266,
                 child: ListView.separated(
+                  key: PageStorageKey(index),
                   scrollDirection: Axis.horizontal,
                   itemCount: row.items.length,
                   separatorBuilder: (_, _) => const SizedBox(width: 10),

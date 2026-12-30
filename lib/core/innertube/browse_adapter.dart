@@ -150,7 +150,12 @@ final class BrowseAdapter {
                   (e) =>
                       e is Map && e['playlistEditVideoAddedResultData'] != null,
                 )))) {
-      throw const FormatException('Playlist edit denied');
+      final status = asNonEmptyString(result['status']);
+      final reason =
+          status != null && RegExp(r'^STATUS_[A-Z_]{1,48}$').hasMatch(status)
+          ? status
+          : 'unconfirmed';
+      throw InnerTubeShapeException('Playlist edit denied ($reason).');
     }
   }
 
@@ -236,8 +241,24 @@ final class BrowseAdapter {
     'PENCIL',
   };
 
+  static bool? _explicitEditability(Map<dynamic, dynamic> node) {
+    for (final key in const [
+      'isEditable',
+      'canEdit',
+      'isEditablePlaylist',
+      'isOwned',
+      'isOwner',
+    ]) {
+      final value = node[key];
+      if (value is bool) return value;
+    }
+    return null;
+  }
+
   static bool _nodeIndicatesEditablePlaylist(Object? node) {
     if (node is Map) {
+      final explicit = _explicitEditability(node);
+      if (explicit != null) return explicit;
       if (node.containsKey('playlistEditorEndpoint') ||
           node.containsKey('deletePlaylistServiceEndpoint') ||
           node.containsKey('editPlaylistEndpoint') ||
@@ -914,10 +935,12 @@ final class BrowseAdapter {
     }
 
     bool? detectMenuEditable(Map<String, dynamic> renderer) {
+      final permission = _explicitEditability(renderer);
+      if (permission != null) return permission;
       final menu = asJsonMap(asJsonMap(renderer['menu'])?['menuRenderer']);
-      final items = asJsonList(menu?['items']);
-      if (items.isEmpty) return null;
-      return _nodeIndicatesEditablePlaylist(items);
+      // A compact menu may only include Play or Share, even for an owned playlist.
+      if (_nodeIndicatesEditablePlaylist(menu)) return true;
+      return null;
     }
 
     void inspectTwoRow(Map<String, dynamic> renderer) {
@@ -1048,7 +1071,30 @@ final class BrowseAdapter {
   }
 
   /// Resolves a YouTube / YouTube Music playlist ID (`PL...`, `OLAK...`, `RD...`, `LM`, or `VL...`).
+  Future<bool?> fetchPlaylistEditability(String browseId) async {
+    final id = browseId.startsWith('VL') ? browseId : 'VL$browseId';
+    final json = await _client.post('browse', {'browseId': id});
+    return parsePlaylistBrowseResponse(json).isEditablePlaylist;
+  }
+
   Future<RadioPage> fetchPlaylist(String playlistId) async {
+    RadioPage parseFirstPage(Map<String, dynamic> json) {
+      final failed = asJsonList(json['alerts']).any(
+        (raw) =>
+            asJsonMap(asJsonMap(raw)?['alertRenderer'])?['type'] == 'ERROR',
+      );
+      if (failed ||
+          (json['contents'] == null &&
+              json['header'] == null &&
+              json['continuationContents'] == null &&
+              !json.keys.any((key) => key.startsWith('onResponseReceived')))) {
+        throw const InnerTubeShapeException(
+          'The playlist could not be loaded.',
+        );
+      }
+      return parsePlaylistBrowseResponse(json);
+    }
+
     final clean = playlistId.trim();
     if (clean.isEmpty) {
       return const RadioPage(tracks: []);
@@ -1056,7 +1102,7 @@ final class BrowseAdapter {
 
     if (clean.startsWith('MP') || clean.startsWith('FE')) {
       final browseJson = await _client.post('browse', {'browseId': clean});
-      return parsePlaylistBrowseResponse(browseJson);
+      return parseFirstPage(browseJson);
     }
     final isBrowsePreferred =
         clean == 'VLLM' || clean == 'LM' || clean.startsWith('VL');
@@ -1064,7 +1110,7 @@ final class BrowseAdapter {
       final browseId = clean.startsWith('VL') ? clean : 'VL$clean';
       try {
         final browseJson = await _client.post('browse', {'browseId': browseId});
-        final browsePage = parsePlaylistBrowseResponse(browseJson);
+        final browsePage = parseFirstPage(browseJson);
         if (browsePage.tracks.isNotEmpty ||
             browsePage.playlistDescription != null ||
             browsePage.playlistPrivacy != null ||
@@ -1091,7 +1137,7 @@ final class BrowseAdapter {
 
     final browseId = clean.startsWith('VL') ? clean : 'VL$clean';
     final browseJson = await _client.post('browse', {'browseId': browseId});
-    return parsePlaylistBrowseResponse(browseJson);
+    return parseFirstPage(browseJson);
   }
 
   /// Maximum safety cap on continuation pages for a single playlist (~10,000 tracks).
@@ -1984,11 +2030,59 @@ final class BylineMetadata {
   final Duration duration;
 }
 
+/// Credits can move between columns or separate bylines across search layouts.
+/// Prefer explicit artist links and never borrow credits from a neighboring row.
+BylineMetadata parseTrackByline(Map<String, dynamic> renderer) {
+  final fields = <Object?>[
+    for (final column in asJsonList(renderer['flexColumns']).skip(1))
+      asJsonMap(
+        asJsonMap(column)?['musicResponsiveListItemFlexColumnRenderer'],
+      )?['text'],
+    renderer['subtitle'],
+    renderer['longBylineText'],
+    renderer['shortBylineText'],
+    renderer['secondSubtitle'],
+    renderer['straplineTextOne'],
+  ];
+  final parts = fields
+      .whereType<Map<String, dynamic>>()
+      .map(parseBylineRuns)
+      .toList();
+  final linked = parts.where((p) => p.artists.firstOrNull?.id != null);
+  final credits =
+      linked.firstOrNull ??
+      parts.where((p) => p.artists.isNotEmpty).firstOrNull;
+  return BylineMetadata(
+    artists: credits?.artists ?? const [],
+    album: parts.map((p) => p.album).nonNulls.firstOrNull,
+    duration:
+        parts
+            .map((p) => p.duration)
+            .where((d) => d > Duration.zero)
+            .firstOrNull ??
+        Duration.zero,
+  );
+}
+
+String? creditedSubtitle(String? subtitle, List<ArtistRef> artists) {
+  if (artists.isEmpty) return subtitle;
+  final credit = artists.map((a) => a.name).join(', ');
+  if (subtitle == null || subtitle.trim().isEmpty) return credit;
+  final parts = subtitle.split(RegExp(r'\s*[•·]\s*'));
+  if (parts.any(
+    (part) => part.toLowerCase().contains(artists.first.name.toLowerCase()),
+  )) {
+    return subtitle;
+  }
+  parts.insert(_isTypeLabel(parts.first) ? 1 : 0, credit);
+  return parts.join(' · ');
+}
+
 /// Extracts artists, album, year, and duration defensively from YouTube Music `runs`.
 BylineMetadata parseBylineRuns(Object? textObject) {
   final map = asJsonMap(textObject);
   final runs = asJsonList(map?['runs']);
-  if (runs.isEmpty) {
+  if (runs.isEmpty && map?['simpleText'] == null) {
     return const BylineMetadata(artists: []);
   }
 
@@ -1999,7 +2093,12 @@ BylineMetadata parseBylineRuns(Object? textObject) {
   int? year;
   var duration = Duration.zero;
 
-  for (final entry in runs) {
+  final entries = runs.isEmpty
+      ? [
+          {'text': map?['simpleText']},
+        ]
+      : runs;
+  for (final entry in entries) {
     final run = asJsonMap(entry);
     final text = asNonEmptyString(run?['text']);
     if (text == null || _isSeparatorText(text)) {
@@ -2026,21 +2125,18 @@ BylineMetadata parseBylineRuns(Object? textObject) {
       continue;
     }
 
-    if (RegExp(r'^\d{4}$').hasMatch(text)) {
-      year = int.tryParse(text);
-      continue;
+    if (browse != null) continue;
+    for (final part in text.split(RegExp(r'\s*[•·]\s*'))) {
+      final token = part.trim();
+      if (token.isEmpty || _isSeparatorText(token)) continue;
+      if (RegExp(r'^\d{4}$').hasMatch(token)) {
+        year = int.tryParse(token);
+      } else if (RegExp(r'^\d{1,2}:\d{2}(?::\d{2})?$').hasMatch(token)) {
+        duration = parseDurationText(token);
+      } else if (!_isMetadataNoise(token)) {
+        fallbackPlainTexts.add(token);
+      }
     }
-
-    if (RegExp(r'^\d{1,2}:\d{2}(?::\d{2})?$').hasMatch(text)) {
-      duration = parseDurationText(text);
-      continue;
-    }
-
-    if (_isMetadataNoise(text)) {
-      continue;
-    }
-
-    fallbackPlainTexts.add(text);
   }
 
   if (artists.isEmpty && fallbackPlainTexts.isNotEmpty) {
@@ -2059,20 +2155,71 @@ BylineMetadata parseBylineRuns(Object? textObject) {
   );
 }
 
+/// Extracts the artist `browseId` from a track renderer's `menu.menuRenderer.items`
+/// ("Go to artist" / localized equivalent) when present.
+String? extractMenuArtistBrowseId(Map<String, dynamic> renderer) {
+  final menu = asJsonMap(asJsonMap(renderer['menu'])?['menuRenderer']);
+  for (final raw in asJsonList(menu?['items'])) {
+    final navItem = asJsonMap(asJsonMap(raw)?['menuNavigationItemRenderer']);
+    if (navItem == null) continue;
+    final browse = asJsonMap(
+      asJsonMap(navItem['navigationEndpoint'])?['browseEndpoint'],
+    );
+    final browseId = asNonEmptyString(browse?['browseId']);
+    if (browseId == null) continue;
+    final pageType = extractMusicPageType(browse);
+    final iconType = asNonEmptyString(asJsonMap(navItem['icon'])?['iconType']);
+    if (pageType == 'MUSIC_PAGE_TYPE_ARTIST' ||
+        pageType == 'MUSIC_PAGE_TYPE_USER_CHANNEL' ||
+        iconType == 'ARTIST') {
+      return browseId;
+    }
+  }
+  return null;
+}
+
 bool _isSeparatorText(String text) {
   return text == '•' || text == ',' || text == '&' || text == '·';
 }
 
+bool _isTypeLabel(String text) => const {
+  'song',
+  'video',
+  'music video',
+  'album',
+  'single',
+  'ep',
+  'playlist',
+  'artist',
+  'şarkı',
+  'şarki',
+  'video klip',
+  'müzik videosu',
+  'albüm',
+  'çalma listesi',
+  'sanatçı',
+  'canción',
+  'titel',
+  'música',
+  'titre',
+  'трек',
+  'песня',
+}.contains(text.trim().toLowerCase());
+
 bool _isMetadataNoise(String text) {
   final lower = text.toLowerCase();
-  return lower == 'song' ||
-      lower == 'video' ||
-      lower == 'music video' ||
-      lower == 'album' ||
-      lower == 'single' ||
-      lower == 'ep' ||
-      lower == 'playlist' ||
-      lower == 'artist' ||
+  return _isTypeLabel(lower) ||
+      lower == 'unknown artist' ||
+      lower == 'bilinmeyen sanatçı' ||
+      lower.startsWith('aylık kitle') ||
+      lower.startsWith('monthly audience') ||
+      lower.endsWith(' oynatma') ||
+      lower.endsWith(' dinlenme') ||
+      lower.endsWith(' görüntüleme') ||
+      lower.endsWith(' dinleyici') ||
+      lower.endsWith(' abone') ||
+      lower.endsWith(' play') ||
+      lower.endsWith(' view') ||
       lower.endsWith(' plays') ||
       lower.endsWith(' views') ||
       lower.endsWith(' listeners') ||

@@ -1238,6 +1238,21 @@ final class _PtStrings extends AppStrings {
   @override
   String get listeningAccountFilter => 'Filtrar estatísticas por conta';
   @override
+  String get searchHistoryNoMatch => 'Nenhuma pesquisa correspondente';
+  @override
+  String get playlistDropNetwork =>
+      'Verifique a conexão e tente adicionar a faixa novamente.';
+  @override
+  String get playlistDropAuth =>
+      'Verifique sua conta e as permissões da playlist.';
+  @override
+  String get playlistDropFailure =>
+      'Não foi possível adicionar a faixa. Escolha uma playlist editável ou verifique sua conta.';
+  @override
+  String get playlistReadOnly => 'Playlist somente leitura';
+  @override
+  String hotkeyAlternative(String keys) => 'Tente $keys';
+  @override
   String get searchHistoryEmpty => 'Nenhum histórico de pesquisa ainda';
   @override
   String get actionPinToSidebar => 'Fixar na barra lateral';

@@ -483,6 +483,15 @@ final class _GlobalHotkeysCardState extends State<GlobalHotkeysCard> {
                 style: const TextStyle(fontSize: 12, color: AppColors.danger),
               ),
             ),
+          if (osConflict)
+            if (widget.hotkeys.alternativeFor(action) case final option?)
+              TextButton(
+                onPressed: () =>
+                    unawaited(widget.hotkeys.setBinding(action, option)),
+                child: Text(
+                  strings.hotkeyAlternative(option.toDisplayString()),
+                ),
+              ),
         ],
       ),
     );

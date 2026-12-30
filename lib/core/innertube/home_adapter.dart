@@ -170,6 +170,8 @@ final class HomeAdapter {
     List<dynamic> rawItems, {
     String? shelfTitle,
     bool forceVideo = false,
+    ArtistRef? fallbackArtist,
+    Map<String, String>? menuArtistIdsByVideoId,
   }) {
     final items = <FeedItem>[];
     for (final raw in rawItems) {
@@ -193,6 +195,8 @@ final class HomeAdapter {
           responsive,
           shelfTitle: shelfTitle,
           forceVideo: forceVideo,
+          fallbackArtist: fallbackArtist,
+          menuArtistIdsByVideoId: menuArtistIdsByVideoId,
         );
         if (parsed != null) items.add(parsed);
         continue;
@@ -237,7 +241,7 @@ final class HomeAdapter {
     final directVideoId = asNonEmptyString(directWatch?['videoId']);
     final rawSubtitle = extractRunsText(renderer['subtitle']);
     if (directVideoId != null) {
-      final byline = parseBylineRuns(renderer['subtitle']);
+      final byline = parseTrackByline(renderer);
       final videoType = extractMusicVideoType(directWatch);
       return FeedTrack(
         track: Track(
@@ -256,7 +260,7 @@ final class HomeAdapter {
             subtitle: rawSubtitle,
             forceVideo: forceVideo,
           ),
-          subtitle: rawSubtitle,
+          subtitle: creditedSubtitle(rawSubtitle, byline.artists),
         ),
       );
     }
@@ -340,6 +344,8 @@ final class HomeAdapter {
     Map<String, dynamic> renderer, {
     String? shelfTitle,
     bool forceVideo = false,
+    ArtistRef? fallbackArtist,
+    Map<String, String>? menuArtistIdsByVideoId,
   }) {
     final flexColumns = asJsonList(renderer['flexColumns']);
     if (flexColumns.isEmpty) {
@@ -406,7 +412,35 @@ final class HomeAdapter {
     ].join(' · ');
 
     if (videoId != null) {
-      final byline = parseBylineRuns(secondCol?['text']);
+      final byline = parseTrackByline(renderer);
+      final menuArtistId = extractMenuArtistBrowseId(renderer);
+      var artists = byline.artists;
+      if (artists.isEmpty && fallbackArtist != null) {
+        final fallbackId = BrowseAdapter.normalizeArtistChannelId(
+          fallbackArtist.id,
+        );
+        final normalizedMenuId = BrowseAdapter.normalizeArtistChannelId(
+          menuArtistId,
+        );
+        if (normalizedMenuId.isEmpty ||
+            fallbackId.isEmpty ||
+            normalizedMenuId == fallbackId) {
+          artists = List<ArtistRef>.unmodifiable([
+            (fallbackArtist.id ?? '').trim().isNotEmpty
+                ? fallbackArtist
+                : ArtistRef(id: menuArtistId, name: fallbackArtist.name),
+          ]);
+        }
+      } else if (artists.length == 1 &&
+          (artists.first.id ?? '').trim().isEmpty &&
+          menuArtistId != null) {
+        artists = List<ArtistRef>.unmodifiable([
+          ArtistRef(id: menuArtistId, name: artists.first.name),
+        ]);
+      }
+      if (menuArtistId != null && menuArtistIdsByVideoId != null) {
+        menuArtistIdsByVideoId[videoId] = menuArtistId;
+      }
 
       var duration = byline.duration;
       if (duration == Duration.zero) {
@@ -429,7 +463,7 @@ final class HomeAdapter {
         track: Track(
           videoId: videoId,
           title: title,
-          artists: byline.artists,
+          artists: artists,
           album: byline.album,
           duration: duration,
           thumbnails: thumbnails,
@@ -442,7 +476,10 @@ final class HomeAdapter {
             subtitle: combinedSubtitle,
             forceVideo: forceVideo,
           ),
-          subtitle: combinedSubtitle.isEmpty ? null : combinedSubtitle,
+          subtitle: creditedSubtitle(
+            combinedSubtitle.isEmpty ? null : combinedSubtitle,
+            artists,
+          ),
         ),
       );
     }

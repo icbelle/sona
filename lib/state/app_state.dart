@@ -367,6 +367,7 @@ final class AppState {
       browseAdapter: browseAdapter,
       onTrackDisliked: (track) => queue.handleTrackDisliked(track.videoId),
       resolveArtistProfile: searchAdapter.resolveArtistProfile,
+      fetchTrackMetadata: playerAdapter.fetchTrackMetadata,
       onDiagnosticLog: playback.recordDiagnosticLog,
       settingsStore: effectiveSettingsStore,
       playOrEnqueueTracks:

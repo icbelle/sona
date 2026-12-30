@@ -222,6 +222,60 @@ void main() {
       expect(engine.pauseCalls, 1);
     });
 
+    test('TLS handshake error enters PlaybackPhase.error immediately and resume invalidates stale stream before retrying', () async {
+      engine.emitError('mbedtls_ssl_handshake returned -0x7280');
+      await Future<void>.delayed(Duration.zero);
+      expect(app.playback.snapshot.phase, PlaybackPhase.error);
+      expect(
+        app.playback.snapshot.lastFailure?.userMessage,
+        contains('TLS handshake failed'),
+      );
+      expect(resolutions, 1);
+
+      // Retry via resume() must invalidate the failed stream and re-resolve.
+      final retried = await app.playback.resume();
+      expect(retried.ok, isTrue);
+      expect(resolutions, 2);
+      expect(app.playback.snapshot.phase, PlaybackPhase.playing);
+      expect(app.playback.snapshot.lastFailure, isNull);
+    });
+
+    test('A late resolution and old engine ticks cannot replace the latest selection', () async {
+      refresh = Completer<void>();
+      const b = Track(
+        videoId: 'stream_b',
+        title: 'Track B',
+        duration: Duration(seconds: 195),
+      );
+      final pending = app.playback.play(b, origin: QueueOrigin.radio);
+      await Future<void>.delayed(Duration.zero);
+      expect(resolutions, 2);
+      engine.emitPosition(const Duration(seconds: 56));
+      engine.emitDuration(const Duration(seconds: 432));
+      engine.emitBuffered(const Duration(seconds: 60));
+      await Future<void>.delayed(Duration.zero);
+      expect(app.playback.snapshot.position, Duration.zero);
+      expect(app.playback.snapshot.duration, b.duration);
+      const c = Track(
+        videoId: 'stream_c',
+        title: 'Track C',
+        duration: Duration(seconds: 220),
+      );
+      expect(
+        (await app.playback.play(c, origin: QueueOrigin.radio)).ok,
+        isTrue,
+      );
+      engine.emitPosition(const Duration(seconds: 3));
+      await Future<void>.delayed(Duration.zero);
+      final current = app.playback.snapshot;
+      refresh!.complete();
+      await pending;
+      expect(app.playback.snapshot.track?.videoId, 'stream_c');
+      expect(app.playback.snapshot.duration, current.duration);
+      expect(app.playback.snapshot.position, const Duration(seconds: 3));
+      expect(app.playback.snapshot.phase, PlaybackPhase.playing);
+    });
+
     test('a delayed HTTP refresh cannot restart the previous track', () async {
       refresh = Completer<void>();
       engine.emitError('HTTP error 403 Forbidden');

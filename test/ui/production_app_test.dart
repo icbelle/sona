@@ -21,6 +21,7 @@ import 'package:ytmusic_client/core/storage/sqlite_settings_store.dart';
 import 'package:ytmusic_client/core/update/update_models.dart';
 import 'package:ytmusic_client/main.dart';
 import 'package:ytmusic_client/state/app_state.dart';
+import 'package:ytmusic_client/state/commands.dart';
 import 'package:ytmusic_client/state/library_state.dart';
 import 'package:ytmusic_client/state/models/models.dart';
 import 'package:ytmusic_client/state/settings_state.dart';
@@ -103,6 +104,131 @@ Future<void> _startPlayer(WidgetTester tester, AppState app) async {
 }
 
 void main() {
+  testWidgets(
+    'Resolve-stage TLS network failure persists without sticking at 0:00 and Retry restarts playback',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final engine = FakeAudioEngine();
+      var failResolve = true;
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/player')) {
+          if (failResolve) {
+            throw const HandshakeException(
+              'TLS handshake failed during resolve',
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'playabilityStatus': {'status': 'OK'},
+              'videoDetails': {
+                'videoId': 'bar_track_1',
+                'title': 'First song',
+                'lengthSeconds': '180',
+              },
+              'streamingData': {
+                'expiresInSeconds': '21600',
+                'adaptiveFormats': [
+                  {
+                    'itag': 251,
+                    'url': 'https://example.invalid/test.webm',
+                    'mimeType': 'audio/webm; codecs="opus"',
+                    'bitrate': 128000,
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.host == 'example.invalid') return http.Response('', 206);
+        return http.Response('{}', 200);
+      });
+      final app = AppState(
+        uiMode: UiMode.real,
+        config: AppConfig(maxRetries: 0, bootstrapVisitorData: false),
+        credentialStore: signedInCredentialStore(),
+        httpClient: client,
+        audioEngine: engine,
+      );
+      await tester.runAsync(app.init);
+      addTearDown(() => tester.runAsync(app.dispose));
+      await tester.pumpWidget(buildRootApp(app));
+      await tester.pumpAndSettle();
+
+      await tester.runAsync(() async {
+        await app.queue.loadTracks(const [_barTrack]);
+      });
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      expect(app.playback.snapshot.phase, PlaybackPhase.error);
+      expect(app.playback.snapshot.lastFailure, isA<NetworkFailure>());
+      final retry = find.byKey(const Key('playback-retry'));
+      expect(retry, findsOneWidget);
+
+      failResolve = false;
+      await tester.runAsync(() async {
+        await tester.tap(retry);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      });
+      await tester.pumpAndSettle();
+
+      expect(app.playback.snapshot.phase, PlaybackPhase.playing);
+      expect(app.playback.snapshot.track?.videoId, _barTrack.videoId);
+      expect(engine.openedUris, hasLength(1));
+      engine.emitPosition(const Duration(seconds: 5));
+      await tester.pump();
+      expect(app.playback.snapshot.position, const Duration(seconds: 5));
+      expect(retry, findsNothing);
+    },
+  );
+  testWidgets(
+    'Playback failure stays in the player after timeout and allows retry',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final engine = FakeAudioEngine();
+      final app = AppState(
+        uiMode: UiMode.real,
+        credentialStore: signedInCredentialStore(),
+        httpClient: _playerClient(),
+        audioEngine: engine,
+      );
+      await tester.runAsync(app.init);
+      addTearDown(() => tester.runAsync(app.dispose));
+      await tester.pumpWidget(buildRootApp(app));
+      await tester.pumpAndSettle();
+      engine.errorDuringNextOpen = 'TLS handshake failed';
+      await tester.runAsync(() async {
+        await app.queue.loadTracks(const [_barTrack]);
+      });
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      expect(app.playback.snapshot.phase, PlaybackPhase.error);
+      final retry = find.byKey(const Key('playback-retry'));
+      expect(retry, findsOneWidget);
+      // Start database-backed session tracking outside the fake timer zone.
+      await tester.runAsync(() async {
+        await tester.tap(retry);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      });
+      await tester.pumpAndSettle();
+      expect(app.playback.snapshot.phase, PlaybackPhase.playing);
+      expect(app.playback.snapshot.track?.videoId, _barTrack.videoId);
+      expect(engine.openedUris, hasLength(2));
+      engine.emitPosition(const Duration(seconds: 2));
+      await tester.pump();
+      expect(app.playback.snapshot.position, const Duration(seconds: 2));
+      expect(retry, findsNothing);
+    },
+  );
   testWidgets('Quick queue removal and Undo work in both desktop players', (
     tester,
   ) async {

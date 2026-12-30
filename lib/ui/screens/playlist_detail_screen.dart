@@ -55,7 +55,12 @@ final class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
   ) async {
     if (_busyAction != null && _busyPlaylistId == playlist.playlistId) return;
     final lib = widget.appState.library;
-    if (!lib.activePlaylistHasMore && !lib.activePlaylistLoading) {
+    if (lib.activePlaylistLoading ||
+        lib.activePlaylistError != null ||
+        lib.activePlaylist?.playlistId != playlist.playlistId) {
+      return;
+    }
+    if (!lib.activePlaylistHasMore) {
       final current = lib.activePlaylistTracks;
       if (current.isEmpty) return;
       await onReady(current);
@@ -91,6 +96,11 @@ final class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
   ) {
     if (startIndex < 0 || startIndex >= allTracks.length) return;
     final clickedTrack = allTracks[startIndex];
+    if (widget.appState.playback.snapshot.track?.videoId ==
+        clickedTrack.videoId) {
+      unawaited(widget.appState.playback.togglePlayPause());
+      return;
+    }
     final initialCount = allTracks.length;
     final rotated = [...allTracks.sublist(startIndex)];
     final lib = widget.appState.library;
@@ -148,6 +158,9 @@ final class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
         final horizontalPad = isCompact ? 14.0 : 28.0;
 
         final allTracks = lib.activePlaylistTracks;
+        final loaded =
+            !lib.activePlaylistLoading && lib.activePlaylistError == null;
+        final canPlay = loaded && allTracks.isNotEmpty;
         final query = filterQuery.trim().toLowerCase();
         final tracks = query.isEmpty
             ? allTracks
@@ -523,14 +536,18 @@ final class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                           Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                strings.trackCountLabel(allTracks.length),
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  color: AppColors.textMuted,
+                              if (loaded &&
+                                  (allTracks.isNotEmpty ||
+                                      !lib.activePlaylistHasMore))
+                                Text(
+                                  strings.trackCountLabel(allTracks.length),
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    color: AppColors.textMuted,
+                                  ),
                                 ),
-                              ),
-                              if (!lib.activePlaylistHasMore &&
+                              if (loaded &&
+                                  !lib.activePlaylistHasMore &&
                                   allTracks.isNotEmpty &&
                                   allTracks.every(
                                     (t) => appState.downloads.isDownloaded(
@@ -558,7 +575,7 @@ final class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                             runSpacing: 8,
                             children: [
                               InkWell(
-                                onTap: allTracks.isEmpty || actionBusyHere
+                                onTap: !canPlay || actionBusyHere
                                     ? null
                                     : () => unawaited(
                                         _runFullPlaylistAction(
@@ -574,7 +591,7 @@ final class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                       ),
                                 borderRadius: BorderRadius.circular(999),
                                 child: Opacity(
-                                  opacity: allTracks.isEmpty ? 0.45 : 1.0,
+                                  opacity: !canPlay ? 0.45 : 1.0,
                                   child: Container(
                                     height: 36,
                                     padding: const EdgeInsets.symmetric(
@@ -614,7 +631,7 @@ final class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                 ),
                               ),
                               InkWell(
-                                onTap: allTracks.isEmpty || actionBusyHere
+                                onTap: !canPlay || actionBusyHere
                                     ? null
                                     : () => unawaited(
                                         _runFullPlaylistAction(
@@ -634,7 +651,7 @@ final class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                       ),
                                 borderRadius: BorderRadius.circular(999),
                                 child: Opacity(
-                                  opacity: allTracks.isEmpty ? 0.45 : 1.0,
+                                  opacity: !canPlay ? 0.45 : 1.0,
                                   child: Container(
                                     height: 36,
                                     padding: const EdgeInsets.symmetric(
@@ -678,7 +695,7 @@ final class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                               ),
                               InkWell(
                                 key: const ValueKey('yt-download-all'),
-                                onTap: allTracks.isEmpty || actionBusyHere
+                                onTap: !canPlay || actionBusyHere
                                     ? null
                                     : () => unawaited(
                                         _runFullPlaylistAction(
@@ -699,7 +716,7 @@ final class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                       ),
                                 borderRadius: BorderRadius.circular(999),
                                 child: Opacity(
-                                  opacity: allTracks.isEmpty ? 0.45 : 1.0,
+                                  opacity: !canPlay ? 0.45 : 1.0,
                                   child: Container(
                                     height: 36,
                                     padding: const EdgeInsets.symmetric(
@@ -742,34 +759,20 @@ final class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                                 ),
                               ),
                               if (playlist.canManage)
-                                for (final delete in [false, true])
-                                  TextButton(
-                                    key: ValueKey(
-                                      delete
-                                          ? 'yt-delete-playlist'
-                                          : 'yt-edit-playlist',
-                                    ),
-                                    onPressed:
-                                        lib.writingPlaylist(playlist.playlistId)
-                                        ? null
-                                        : () => managePlaylist(
-                                            context,
-                                            appState,
-                                            strings,
-                                            delete: delete,
-                                            yt: playlist,
-                                          ),
-                                    child: Text(
-                                      delete
-                                          ? strings.deletePlaylist
-                                          : strings.editPlaylist,
-                                      style: delete
-                                          ? const TextStyle(
-                                              color: AppColors.danger,
-                                            )
-                                          : null,
-                                    ),
-                                  ),
+                                TextButton(
+                                  key: const ValueKey('yt-edit-playlist'),
+                                  onPressed:
+                                      lib.writingPlaylist(playlist.playlistId)
+                                      ? null
+                                      : () => managePlaylist(
+                                          context,
+                                          appState,
+                                          strings,
+                                          delete: false,
+                                          yt: playlist,
+                                        ),
+                                  child: Text(strings.editPlaylist),
+                                ),
                               if (!playlist.isLikedMusic)
                                 Builder(
                                   builder: (context) {
@@ -842,6 +845,26 @@ final class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                     ),
                   ],
                 ),
+                if (playlist.canManage)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      key: const ValueKey('yt-delete-playlist'),
+                      onPressed: lib.writingPlaylist(playlist.playlistId)
+                          ? null
+                          : () => managePlaylist(
+                              context,
+                              appState,
+                              strings,
+                              delete: true,
+                              yt: playlist,
+                            ),
+                      child: Text(
+                        strings.deletePlaylist,
+                        style: const TextStyle(color: AppColors.danger),
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: 16),
                 DownloadProgress(
                   downloads: appState.downloads,
@@ -881,7 +904,8 @@ final class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                       ],
                     ),
                   )
-                else if (tracks.isEmpty)
+                else if (tracks.isEmpty &&
+                    (allTracks.isNotEmpty || !lib.activePlaylistHasMore))
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 36),
                     child: Center(

@@ -1241,6 +1241,21 @@ final class _DeStrings extends AppStrings {
   @override
   String get listeningAccountFilter => 'Statistiken nach Konto filtern';
   @override
+  String get searchHistoryNoMatch => 'Keine passenden früheren Suchen';
+  @override
+  String get playlistDropNetwork =>
+      'Prüfe die Verbindung und füge den Titel erneut hinzu.';
+  @override
+  String get playlistDropAuth =>
+      'Prüfe dein Konto und die Rechte für diese Playlist.';
+  @override
+  String get playlistDropFailure =>
+      'Titel konnte nicht hinzugefügt werden. Wähle eine bearbeitbare Playlist oder prüfe dein Konto.';
+  @override
+  String get playlistReadOnly => 'Schreibgeschützte Playlist';
+  @override
+  String hotkeyAlternative(String keys) => 'Versuche $keys';
+  @override
   String get searchHistoryEmpty => 'Noch kein Suchverlauf';
   @override
   String get actionPinToSidebar => 'An Seitenleiste anheften';

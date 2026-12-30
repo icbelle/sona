@@ -57,6 +57,30 @@ final class HotkeysState extends ChangeNotifier {
 
   Set<GlobalHotkeyAction> get osRejectedActions => _osRejectedActions;
 
+  /// Filter out bindings already assigned inside Sona. The OS can still
+  /// reject a candidate when the user actually registers it.
+  HotkeyBinding? alternativeFor(GlobalHotkeyAction action) {
+    final current = _config.bindingFor(action);
+    if (current == null) return null;
+    final taken = _config.bindings.values.nonNulls
+        .map((it) => it.signature)
+        .toSet();
+    for (final modifiers in [
+      current.modifiers | kHotkeyModShift,
+      kHotkeyModControl | kHotkeyModAlt,
+      kHotkeyModControl | kHotkeyModShift,
+      kHotkeyModAlt | kHotkeyModShift,
+    ]) {
+      final candidate = HotkeyBinding(
+        modifiers: modifiers,
+        vkCode: current.vkCode,
+        keyLabel: current.keyLabel,
+      );
+      if (!taken.contains(candidate.signature)) return candidate;
+    }
+    return null;
+  }
+
   /// Applies a loaded or updated configuration to the native Win32 bridge.
   Future<void> applyConfig(HotkeyBindingsConfig next) async {
     if (_disposed) return;

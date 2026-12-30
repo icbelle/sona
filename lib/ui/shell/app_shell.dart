@@ -57,6 +57,7 @@ import 'package:ytmusic_client/ui/widgets/player_buttons.dart';
 import 'package:ytmusic_client/ui/widgets/status_pill.dart';
 import 'package:ytmusic_client/ui/widgets/track_actions.dart';
 import 'package:ytmusic_client/ui/widgets/track_artwork.dart';
+import 'package:ytmusic_client/ui/widgets/track_tile.dart';
 
 enum _NavTab {
   home,
@@ -150,13 +151,22 @@ final class _AppShellState extends State<AppShell>
   late final Animation<double> _barProgress;
   bool _barVisible = false;
   bool _hadQueue = false;
-  bool _localWasPlaying = false;
+  bool _hadPlaybackRequest = false;
   bool _disableMotion = false;
 
   void _syncPlayerBar() {
     final app = widget.appState;
     final local = app.playback.snapshot;
-    final playing = local.track != null && local.phase == PlaybackPhase.playing;
+    // The first request can fail before the engine ever starts playing.
+    final requested =
+        local.track != null &&
+        switch (local.phase) {
+          PlaybackPhase.resolving ||
+          PlaybackPhase.buffering ||
+          PlaybackPhase.playing ||
+          PlaybackPhase.error => true,
+          _ => false,
+        };
     final queued = app.queue.snapshot.items.isNotEmpty;
     bool visible;
     if (app.settings.activeAccount == null) {
@@ -168,9 +178,9 @@ final class _AppShellState extends State<AppShell>
       visible =
           !cleared &&
           local.track != null &&
-          (_barVisible || (playing && !_localWasPlaying));
+          (_barVisible || (requested && !_hadPlaybackRequest));
     }
-    _localWasPlaying = playing;
+    _hadPlaybackRequest = requested;
     _hadQueue = queued;
     if (_barVisible == visible && !_barController.isAnimating) return;
     final changed = visible != _barVisible;
@@ -632,9 +642,8 @@ final class _AppShellState extends State<AppShell>
         _pushHistoryEntry(
           _NavHistoryEntry(
             tab: _NavTab.artist,
-            ytArtistBrowseId: lib.activeArtist?.browseId,
-            ytArtistName:
-                lib.activeArtist?.name ?? lib.activeArtistRequestedName,
+            ytArtistBrowseId: lib.requestedArtistId,
+            ytArtistName: lib.activeArtistRequestedName,
           ),
         );
       }
@@ -697,7 +706,7 @@ final class _AppShellState extends State<AppShell>
         case FeedTrack(:final track):
           _searchController.text = track.title;
           setState(() => _hasSearchText = track.title.isNotEmpty);
-          await widget.appState.queue.startRadio(track);
+          await widget.appState.queue.playSearchTrack(track);
           return;
         case FeedArtist(:final browseId, :final name):
           _searchController.text = name;
@@ -823,6 +832,11 @@ final class _AppShellState extends State<AppShell>
                                       child: Text(
                                         loading
                                             ? strings.loading
+                                            : searchState.hasSearchHistory &&
+                                                  _searchController.text
+                                                      .trim()
+                                                      .isNotEmpty
+                                            ? strings.searchHistoryNoMatch
                                             : strings.searchHistoryEmpty,
                                         style: const TextStyle(
                                           fontSize: 13,
@@ -977,6 +991,11 @@ final class _AppShellState extends State<AppShell>
     final snap = pb.snapshot;
 
     if (key == LogicalKeyboardKey.space) {
+      if (FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<TrackRowInk>() !=
+          null) {
+        return false;
+      }
       if (ModalRoute.of(context)?.isCurrent == false) {
         return false;
       }
@@ -1257,7 +1276,12 @@ final class _AppShellState extends State<AppShell>
             ),
           );
         } else if (requested != null && requested.isNotEmpty) {
-          unawaited(widget.appState.library.openArtist(artistName: requested));
+          unawaited(
+            widget.appState.library.openArtist(
+              browseId: widget.appState.library.requestedArtistId,
+              artistName: requested,
+            ),
+          );
         }
       case _NavTab.search:
         final q = widget.appState.search.query;
@@ -1331,6 +1355,7 @@ final class _AppShellState extends State<AppShell>
         filterQuery: '',
       ),
       _NavTab.artist => ArtistDetailScreen(
+        key: PageStorageKey(_history[_historyIndex]),
         appState: widget.appState,
         strings: strings,
         onOpenPlaylist: _openPlaylist,
@@ -2008,10 +2033,13 @@ final class _AppShellState extends State<AppShell>
                                 return;
                               }
                               _showSuggestionsOverlay();
+                              widget.appState.search.prepareSuggestions(value);
                               _suggestionDebounce = Timer(
                                 const Duration(milliseconds: 180),
                                 () {
-                                  if (mounted && _searchFocusNode.hasFocus) {
+                                  if (mounted &&
+                                      _searchFocusNode.hasFocus &&
+                                      _searchController.text == value) {
                                     unawaited(_loadSuggestions(value));
                                   }
                                 },
@@ -3308,6 +3336,51 @@ final class _SidebarNavItemState extends State<_SidebarNavItem> {
   }
 }
 
+final class _PlaybackFailureRow extends StatelessWidget {
+  const _PlaybackFailureRow(this.app, this.strings, this.snapshot);
+  final AppState app;
+  final AppStrings strings;
+  final PlaybackSnapshot snapshot;
+
+  @override
+  Widget build(BuildContext context) {
+    final message = strings.streamError(snapshot.lastFailure?.userMessage);
+    return Tooltip(
+      message: message,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              message,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: AppColors.textMuted),
+            ),
+          ),
+          const SizedBox(width: 4),
+          TextButton(
+            key: const Key('playback-retry'),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 24),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+            ),
+            onPressed: () {
+              final current = app.playback.snapshot;
+              if (current.phase == PlaybackPhase.error &&
+                  current.track?.videoId == snapshot.track?.videoId) {
+                unawaited(app.playback.resume());
+              }
+            },
+            child: Text(strings.retry, style: const TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 final class _DesktopPlayerBar extends StatelessWidget {
   const _DesktopPlayerBar({
     required this.appState,
@@ -3397,20 +3470,23 @@ final class _DesktopPlayerBar extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 3),
-                    Text(
-                      track != null
-                          ? strings.localizeArtist(
-                              track.artistLabel,
-                              fallback: strings.playerIdleHint,
-                            )
-                          : strings.playerIdleHint,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: AppColors.textMuted,
+                    if (pb.phase == PlaybackPhase.error && track != null)
+                      _PlaybackFailureRow(appState, strings, pb)
+                    else
+                      Text(
+                        track != null
+                            ? strings.localizeArtist(
+                                track.artistLabel,
+                                fallback: strings.playerIdleHint,
+                              )
+                            : strings.playerIdleHint,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.textMuted,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -3653,12 +3729,16 @@ final class _DesktopPlayerBar extends StatelessWidget {
                           child: LivePlaybackProgressBuilder(
                             playback: appState.playback,
                             builder: (_, livePb) => InteractiveSeekBar(
+                              key: ValueKey(livePb.track?.videoId),
                               position: livePb.position,
                               duration: livePb.duration,
                               buffered: livePb.bufferedPosition,
                               accentColor: palette.accent,
                               compact: true,
-                              enabled: track != null,
+                              enabled:
+                                  track != null &&
+                                  !isBusy &&
+                                  pb.phase != PlaybackPhase.error,
                               onSeek: appState.playback.seek,
                             ),
                           ),
@@ -3796,20 +3876,24 @@ final class _MobileMiniPlayer extends StatelessWidget {
                                 color: AppColors.textPrimary,
                               ),
                             ),
-                            Text(
-                              track != null
-                                  ? strings.localizeArtist(
-                                      track.artistLabel,
-                                      fallback: strings.playerIdleHint,
-                                    )
-                                  : strings.playerIdleHint,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                color: AppColors.textMuted,
+                            if (pb.phase == PlaybackPhase.error &&
+                                track != null)
+                              _PlaybackFailureRow(appState, strings, pb)
+                            else
+                              Text(
+                                track != null
+                                    ? strings.localizeArtist(
+                                        track.artistLabel,
+                                        fallback: strings.playerIdleHint,
+                                      )
+                                    : strings.playerIdleHint,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: AppColors.textMuted,
+                                ),
                               ),
-                            ),
                           ],
                         ),
                       ),
@@ -3827,11 +3911,18 @@ final class _MobileMiniPlayer extends StatelessWidget {
                         tooltip: strings.tooltipPlayPause,
                         onPressed: appState.togglePlayPauseOrResumeLast,
                         visualDensity: VisualDensity.compact,
-                        icon: Icon(
-                          isPlaying ? SonaIcons.pause : SonaIcons.play,
-                          size: 20,
-                          color: AppColors.textPrimary,
-                        ),
+                        icon:
+                            pb.phase == PlaybackPhase.resolving ||
+                                pb.phase == PlaybackPhase.buffering
+                            ? BeatIndicator.compact(
+                                size: 16,
+                                color: accentColor,
+                              )
+                            : Icon(
+                                isPlaying ? SonaIcons.pause : SonaIcons.play,
+                                size: 20,
+                                color: AppColors.textPrimary,
+                              ),
                       ),
                     ],
                   ),

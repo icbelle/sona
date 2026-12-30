@@ -112,6 +112,15 @@ final class PlaybackState extends ChangeNotifier {
   Duration _watchdogAnchorPosition = Duration.zero;
   Timer? _bufferingWatchdog;
   int _openGeneration = 0;
+  // Untagged engine ticks still describe the previous file during resolution.
+  int _engineGeneration = 0;
+  int? _openingGeneration;
+  bool get _ignoreTimeline =>
+      _disposed ||
+      _engineGeneration != _openGeneration ||
+      _openingGeneration == _openGeneration ||
+      _snapshot.phase == PlaybackPhase.error ||
+      _snapshot.phase == PlaybackPhase.stopped;
   bool _openFailedInGeneration = false;
   double _lastNonZeroVolume = 0.5;
   double _logicalVolume = 1.0;
@@ -210,7 +219,7 @@ final class PlaybackState extends ChangeNotifier {
   void _wireEngineStreams() {
     _subs.addAll([
       _engine.playingStream.listen((playing) {
-        if (_disposed) return;
+        if (_ignoreTimeline) return;
         // Ignore stale playing=true ticks while a smooth fade-out to pause is
         // in progress so the UI does not bounce back to playing mid-ramp.
         if (_fadingToPause && playing) {
@@ -250,7 +259,7 @@ final class PlaybackState extends ChangeNotifier {
         }
       }),
       _engine.bufferingStream.listen((buffering) {
-        if (_disposed) return;
+        if (_ignoreTimeline) return;
         if (_snapshot.phase == PlaybackPhase.error || _openFailedInGeneration) {
           return;
         }
@@ -287,7 +296,7 @@ final class PlaybackState extends ChangeNotifier {
         }
       }),
       _engine.positionStream.listen((position) {
-        if (_disposed) return;
+        if (_ignoreTimeline) return;
         // Guard against transient 0:00 resets emitted by libmpv during buffering/EOF
         // while a track is actively mid-song.
         if (position == Duration.zero &&
@@ -317,7 +326,7 @@ final class PlaybackState extends ChangeNotifier {
         }
       }),
       _engine.durationStream.listen((duration) {
-        if (_disposed) return;
+        if (_ignoreTimeline) return;
         if (duration > Duration.zero && duration != _snapshot.duration) {
           _snapshot = _snapshot.copyWith(duration: duration);
           _playbackTracker?.updateTrackDuration(duration);
@@ -327,22 +336,22 @@ final class PlaybackState extends ChangeNotifier {
         }
       }),
       _engine.bufferedStream.listen((buffered) {
-        if (_disposed) return;
+        if (_ignoreTimeline) return;
         if (buffered != _snapshot.bufferedPosition) {
           _snapshot = _snapshot.copyWith(bufferedPosition: buffered);
           super.notifyListeners();
         }
       }),
       _engine.trackChangedStream.listen((transition) {
-        if (_disposed || !transition.gapless) return;
+        if (_ignoreTimeline || !transition.gapless) return;
         unawaited(_handleGaplessTransition());
       }),
       _engine.completedStream.listen((_) {
-        if (_disposed) return;
+        if (_ignoreTimeline) return;
         unawaited(_handleNaturalTrackCompleted());
       }),
       _engine.errorStream.listen((message) {
-        if (_disposed) return;
+        if (_disposed || _engineGeneration != _openGeneration) return;
         unawaited(_handleEngineError(message));
       }),
       _engine.logStream.listen((line) {
@@ -373,8 +382,11 @@ final class PlaybackState extends ChangeNotifier {
     Duration? startPosition,
     bool explicitSkip = false,
   }) async {
+    final gen = ++_openGeneration;
     await initEngine();
-
+    if (_disposed || gen != _openGeneration) {
+      return const CommandFailure(InvalidState('Playback request superseded.'));
+    }
     final prevPos = _snapshot.position;
     if (_snapshot.track != null) {
       // Never block the next track's startup on previous-track HTTP watchtime pings.
@@ -385,7 +397,6 @@ final class PlaybackState extends ChangeNotifier {
       unawaited(_analyticsTracker!.onStop(explicitSkip: explicitSkip));
     }
 
-    final gen = ++_openGeneration;
     _preloadGeneration++;
     _cancelBufferingWatchdog();
     await _cancelActiveFade(restoreEngineVolume: true);
@@ -410,6 +421,7 @@ final class PlaybackState extends ChangeNotifier {
     _preloadedNextVideoId = null;
 
     if (preloadedStream != null && preloadedPreferred != null) {
+      _engineGeneration = gen;
       final advanced = await _engine.advanceToPreloaded(
         expectedUri: Uri.parse(preloadedPreferred.url),
       );
@@ -515,6 +527,7 @@ final class PlaybackState extends ChangeNotifier {
       }
     }
 
+    _engineGeneration = -1;
     final hasWarmStream = _queueSource.peekValid(track.videoId) != null;
     _snapshot = _snapshot.copyWith(
       phase: hasWarmStream ? PlaybackPhase.buffering : PlaybackPhase.resolving,
@@ -596,12 +609,23 @@ final class PlaybackState extends ChangeNotifier {
       }
       notifyListeners();
 
-      await _engine.open(
-        Uri.parse(preferred.url),
-        httpHeaders: _headersForStream(stream),
-        startPosition: startPosition,
-        autoPlay: true,
-      );
+      if (_disposed || gen != _openGeneration) {
+        return const CommandFailure(
+          InvalidState('Playback request superseded.'),
+        );
+      }
+      _engineGeneration = gen;
+      _openingGeneration = gen;
+      try {
+        await _engine.open(
+          Uri.parse(preferred.url),
+          httpHeaders: _headersForStream(stream),
+          startPosition: startPosition,
+          autoPlay: true,
+        );
+      } finally {
+        if (_openingGeneration == gen) _openingGeneration = null;
+      }
 
       if (_disposed || gen != _openGeneration) {
         return const CommandFailure(
@@ -679,6 +703,11 @@ final class PlaybackState extends ChangeNotifier {
       _maybePreloadNextTrack();
       return result;
     } catch (e) {
+      if (_disposed || gen != _openGeneration) {
+        return const CommandFailure(
+          InvalidState('Playback request superseded.'),
+        );
+      }
       _cancelBufferingWatchdog();
       final failure = e is AppFailure ? e : mapInnerTubeException(e);
       _lastResolvedStream = null;
@@ -724,6 +753,8 @@ final class PlaybackState extends ChangeNotifier {
       phase: PlaybackPhase.resolving,
       track: track,
       duration: track.duration,
+      position: Duration.zero,
+      bufferedPosition: Duration.zero,
       clearResolvedByClient: true,
       clearFailure: true,
     );
@@ -731,6 +762,11 @@ final class PlaybackState extends ChangeNotifier {
 
     try {
       final stream = await _queueSource.resolveForPlay(track);
+      if (_disposed || gen != _openGeneration) {
+        return const CommandFailure(
+          InvalidState('Playback request superseded.'),
+        );
+      }
       final trimDb = _computeTrimDb(stream);
       final af = bandsToAf(_snapshot.equalizer, loudnessTrimDb: trimDb);
       final pairedId = _pairedCounterpartVideoId(track);
@@ -772,6 +808,11 @@ final class PlaybackState extends ChangeNotifier {
       notifyListeners();
       return result;
     } catch (e) {
+      if (_disposed || gen != _openGeneration) {
+        return const CommandFailure(
+          InvalidState('Playback request superseded.'),
+        );
+      }
       final failure = mapInnerTubeException(e);
       _lastResolvedStream = null;
       _appendDiagnosticLog(
@@ -963,7 +1004,11 @@ final class PlaybackState extends ChangeNotifier {
       notifyListeners();
       return result;
     }
-    if (_snapshot.phase == PlaybackPhase.error) {
+    if (_snapshot.phase == PlaybackPhase.error ||
+        _snapshot.phase == PlaybackPhase.stopped) {
+      if (_snapshot.phase == PlaybackPhase.error) {
+        _queueSource.invalidate(_snapshot.track!.videoId);
+      }
       final resumePos = _snapshot.position > Duration.zero
           ? _snapshot.position
           : _lastNonZeroPosition;
@@ -1075,8 +1120,9 @@ final class PlaybackState extends ChangeNotifier {
   }
 
   Future<void> resetForProfileChange() async {
-    final generation = ++_openGeneration;
-    await stop();
+    final stopping = stop();
+    final generation = _openGeneration;
+    await stopping;
     if (!_disposed && generation == _openGeneration) {
       _lastResolvedStream = null;
       _snapshot = PlaybackSnapshot.initial.copyWith(volume: _snapshot.volume);
@@ -1085,14 +1131,21 @@ final class PlaybackState extends ChangeNotifier {
   }
 
   Future<CommandResult> stop() async {
+    final generation = ++_openGeneration;
     try {
       _cancelBufferingWatchdog();
       await _cancelActiveFade(restoreEngineVolume: true);
       await _reporter.onTrackEnd(_snapshot.position);
       await _playbackTracker?.finishSession(_snapshot.position);
       await _analyticsTracker?.onStop();
+      if (_disposed || generation != _openGeneration) {
+        return const CommandSuccess<void>();
+      }
       _scrobbleCoordinator?.onStop();
       await _engine.stop();
+      if (_disposed || generation != _openGeneration) {
+        return const CommandSuccess<void>();
+      }
       _preloadGeneration++;
       _queueSource.clear();
       _preloadedNextVideoId = null;
@@ -1393,7 +1446,9 @@ final class PlaybackState extends ChangeNotifier {
   }
 
   Future<void> _handleGaplessTransition() async {
+    final gen = _openGeneration;
     await _cancelActiveFade(restoreEngineVolume: true);
+    if (_disposed || gen != _openGeneration) return;
     final prevPos = _snapshot.position;
     unawaited(_reporter.onTrackEnd(prevPos));
     unawaited(_playbackTracker?.finishSession(prevPos));
@@ -1426,6 +1481,7 @@ final class PlaybackState extends ChangeNotifier {
       _engine.setAudioFilter(af),
     ]);
 
+    if (_disposed || gen != _openGeneration) return;
     final nextPairedId = _pairedCounterpartVideoId(nextTrack);
     final nextIsAtv = nextTrack.videoType == 'MUSIC_VIDEO_TYPE_ATV';
     final useNextDirectVideo =
@@ -1720,8 +1776,8 @@ final class PlaybackState extends ChangeNotifier {
       }
     }
 
-    // 3. Unrecoverable failure: transition strictly to PlaybackPhase.error.
-    await _analyticsTracker?.onStop(isError: true);
+    // 3. Unrecoverable failure: transition strictly to PlaybackPhase.error
+    //    before any async analytics I/O so playback can never stall at 0:00.
     if (!isCurrent()) return;
     final userError = hasTlsFailure
         ? 'TLS handshake failed while connecting to YouTube media servers. '
@@ -1737,6 +1793,10 @@ final class PlaybackState extends ChangeNotifier {
     );
     _lastResult = CommandFailure(failure);
     notifyListeners();
+    final analyticsStop = _analyticsTracker?.onStop(isError: true);
+    if (analyticsStop != null) {
+      unawaited(analyticsStop.catchError((_) {}));
+    }
   }
 
   void _maybePreloadNextTrack() {

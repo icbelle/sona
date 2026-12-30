@@ -146,6 +146,13 @@ void main() {
     await state.setEnabled(true);
     expect(persisted?.enabled, isTrue);
     expect(state.osRejectedActions, equals({GlobalHotkeyAction.toggleWindow}));
+    final option = state.alternativeFor(GlobalHotkeyAction.toggleWindow);
+    expect(option, isNotNull);
+    expect(option!.isValidGlobalShortcut, isTrue);
+    expect(
+      state.config.bindings.values.nonNulls.map((b) => b.signature),
+      isNot(contains(option.signature)),
+    );
 
     // Recording mode temporarily unregisters OS hotkeys and blocks dispatch.
     await state.setRecordingSuspended(true);

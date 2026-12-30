@@ -236,6 +236,14 @@ final class QueueState extends ChangeNotifier {
     return List<QueueItem>.unmodifiable([..._primaryItems, ..._autoplayItems]);
   }
 
+  int _selectionGeneration = 0;
+
+  @override
+  void dispose() {
+    _selectionGeneration++;
+    super.dispose();
+  }
+
   /// Replaces the queue with an explicit track list (e.g. resolved playlist or link)
   /// and optionally starts playback from index 0 at [startPosition].
   Future<CommandResult> loadTracks(
@@ -246,6 +254,7 @@ final class QueueState extends ChangeNotifier {
     Duration? startPosition,
     String? sourceLabel,
   }) async {
+    final generation = ++_selectionGeneration;
     _primaryItems = _tracksToQueueItems(tracks, origin, isAutoplay: false);
     _autoplayItems = const [];
     _continuation = continuation;
@@ -275,6 +284,9 @@ final class QueueState extends ChangeNotifier {
       shuffleEnabled: false,
     );
     await _onQueueMutated?.call();
+    if (generation != _selectionGeneration) {
+      return const CommandFailure(InvalidState('Queue selection superseded.'));
+    }
 
     CommandResult result = CommandSuccess<int>(effective.length);
     if (autoPlay && effective.isNotEmpty && _onPlayQueueItem != null) {
@@ -286,6 +298,9 @@ final class QueueState extends ChangeNotifier {
       if (!playRes.ok) {
         result = playRes;
       }
+    }
+    if (generation != _selectionGeneration) {
+      return const CommandFailure(InvalidState('Queue selection superseded.'));
     }
     _lastResult = result;
     notifyListeners();
@@ -363,12 +378,18 @@ final class QueueState extends ChangeNotifier {
     QueueOrigin origin = QueueOrigin.radio,
     RadioPage? prefetchedPage,
   }) async {
+    final generation = ++_selectionGeneration;
     _snapshot = _snapshot.copyWith(autoExtending: true, seedTrack: seed);
     notifyListeners();
 
     try {
       final page =
           prefetchedPage ?? await _radioAdapter.startRadio(seed.videoId);
+      if (generation != _selectionGeneration) {
+        return const CommandFailure(
+          InvalidState('Queue selection superseded.'),
+        );
+      }
       final allTracks = page.tracks;
 
       if (allTracks.isEmpty) {
@@ -445,6 +466,11 @@ final class QueueState extends ChangeNotifier {
         shuffleEnabled: false,
       );
       await _onQueueMutated?.call();
+      if (generation != _selectionGeneration) {
+        return const CommandFailure(
+          InvalidState('Queue selection superseded.'),
+        );
+      }
 
       CommandResult result = CommandSuccess<int>(effective.length);
       if (autoPlay && effective.isNotEmpty && _onPlayQueueItem != null) {
@@ -457,11 +483,21 @@ final class QueueState extends ChangeNotifier {
           result = playRes;
         }
       }
+      if (generation != _selectionGeneration) {
+        return const CommandFailure(
+          InvalidState('Queue selection superseded.'),
+        );
+      }
       _lastResult = result;
       notifyListeners();
       _maybeAutoExtend();
       return result;
     } catch (e) {
+      if (generation != _selectionGeneration) {
+        return const CommandFailure(
+          InvalidState('Queue selection superseded.'),
+        );
+      }
       final failure = mapInnerTubeException(e);
       _snapshot = _snapshot.copyWith(autoExtending: false);
       final result = CommandFailure(failure);
@@ -742,11 +778,39 @@ final class QueueState extends ChangeNotifier {
     await _populateAutoplayFromSeed(seed);
   }
 
+  /// Start audio independently of the recommendation service.
+  Future<CommandResult> playSearchTrack(Track seed) async {
+    final result = await loadTracks([seed], origin: QueueOrigin.radio);
+    if (result.ok && _snapshot.currentItem?.track.videoId == seed.videoId) {
+      unawaited(ensureRadioContextLoaded());
+    }
+    return result;
+  }
+
   Future<void> _populateAutoplayFromSeed(Track seed) async {
+    final generation = _selectionGeneration;
     _snapshot = _snapshot.copyWith(autoExtending: true);
     notifyListeners();
     try {
       final page = await _radioAdapter.startRadio(seed.videoId);
+      if (generation != _selectionGeneration) return;
+      if (seed.artists.isEmpty) {
+        final seedMatch = page.tracks
+            .where((t) => t.videoId == seed.videoId && t.artists.isNotEmpty)
+            .firstOrNull;
+        if (seedMatch != null) {
+          _primaryItems = List<QueueItem>.unmodifiable([
+            for (final item in _primaryItems)
+              if (item.track.videoId == seed.videoId &&
+                  item.track.artists.isEmpty)
+                item.copyWith(
+                  track: _mergeSeedWithRadioTrack(item.track, seedMatch),
+                )
+              else
+                item,
+          ]);
+        }
+      }
       final primaryIds = _primaryItems.map((i) => i.track.videoId).toSet();
       final filtered = page.tracks
           .where(
@@ -776,8 +840,9 @@ final class QueueState extends ChangeNotifier {
             : _snapshot.lyricsBrowseVideoId,
       );
       await _onQueueMutated?.call();
-      notifyListeners();
+      if (generation == _selectionGeneration) notifyListeners();
     } catch (_) {
+      if (generation != _selectionGeneration) return;
       _snapshot = _snapshot.copyWith(autoExtending: false);
       notifyListeners();
     }
@@ -792,6 +857,7 @@ final class QueueState extends ChangeNotifier {
       notifyListeners();
       return result;
     }
+    final generation = _selectionGeneration;
     final token = _continuation;
     if (token == null || token.isEmpty) {
       const result = CommandFailure(
@@ -815,6 +881,11 @@ final class QueueState extends ChangeNotifier {
 
     try {
       final page = await _radioAdapter.fetchContinuation(token);
+      if (generation != _selectionGeneration) {
+        return const CommandFailure(
+          InvalidState('Queue selection superseded.'),
+        );
+      }
       final nextItems = _tracksToQueueItems(
         page.tracks
             .where((t) => !_isDisliked(t.videoId))
@@ -839,6 +910,11 @@ final class QueueState extends ChangeNotifier {
       notifyListeners();
       return result;
     } catch (e) {
+      if (generation != _selectionGeneration) {
+        return const CommandFailure(
+          InvalidState('Queue selection superseded.'),
+        );
+      }
       final failure = mapInnerTubeException(e);
       _snapshot = _snapshot.copyWith(autoExtending: false);
       final result = CommandFailure(failure);
@@ -1106,6 +1182,7 @@ final class QueueState extends ChangeNotifier {
       notifyListeners();
       return result;
     }
+    final generation = ++_selectionGeneration;
     final changedTrack =
         _snapshot.currentItem?.track.videoId !=
         _snapshot.items[index].track.videoId;
@@ -1117,6 +1194,7 @@ final class QueueState extends ChangeNotifier {
     _snapshot = _snapshot.copyWith(
       items: updatedItems,
       currentIndex: index,
+      autoExtending: false,
       primaryCount: _primaryItems.length,
       clearLyricsBrowseId: changedTrack,
       clearRelatedFeed: changedTrack,
@@ -1131,6 +1209,12 @@ final class QueueState extends ChangeNotifier {
         selected,
         explicitSkip: explicitSkip,
       );
+      if (generation != _selectionGeneration) {
+        return const CommandFailure(
+          InvalidState('Queue selection superseded.'),
+        );
+      }
+
       _lastResult = playRes;
       notifyListeners();
       return playRes;
@@ -1350,6 +1434,7 @@ final class QueueState extends ChangeNotifier {
   }
 
   Future<void> clear() async {
+    _selectionGeneration++;
     _primaryItems = const [];
     _autoplayItems = const [];
     _unshuffledPrimary = null;

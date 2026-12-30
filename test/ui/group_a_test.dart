@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ytmusic_client/core/innertube/auth.dart';
 import 'package:ytmusic_client/core/storage/app_database.dart';
 import 'package:ytmusic_client/core/storage/sqlite_settings_store.dart';
+import 'package:ytmusic_client/state/app_state.dart';
 import 'package:ytmusic_client/state/settings_state.dart';
 import 'package:ytmusic_client/state/models/models.dart';
 import 'package:ytmusic_client/ui/widgets/provider_badge.dart';
@@ -20,6 +21,8 @@ import 'package:ytmusic_client/ui/widgets/queue_motion.dart';
 import 'package:ytmusic_client/ui/widgets/startup_gate.dart';
 import 'package:ytmusic_client/ui/widgets/motion/remove_gesture.dart';
 import 'package:ytmusic_client/ui/widgets/motion/tactile_reorder_list.dart';
+
+import '../helpers/fake_audio_engine.dart';
 
 class _Roll implements Random {
   _Roll(this.value);
@@ -337,6 +340,113 @@ void main() {
       expect(find.text('tip'), findsNothing);
     });
   }
+  testWidgets(
+    'Curated Fall Asleep playlist rejects track drag visually and blocks drop',
+    (tester) async {
+      final app = AppState(
+        uiMode: UiMode.debug,
+        credentialStore: InMemoryCredentialStore(),
+        audioEngine: FakeAudioEngine(),
+      );
+      addTearDown(() => tester.runAsync(app.dispose));
+      var accepted = false;
+      await tester.pumpWidget(
+        shell(
+          Row(
+            children: [
+              Draggable<SonaTrackDragData>(
+                data: SonaTrackDragData(
+                  app.settings.libraryScope,
+                  track: const Track(videoId: 'track', title: 'Song'),
+                ),
+                onDragCompleted: () => accepted = true,
+                feedback: const SizedBox.square(dimension: 40),
+                child: const Text('Drag song'),
+              ),
+              const Spacer(),
+              TrackDestination(
+                app: app,
+                yt: const LibraryPlaylist(
+                  browseId: 'VLPL_fall_asleep',
+                  title: 'Fall Asleep',
+                  subtitle: 'YouTube Music • 50 songs',
+                ),
+                accent: Colors.white,
+                child: const SizedBox.square(
+                  dimension: 100,
+                  child: Text('Fall Asleep'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('Drag song')),
+      );
+      await gesture.moveTo(tester.getCenter(find.text('Fall Asleep')));
+      await tester.pump();
+      expect(find.byIcon(SonaIcons.removeCircle), findsOneWidget);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(accepted, isFalse);
+      expect(find.byIcon(SonaIcons.removeCircle), findsNothing);
+    },
+  );
+
+  testWidgets('A read-only playlist rejects the track before pointer release', (
+    tester,
+  ) async {
+    final app = AppState(
+      uiMode: UiMode.debug,
+      credentialStore: InMemoryCredentialStore(),
+      audioEngine: FakeAudioEngine(),
+    );
+    addTearDown(() => tester.runAsync(app.dispose));
+    var accepted = false;
+    await tester.pumpWidget(
+      shell(
+        Row(
+          children: [
+            Draggable<SonaTrackDragData>(
+              data: SonaTrackDragData(
+                app.settings.libraryScope,
+                track: const Track(videoId: 'track', title: 'Song'),
+              ),
+              onDragCompleted: () => accepted = true,
+              feedback: const SizedBox.square(dimension: 40),
+              child: const Text('Drag song'),
+            ),
+            const Spacer(),
+            TrackDestination(
+              app: app,
+              yt: const LibraryPlaylist(
+                browseId: 'VLreadOnly',
+                title: 'Saved',
+                isEditable: false,
+              ),
+              accent: Colors.white,
+              child: const SizedBox.square(
+                dimension: 100,
+                child: Text('Read only'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.text('Drag song')),
+    );
+    await gesture.moveTo(tester.getCenter(find.text('Read only')));
+    await tester.pump();
+    expect(find.byIcon(SonaIcons.removeCircle), findsOneWidget);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(accepted, isFalse);
+    expect(find.byIcon(SonaIcons.removeCircle), findsNothing);
+  });
+
   for (final roll in [.29, .30]) {
     testWidgets('Cover web roll $roll, accepted cover fades for 1400ms', (
       tester,

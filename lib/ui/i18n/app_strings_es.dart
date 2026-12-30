@@ -1243,6 +1243,21 @@ final class _EsStrings extends AppStrings {
   @override
   String get listeningAccountFilter => 'Filtrar estadísticas por cuenta';
   @override
+  String get searchHistoryNoMatch => 'No hay coincidencias en el historial';
+  @override
+  String get playlistDropNetwork =>
+      'Comprueba la conexión y vuelve a añadir la canción.';
+  @override
+  String get playlistDropAuth =>
+      'Comprueba tu cuenta y los permisos de la lista.';
+  @override
+  String get playlistDropFailure =>
+      'No se pudo añadir la canción. Elige una lista editable o revisa tu cuenta.';
+  @override
+  String get playlistReadOnly => 'Lista de solo lectura';
+  @override
+  String hotkeyAlternative(String keys) => 'Prueba $keys';
+  @override
   String get searchHistoryEmpty => 'Aún no hay historial de búsqueda';
   @override
   String get actionPinToSidebar => 'Fijar en barra lateral';

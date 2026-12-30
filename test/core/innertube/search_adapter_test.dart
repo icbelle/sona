@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -5,12 +6,803 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ytmusic_client/core/config/app_config.dart';
 import 'package:ytmusic_client/core/innertube/auth.dart';
+import 'package:ytmusic_client/core/innertube/browse_adapter.dart';
+import 'package:ytmusic_client/state/library_state.dart';
 import 'package:ytmusic_client/core/innertube/innertube_client.dart';
 import 'package:ytmusic_client/core/innertube/models/models.dart';
 import 'package:ytmusic_client/core/innertube/search_adapter.dart';
 import 'package:ytmusic_client/state/search_state.dart';
 
 void main() {
+  for (final tr in [true, false]) {
+    test(
+      'Artist card-shelf sub-items inherit verified YENA artist in All tab, reject conflicting menu artist, and previewArtist supports OAC + Topic fallback (tr=$tr)',
+      () async {
+        const yenaId = 'UC4mOLela441MNvGJNy6h8bg';
+        const yenaOacSubChannelId = 'UCkrDEGNM3mqZXHk2MfnOjMw';
+        final type = tr ? 'Şarkı' : 'Song';
+        final plays32m = tr ? '32\u00A0Mn dinlenme' : '32M plays';
+        final plays13m = tr ? '13\u00A0Mn dinlenme' : '13M plays';
+        final goToArtist = tr ? 'Sanatçıya git' : 'Go to artist';
+
+        Map<String, dynamic> cardSubRow({
+          required String videoId,
+          required String title,
+          required String duration,
+          required String plays,
+          String? menuArtistBrowseId,
+        }) => {
+          'musicResponsiveListItemRenderer': {
+            'playlistItemData': {'videoId': videoId},
+            'flexColumns': [
+              {
+                'musicResponsiveListItemFlexColumnRenderer': {
+                  'text': {
+                    'runs': [
+                      {
+                        'text': title,
+                        'navigationEndpoint': {
+                          'watchEndpoint': {
+                            'videoId': videoId,
+                            'watchEndpointMusicSupportedConfigs': {
+                              'watchEndpointMusicConfig': {
+                                'musicVideoType': 'MUSIC_VIDEO_TYPE_ATV',
+                              },
+                            },
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+              {
+                'musicResponsiveListItemFlexColumnRenderer': {
+                  'text': {
+                    'runs': [
+                      {'text': type},
+                      {'text': ' • '},
+                      {'text': duration},
+                    ],
+                  },
+                },
+              },
+              {
+                'musicResponsiveListItemFlexColumnRenderer': {
+                  'text': {
+                    'runs': [
+                      {'text': plays},
+                    ],
+                  },
+                },
+              },
+            ],
+            if (menuArtistBrowseId != null)
+              'menu': {
+                'menuRenderer': {
+                  'items': [
+                    {
+                      'menuNavigationItemRenderer': {
+                        'text': {
+                          'runs': [
+                            {'text': goToArtist},
+                          ],
+                        },
+                        'icon': {'iconType': 'ARTIST'},
+                        'navigationEndpoint': {
+                          'browseEndpoint': {
+                            'browseId': menuArtistBrowseId,
+                            'browseEndpointContextSupportedConfigs': {
+                              'browseEndpointContextMusicConfig': {
+                                'pageType': 'MUSIC_PAGE_TYPE_ARTIST',
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+          },
+        };
+
+        final allPayload = <String, dynamic>{
+          'contents': {
+            'tabbedSearchResultsRenderer': {
+              'tabs': [
+                {
+                  'tabRenderer': {
+                    'content': {
+                      'sectionListRenderer': {
+                        'contents': [
+                          {
+                            'musicCardShelfRenderer': {
+                              'title': {
+                                'runs': [
+                                  {
+                                    'text': 'YENA',
+                                    'navigationEndpoint': {
+                                      'browseEndpoint': {
+                                        'browseId': yenaId,
+                                        'browseEndpointContextSupportedConfigs': {
+                                          'browseEndpointContextMusicConfig': {
+                                            'pageType':
+                                                'MUSIC_PAGE_TYPE_ARTIST',
+                                          },
+                                        },
+                                      },
+                                    },
+                                  },
+                                ],
+                              },
+                              'subtitle': {
+                                'runs': [
+                                  {'text': tr ? 'Sanatçı' : 'Artist'},
+                                  {'text': ' • '},
+                                  {
+                                    'text': tr
+                                        ? 'Aylık kitle: 135\u00A0Mn'
+                                        : '135M monthly audience',
+                                  },
+                                ],
+                              },
+                              'onTap': {
+                                'browseEndpoint': {
+                                  'browseId': yenaId,
+                                  'browseEndpointContextSupportedConfigs': {
+                                    'browseEndpointContextMusicConfig': {
+                                      'pageType': 'MUSIC_PAGE_TYPE_ARTIST',
+                                    },
+                                  },
+                                },
+                              },
+                              'contents': [
+                                cardSubRow(
+                                  videoId: 'RIxuPJsh4dA',
+                                  title: 'Hate Rodrigo (feat. YUQI)',
+                                  duration: '3:02',
+                                  plays: plays32m,
+                                  menuArtistBrowseId: yenaId,
+                                ),
+                                cardSubRow(
+                                  videoId: 'g2HB8LM1_Bc',
+                                  title: 'WICKED LOVE',
+                                  duration: '2:47',
+                                  plays: plays13m,
+                                  menuArtistBrowseId: yenaId,
+                                ),
+                                cardSubRow(
+                                  videoId: 'other_artist_row',
+                                  title: 'Unrelated Track',
+                                  duration: '2:50',
+                                  plays: plays13m,
+                                  menuArtistBrowseId: 'UC_different_artist',
+                                ),
+                              ],
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        };
+
+        final songsPayload = <String, dynamic>{
+          'contents': {
+            'tabbedSearchResultsRenderer': {
+              'tabs': [
+                {
+                  'tabRenderer': {
+                    'content': {
+                      'sectionListRenderer': {
+                        'contents': [
+                          {
+                            'musicShelfRenderer': {
+                              'title': {
+                                'runs': [
+                                  {'text': tr ? 'Şarkılar' : 'Songs'},
+                                ],
+                              },
+                              'contents': [
+                                {
+                                  'musicResponsiveListItemRenderer': {
+                                    'playlistItemData': {
+                                      'videoId': 'RIxuPJsh4dA',
+                                    },
+                                    'flexColumns': [
+                                      {
+                                        'musicResponsiveListItemFlexColumnRenderer':
+                                            {
+                                              'text': {
+                                                'runs': [
+                                                  {
+                                                    'text': 'Hate Rodrigo (feat. YUQI)',
+                                                  },
+                                                ],
+                                              },
+                                            },
+                                      },
+                                      {
+                                        'musicResponsiveListItemFlexColumnRenderer':
+                                            {
+                                              'text': {
+                                                'runs': [
+                                                  {
+                                                    'text': 'YENA',
+                                                    'navigationEndpoint': {
+                                                      'browseEndpoint': {
+                                                        'browseId': yenaId,
+                                                      },
+                                                    },
+                                                  },
+                                                  {'text': ' • '},
+                                                  {'text': '3:02'},
+                                                ],
+                                              },
+                                            },
+                                      },
+                                    ],
+                                  },
+                                },
+                              ],
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        };
+
+        final allParsed = SearchAdapter.parseSearchResponse(
+          allPayload,
+          query: 'YENA',
+          filter: SearchFilter.all,
+        );
+        final songsParsed = SearchAdapter.parseSearchResponse(
+          songsPayload,
+          query: 'YENA',
+          filter: SearchFilter.songs,
+        );
+
+        final hateAll = (allParsed.topResultSubItems[0] as FeedTrack).track;
+        final wickedAll = (allParsed.topResultSubItems[1] as FeedTrack).track;
+        final conflictingAll =
+            (allParsed.topResultSubItems[2] as FeedTrack).track;
+        final hateSongs =
+            (songsParsed.shelves.single.items.single as FeedTrack).track;
+
+        expect(hateAll.artists, hateSongs.artists);
+        expect(hateAll.artists.single.id, yenaId);
+        expect(hateAll.artistLabel, 'YENA');
+        expect(hateAll.subtitle, '$type · YENA · 3:02 · $plays32m');
+        expect(wickedAll.artists.single.id, yenaId);
+        expect(wickedAll.artistLabel, 'YENA');
+        expect(wickedAll.subtitle, '$type · YENA · 2:47 · $plays13m');
+        // Conflicting menu artist browseId must NEVER borrow the card artist.
+        expect(conflictingAll.artists, isEmpty);
+
+        // Verify previewArtist accepts Official Artist Channels whose subscribe
+        // channelId differs from browseId, resolves Topic fallback even when
+        // musicVideoType is null, and rejects non-Topic uploaders/mismatches.
+        final store = InMemoryCredentialStore();
+        final mockHttp = MockClient((req) async {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          final bid = body['browseId'] as String?;
+          if (bid == yenaId) {
+            return http.Response(
+              jsonEncode({
+                'header': {
+                  'musicImmersiveHeaderRenderer': {
+                    'title': {
+                      'runs': [
+                        {'text': 'YENA'},
+                      ],
+                    },
+                    'subscriptionButton': {
+                      'subscribeButtonRenderer': {
+                        'channelId': yenaOacSubChannelId,
+                        'subscribed': false,
+                      },
+                    },
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'header': {
+                'musicImmersiveHeaderRenderer': {
+                  'title': {
+                    'runs': [
+                      {'text': 'Wrong Artist'},
+                    ],
+                  },
+                },
+              },
+            }),
+            200,
+          );
+        });
+        final client = InnerTubeClient(
+          config: AppConfig(bootstrapVisitorData: false),
+          auth: SapisidHashAuth(store: store),
+          credentialStore: store,
+          httpClient: mockHttp,
+        );
+        final library = LibraryState(
+          browseAdapter: BrowseAdapter(client),
+          fetchTrackMetadata: (vid) async {
+            if (vid == 'RIxuPJsh4dA') {
+              return const Track(
+                videoId: 'RIxuPJsh4dA',
+                title: 'Hate Rodrigo',
+                artists: [ArtistRef(id: yenaId, name: 'YENA - Topic')],
+              );
+            }
+            if (vid == 'random_ugc') {
+              return const Track(
+                videoId: 'random_ugc',
+                title: 'Random Cover',
+                artists: [ArtistRef(id: 'UC_wrong', name: 'Random Uploader')],
+                videoType: 'MUSIC_VIDEO_TYPE_UGC',
+              );
+            }
+            return null;
+          },
+          resolveArtistProfile: (_) =>
+              throw StateError('previewArtist must never search by name'),
+        );
+        addTearDown(library.dispose);
+
+        final pageFromAll = await library.previewArtist(hateAll);
+        expect(pageFromAll?.name, 'YENA');
+        expect(pageFromAll?.channelId, yenaOacSubChannelId);
+
+        // Missing artists on track -> Topic channel fallback still loads YENA.
+        final pageFromTopic = await library.previewArtist(
+          const Track(videoId: 'RIxuPJsh4dA', title: 'Hate Rodrigo'),
+        );
+        expect(pageFromTopic?.name, 'YENA');
+
+        // Unrelated non-Topic UGC channel -> never shows wrong artist card.
+        expect(
+          await library.previewArtist(
+            const Track(videoId: 'random_ugc', title: 'Random Cover'),
+          ),
+          isNull,
+        );
+
+        // Mismatched artist name vs browse title -> never shows wrong artist card.
+        expect(
+          await library.previewArtist(
+            const Track(
+              videoId: 'mismatch',
+              title: 'Song',
+              artists: [ArtistRef(id: 'UC_wrong', name: 'YENA')],
+            ),
+          ),
+          isNull,
+        );
+      },
+    );
+  }
+
+  test('Delayed earlier search responses never overwrite a newer query (A -> B -> C)', () async {
+    final store = InMemoryCredentialStore();
+    final gateA = Completer<void>();
+    final gateB = Completer<void>();
+    Map<String, dynamic> songResponse(String vid, String title) => {
+      'contents': {
+        'tabbedSearchResultsRenderer': {
+          'tabs': [
+            {
+              'tabRenderer': {
+                'content': {
+                  'sectionListRenderer': {
+                    'contents': [
+                      {
+                        'musicShelfRenderer': {
+                          'title': {
+                            'runs': [
+                              {'text': 'Songs'},
+                            ],
+                          },
+                          'contents': [
+                            _responsiveSong(
+                              videoId: vid,
+                              title: title,
+                              subtitle: 'Song • Artist • 3:00',
+                            ),
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    };
+    final search = SearchState(
+      searchAdapter: SearchAdapter(
+        InnerTubeClient(
+          config: AppConfig(bootstrapVisitorData: false),
+          auth: SapisidHashAuth(store: store),
+          credentialStore: store,
+          httpClient: MockClient((req) async {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            final q = body['query'] as String? ?? '';
+            if (q == 'Alpha') await gateA.future;
+            if (q == 'Beta') await gateB.future;
+            return http.Response(
+              jsonEncode(songResponse('vid_$q', 'Song $q')),
+              200,
+              headers: const {
+                'content-type': 'application/json; charset=utf-8',
+              },
+            );
+          }),
+        ),
+      ),
+    );
+    addTearDown(search.dispose);
+
+    final reqA = search.search('Alpha', filter: SearchFilter.songs);
+    final reqB = search.search('Beta', filter: SearchFilter.songs);
+    final reqC = search.search('Gamma', filter: SearchFilter.songs);
+
+    await reqC;
+    expect(search.query, 'Gamma');
+    expect(
+      (search.shelves.single.items.single as FeedTrack).track.title,
+      'Song Gamma',
+    );
+
+    gateB.complete();
+    gateA.complete();
+    await Future.wait([reqA, reqB]);
+
+    expect(search.query, 'Gamma');
+    expect(
+      (search.shelves.single.items.single as FeedTrack).track.title,
+      'Song Gamma',
+    );
+  });
+
+  for (final tr in [true, false]) {
+    test(
+      'All and Songs preserve the same linked credit and reject unrelated matches (tr=$tr)',
+      () async {
+        const title = 'Hate Rodrigo (feat. YUQI)';
+        const id = 'video_1';
+        const credit = {
+          'text': 'YENA',
+          'navigationEndpoint': {
+            'browseEndpoint': {'browseId': 'UC_yena'},
+          },
+        };
+        final type = tr ? 'Şarkı' : 'Song';
+        final plays = tr ? '32M oynatma' : '32M plays';
+        final details = {
+          'runs': [
+            {'text': type},
+            {'text': ' · '},
+            {'text': '3:02'},
+            {'text': ' · '},
+            {'text': plays},
+          ],
+        };
+        Map<String, dynamic> row(String videoId, List<Object> fields) => {
+          'musicResponsiveListItemRenderer': {
+            'playlistItemData': {'videoId': videoId},
+            'flexColumns': [
+              for (final field in [
+                {
+                  'runs': [
+                    {'text': title},
+                  ],
+                },
+                ...fields,
+              ])
+                {
+                  'musicResponsiveListItemFlexColumnRenderer': {'text': field},
+                },
+            ],
+          },
+        };
+        Map<String, dynamic> response(bool songs) => {
+          'contents': {
+            'sectionListRenderer': {
+              'contents': [
+                if (!songs)
+                  {
+                    'musicCardShelfRenderer': {
+                      'title': {
+                        'runs': [
+                          {'text': 'Sugar'},
+                        ],
+                      },
+                      'onTap': {
+                        'watchEndpoint': {'videoId': 'sugar'},
+                      },
+                      'subtitle': details,
+                      'secondSubtitle': {
+                        'runs': [credit],
+                      },
+                      'contents': [
+                        row('wicked', [
+                          details,
+                          {
+                            'runs': [credit],
+                          },
+                        ]),
+                        row('empty', [details]),
+                      ],
+                    },
+                  },
+                {
+                  'musicShelfRenderer': {
+                    'title': {
+                      'runs': [
+                        {'text': tr ? 'Şarkılar' : 'Songs'},
+                      ],
+                    },
+                    'contents': songs
+                        ? [
+                            row('another', [
+                              {
+                                'runs': [
+                                  {
+                                    'text': 'Wrong artist',
+                                    'navigationEndpoint': {
+                                      'browseEndpoint': {
+                                        'browseId': 'UC_other',
+                                      },
+                                    },
+                                  },
+                                ],
+                              },
+                            ]),
+                            row(id, [
+                              {
+                                'runs': [
+                                  credit,
+                                  {'text': ' • '},
+                                  {'text': '3:02'},
+                                ],
+                              },
+                            ]),
+                          ]
+                        : [
+                            row(id, [details]),
+                          ],
+                  },
+                },
+              ],
+            },
+          },
+        };
+        final raw = SearchAdapter.parseSearchResponse(
+          response(false),
+          query: 'YENA',
+          filter: SearchFilter.all,
+        );
+        expect((raw.topResult as FeedTrack).track.artists.single.id, 'UC_yena');
+        expect(
+          (raw.topResultSubItems.first as FeedTrack).track.artists.single.id,
+          'UC_yena',
+        );
+        expect(
+          (raw.topResultSubItems.last as FeedTrack).track.artists,
+          isEmpty,
+        );
+        expect(
+          parseBylineRuns({
+            'runs': [
+              {'text': '$type · 3:02 · $plays'},
+            ],
+          }).artists,
+          isEmpty,
+        );
+        final store = InMemoryCredentialStore();
+        final requests = <String>[];
+        final httpClient = MockClient((req) async {
+          final body = jsonDecode(req.body);
+          if (req.url.path.endsWith('/browse')) {
+            requests.add(body['browseId'] as String);
+            return http.Response(
+              jsonEncode({
+                'header': {
+                  'musicImmersiveHeaderRenderer': {
+                    'title': {
+                      'runs': [
+                        {'text': 'YENA'},
+                      ],
+                    },
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          final songs =
+              body['params'] ==
+              SearchAdapter.paramsForFilter(SearchFilter.songs);
+          return http.Response(
+            jsonEncode(response(songs)),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        });
+        final client = InnerTubeClient(
+          config: AppConfig(bootstrapVisitorData: false),
+          auth: SapisidHashAuth(store: store),
+          credentialStore: store,
+          httpClient: httpClient,
+        );
+        final adapter = SearchAdapter(client);
+        final all = await adapter.search('YENA');
+        final songs = await adapter.search('YENA', filter: SearchFilter.songs);
+        final track = (all.shelves.single.items.single as FeedTrack).track;
+        expect(
+          track.artists,
+          (songs.shelves.single.items.last as FeedTrack).track.artists,
+        );
+        expect(track.artists.single.id, 'UC_yena');
+        expect(track.artistLabel, 'YENA');
+        expect(track.subtitle, '$type · YENA · 3:02 · $plays');
+        expect(track.duration, const Duration(seconds: 182));
+        final library = LibraryState(
+          browseAdapter: BrowseAdapter(client),
+          resolveArtistProfile: (_) =>
+              throw StateError('Unexpected name search'),
+        );
+        addTearDown(library.dispose);
+        expect((await library.previewArtist(track))?.name, 'YENA');
+        expect(
+          await library.previewArtist(
+            (all.topResultSubItems.last as FeedTrack).track,
+          ),
+          isNull,
+        );
+        expect(requests, ['UC_yena']);
+      },
+    );
+  }
+  test(
+    'Empty search notices and recommendation shelves never become matches',
+    () {
+      Map<String, dynamic> shelf(String label) => {
+        'musicShelfRenderer': {
+          'title': {
+            'runs': [
+              {'text': label},
+            ],
+          },
+          'contents': [
+            _responsiveSong(
+              videoId: 'v1',
+              title: 'Wave',
+              subtitle: 'Song • Someone • 3:42',
+            ),
+          ],
+        },
+      };
+      SearchResults parse(
+        String q,
+        List<dynamic> sections,
+        SearchFilter filter,
+      ) => SearchAdapter.parseSearchResponse(
+        {
+          'contents': {
+            'sectionListRenderer': {'contents': sections},
+          },
+        },
+        query: q,
+        filter: filter,
+      );
+      for (final filter in [SearchFilter.all, SearchFilter.songs]) {
+        expect(parse('Wave', [shelf('Songs')], filter).isEmpty, isFalse);
+        expect(
+          parse('zzqvoutlier9876noresults', [shelf('Songs')], filter).isEmpty,
+          isTrue,
+        );
+        expect(
+          parse('unmatched', [
+            {
+              'messageRenderer': {
+                'text': {
+                  'runs': [
+                    {'text': 'No results found'},
+                  ],
+                },
+              },
+            },
+            shelf('Songs'),
+          ], filter).isEmpty,
+          isTrue,
+        );
+        expect(
+          parse('unmatched', [shelf('Recently played')], filter).isEmpty,
+          isTrue,
+        );
+      }
+    },
+  );
+  test('New input immediately invalidates suggestions while keeping account history', () async {
+    final store = InMemoryCredentialStore();
+    final gate = Completer<void>();
+    final search = SearchState(
+      searchAdapter: SearchAdapter(
+        InnerTubeClient(
+          config: AppConfig(),
+          auth: SapisidHashAuth(store: store),
+          credentialStore: store,
+          httpClient: MockClient((req) async {
+            if (req.url.path.endsWith('/search')) {
+              return http.Response('{}', 200);
+            }
+            final input = jsonDecode(req.body)['input'];
+            if (input == 'slow') await gate.future;
+            return http.Response(
+              jsonEncode({
+                'contents': [
+                  {
+                    'searchSuggestionsSectionRenderer': {
+                      'contents': [
+                        {
+                          'searchSuggestionRenderer': {
+                            'suggestion': {
+                              'runs': [
+                                {'text': input},
+                              ],
+                            },
+                            'navigationEndpoint': {
+                              'searchEndpoint': {'query': input},
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  },
+                ],
+              }),
+              200,
+            );
+          }),
+        ),
+      ),
+    );
+    addTearDown(search.dispose);
+    expect(search.hasSearchHistory, false);
+    await search.search('TV Girl');
+    await search.loadSuggestions('TV');
+    expect(search.suggestions, isNotEmpty);
+    final pending = search.loadSuggestions('slow');
+    search.prepareSuggestions('YENA');
+    expect(search.suggestions, isEmpty);
+    expect(search.hasSearchHistory, true);
+    await search.loadSuggestions('YENA');
+    expect(search.suggestions.single.query, 'YENA');
+    gate.complete();
+    await pending;
+    expect(search.suggestions.single.query, 'YENA');
+    search.clearAccountResults();
+    expect(search.hasSearchHistory, false);
+  });
   test('SearchAdapter parses English aurra All response: spell correction, hero topResult, musicCardShelfRenderer.contents, flat itemSectionRenderer rows, and all localized shelves', () {
     final results = SearchAdapter.parseSearchResponse(
       _sampleSearchPayload(),

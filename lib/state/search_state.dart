@@ -119,6 +119,12 @@ final class SearchState extends ChangeNotifier {
     _error = null;
     _loadMoreError = null;
     _continuation = null;
+    _topResult = null;
+    _topResultSubItems = const [];
+    _shelves = const [];
+    _spellCorrection = null;
+    _suggestionGeneration++;
+    _suggestionsLoading = false;
     _recordRecentQuery(trimmed);
     _prependHistorySuggestion(trimmed);
     _notify();
@@ -403,24 +409,31 @@ final class SearchState extends ChangeNotifier {
     return addedCount > 0;
   }
 
-  /// Loads live YouTube Music suggestions + YouTube-synced search history,
-  /// deduplicated cleanly with local fallback history for anonymous/offline use.
-  Future<void> loadSuggestions(String input) async {
-    if (_disposed) return;
-    final gen = ++_suggestionGeneration;
-    final trimmed = input.trim();
+  bool _hasServerHistory = false;
+  bool get hasSearchHistory => _recentQueries.isNotEmpty || _hasServerHistory;
 
-    // Immediately show matching local fallback history while network resolves.
-    if (_suggestions.isEmpty) {
-      _suggestions = _buildLocalHistorySuggestions(trimmed);
-    }
+  // Invalidate earlier requests before the shell starts its debounce timer.
+  void prepareSuggestions(String input) {
+    if (_disposed) return;
+    _suggestionGeneration++;
+    _suggestions = _buildLocalHistorySuggestions(input.trim());
     _suggestionsLoading = true;
     _notify();
+  }
+
+  Future<void> loadSuggestions(String input) async {
+    if (_disposed) return;
+    prepareSuggestions(input);
+    final gen = _suggestionGeneration;
+    final trimmed = input.trim();
 
     try {
       final res = await _searchAdapter.fetchSearchSuggestions(input);
       if (gen != _suggestionGeneration || _disposed) return;
 
+      if (trimmed.isEmpty) {
+        _hasServerHistory = res.items.any((item) => item.isHistory);
+      }
       final merged = <SearchSuggestionItem>[...res.items];
       final seenLower = <String>{
         for (final item in merged)
@@ -467,6 +480,7 @@ final class SearchState extends ChangeNotifier {
   void clearAccountResults() {
     _historyGeneration++;
     _recentQueries.clear();
+    _hasServerHistory = false;
     _suggestionGeneration++;
     _suggestionsLoading = false;
     _suggestions = const [];

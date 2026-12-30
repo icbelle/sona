@@ -14,6 +14,17 @@ import 'package:ytmusic_client/ui/widgets/playing_bars_indicator.dart';
 import 'package:ytmusic_client/ui/widgets/track_actions.dart';
 import 'package:ytmusic_client/ui/widgets/track_artwork.dart';
 
+/// A focused track consumes Enter and Space via the standard ActivateIntent.
+final class TrackRowInk extends InkWell {
+  const TrackRowInk({
+    super.key,
+    required super.onTap,
+    super.onSecondaryTapDown,
+    super.borderRadius,
+    required super.child,
+  });
+}
+
 final class TrackTile extends StatefulWidget {
   const TrackTile({
     super.key,
@@ -93,7 +104,7 @@ final class _TrackTileState extends State<TrackTile> {
       child: Material(
         color: bgColor,
         borderRadius: BorderRadius.circular(8),
-        child: InkWell(
+        child: TrackRowInk(
           onSecondaryTapDown: (d) => widget.onMoreTap?.call(d.globalPosition),
           onTap: widget.onTap,
           borderRadius: BorderRadius.circular(8),

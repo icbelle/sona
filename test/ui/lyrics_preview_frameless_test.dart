@@ -819,14 +819,225 @@ void main() {
     },
   );
 
+  for (final skipAgain in [false, true]) {
+    testWidgets(
+      skipAgain
+          ? 'QueueDrawer ignores late artist B when track C has no artist'
+          : 'QueueDrawer removes stale artist metadata before the next response',
+      (tester) async {
+        AppDatabase? db;
+        await tester.runAsync(() async {
+          db = await AppDatabase.openInMemory();
+        });
+        final secondArtistGate = Completer<void>();
+
+        final httpClient = MockClient((req) async {
+          if (req.url.path.contains('/youtubei/v1/player')) {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            final vid = body['videoId'] as String? ?? 'vid_a';
+            return http.Response(
+              jsonEncode({
+                'playabilityStatus': {'status': 'OK'},
+                'streamingData': {
+                  'expiresInSeconds': '3600',
+                  'adaptiveFormats': [
+                    {
+                      'itag': 251,
+                      'url': 'https://rr1---sn-test.googlevideo.com/audio/$vid',
+                      'mimeType': 'audio/webm; codecs="opus"',
+                      'bitrate': 128000,
+                    },
+                  ],
+                },
+                'videoDetails': {
+                  'videoId': vid,
+                  'title': vid == 'vid_a' ? 'Song A' : 'Song B',
+                  'author': vid == 'vid_a' ? 'Artist A' : 'Artist B',
+                  'lengthSeconds': '180',
+                },
+              }),
+              200,
+              headers: const {
+                'content-type': 'application/json; charset=utf-8',
+              },
+            );
+          }
+          if (req.url.path.contains('/youtubei/v1/browse')) {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            final browseId = body['browseId'] as String? ?? '';
+            if (browseId == 'UC_artist_b') {
+              await secondArtistGate.future;
+            }
+            final isB = browseId == 'UC_artist_b';
+            return http.Response(
+              jsonEncode({
+                'header': {
+                  'musicImmersiveHeaderRenderer': {
+                    'title': {
+                      'runs': [
+                        {'text': isB ? 'Artist B' : 'Artist A'},
+                      ],
+                    },
+                    'thumbnail': {
+                      'musicThumbnailRenderer': {
+                        'thumbnail': {
+                          'thumbnails': [
+                            {
+                              'url': isB
+                                  ? 'https://lh3.googleusercontent.com/artist_b=w544-h544'
+                                  : 'https://lh3.googleusercontent.com/artist_a=w544-h544',
+                              'width': 544,
+                              'height': 544,
+                            },
+                          ],
+                        },
+                      },
+                    },
+                    'description': {
+                      'runs': [
+                        {'text': isB ? 'Bio B' : 'Bio A'},
+                      ],
+                    },
+                  },
+                },
+              }),
+              200,
+              headers: const {
+                'content-type': 'application/json; charset=utf-8',
+              },
+            );
+          }
+          return http.Response('{}', 200);
+        });
+
+        final app = AppState(
+          uiMode: UiMode.real,
+          database: db,
+          audioEngine: FakeAudioEngine(),
+          httpClient: httpClient,
+          settingsStore: InMemorySettingsStore(),
+        );
+        await tester.runAsync(() async {
+          await app.init();
+          await app.playback.play(
+            const Track(
+              videoId: 'vid_a',
+              title: 'Song A',
+              artists: [ArtistRef(id: 'UC_artist_a', name: 'Artist A')],
+              duration: Duration(minutes: 3),
+            ),
+            origin: QueueOrigin.home,
+          );
+        });
+
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: AppTheme.buildDarkTheme(app.palette.palette),
+              home: Scaffold(
+                body: Align(
+                  alignment: Alignment.centerRight,
+                  child: SizedBox(
+                    width: 340,
+                    height: 900,
+                    child: QueueDrawerContent(
+                      appState: app,
+                      strings: AppStrings.en,
+                      accentColor: const Color(0xFF7B9CFF),
+                      onClose: () {},
+                      onLyrics: () {},
+                      onOpenNowPlaying: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 60)),
+          );
+          await tester.pumpAndSettle();
+
+          final artistCard = find.byKey(
+            const ValueKey('queue-about-artist-card'),
+          );
+          final bannerFinder = find.byKey(
+            const ValueKey('queue-about-artist-banner'),
+          );
+          expect(artistCard, findsOneWidget);
+          expect(bannerFinder, findsOneWidget);
+          expect(
+            find.descendant(of: artistCard, matching: find.text('Artist A')),
+            findsOneWidget,
+          );
+          await tester.runAsync(() async {
+            await app.playback.play(
+              const Track(
+                videoId: 'vid_b',
+                title: 'Song B',
+                artists: [ArtistRef(id: 'UC_artist_b', name: 'Artist B')],
+                duration: Duration(minutes: 3),
+              ),
+              origin: QueueOrigin.home,
+            );
+          });
+          await tester.pump();
+          expect(artistCard, findsNothing);
+          expect(bannerFinder, findsNothing);
+          await tester.pump(const Duration(milliseconds: 30));
+          expect(find.text('Artist A'), findsNothing);
+          if (skipAgain) {
+            await tester.runAsync(() async {
+              await app.playback.play(
+                const Track(videoId: 'vid_c', title: 'Song C'),
+                origin: QueueOrigin.home,
+              );
+            });
+            await tester.pump();
+          }
+          secondArtistGate.complete();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 60)),
+          );
+          await tester.pumpAndSettle();
+
+          if (skipAgain) {
+            expect(app.playback.snapshot.track?.videoId, 'vid_c');
+            expect(artistCard, findsNothing);
+            expect(find.text('Artist B'), findsNothing);
+            return;
+          }
+          expect(artistCard, findsOneWidget);
+          expect(bannerFinder, findsOneWidget);
+          expect(
+            find.descendant(of: artistCard, matching: find.text('Artist B')),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        } finally {
+          if (!secondArtistGate.isCompleted) {
+            secondArtistGate.complete();
+          }
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.runAsync(() async {
+            await app.dispose();
+            await db?.close();
+            httpClient.close();
+          });
+        }
+      },
+    );
+  }
+
   testWidgets(
-    'QueueDrawer preserves About the artist card and banner TrackArtwork across track switches without tearing down',
+    'QueueDrawer rapid A -> B -> C switch ignores both late Artist A and Artist B once Artist C is displayed',
     (tester) async {
       AppDatabase? db;
       await tester.runAsync(() async {
         db = await AppDatabase.openInMemory();
       });
-      final secondArtistGate = Completer<void>();
+      final gateA = Completer<void>();
+      final gateB = Completer<void>();
 
       final httpClient = MockClient((req) async {
         if (req.url.path.contains('/youtubei/v1/player')) {
@@ -848,8 +1059,7 @@ void main() {
               },
               'videoDetails': {
                 'videoId': vid,
-                'title': vid == 'vid_a' ? 'Song A' : 'Song B',
-                'author': vid == 'vid_a' ? 'Artist A' : 'Artist B',
+                'title': 'Song $vid',
                 'lengthSeconds': '180',
               },
             }),
@@ -859,38 +1069,26 @@ void main() {
         }
         if (req.url.path.contains('/youtubei/v1/browse')) {
           final body = jsonDecode(req.body) as Map<String, dynamic>;
-          final browseId = body['browseId'] as String? ?? '';
-          if (browseId == 'UC_artist_b') {
-            await secondArtistGate.future;
-          }
-          final isB = browseId == 'UC_artist_b';
+          final bid = body['browseId'] as String? ?? '';
+          if (bid == 'UC_artist_a') await gateA.future;
+          if (bid == 'UC_artist_b') await gateB.future;
+          final name = switch (bid) {
+            'UC_artist_a' => 'Artist A',
+            'UC_artist_b' => 'Artist B',
+            _ => 'Artist C',
+          };
           return http.Response(
             jsonEncode({
               'header': {
                 'musicImmersiveHeaderRenderer': {
                   'title': {
                     'runs': [
-                      {'text': isB ? 'Artist B' : 'Artist A'},
+                      {'text': name},
                     ],
-                  },
-                  'thumbnail': {
-                    'musicThumbnailRenderer': {
-                      'thumbnail': {
-                        'thumbnails': [
-                          {
-                            'url': isB
-                                ? 'https://lh3.googleusercontent.com/artist_b=w544-h544'
-                                : 'https://lh3.googleusercontent.com/artist_a=w544-h544',
-                            'width': 544,
-                            'height': 544,
-                          },
-                        ],
-                      },
-                    },
                   },
                   'description': {
                     'runs': [
-                      {'text': isB ? 'Bio B' : 'Bio A'},
+                      {'text': '$name bio'},
                     ],
                   },
                 },
@@ -906,12 +1104,11 @@ void main() {
       final app = AppState(
         uiMode: UiMode.real,
         database: db,
-        audioEngine: FakeAudioEngine(),
         httpClient: httpClient,
-        settingsStore: InMemorySettingsStore(),
+        audioEngine: FakeAudioEngine(),
       );
+      await tester.runAsync(app.init);
       await tester.runAsync(() async {
-        await app.init();
         await app.playback.play(
           const Track(
             videoId: 'vid_a',
@@ -946,28 +1143,9 @@ void main() {
             ),
           ),
         );
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 60)),
-        );
-        await tester.pumpAndSettle();
+        await tester.pump();
 
-        final artistCard = find.byKey(
-          const ValueKey('queue-about-artist-card'),
-        );
-        final bannerFinder = find.byKey(
-          const ValueKey('queue-about-artist-banner'),
-        );
-        expect(artistCard, findsOneWidget);
-        expect(bannerFinder, findsOneWidget);
-        expect(
-          find.descendant(of: artistCard, matching: find.text('Artist A')),
-          findsOneWidget,
-        );
-        final bannerStateBefore = tester.state(bannerFinder);
-
-        // Switch to Song B while Artist B metadata is still in flight:
-        // About the artist card and its TrackArtwork State MUST remain mounted
-        // (showing Artist A cleanly without disappearing or remounting blank).
+        // Rapidly switch A -> B -> C while A and B artist requests are still in flight.
         await tester.runAsync(() async {
           await app.playback.play(
             const Track(
@@ -980,35 +1158,51 @@ void main() {
           );
         });
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 30));
 
-        expect(artistCard, findsOneWidget);
-        expect(bannerFinder, findsOneWidget);
-        expect(tester.state(bannerFinder), same(bannerStateBefore));
-        expect(
-          find.descendant(of: artistCard, matching: find.text('Artist A')),
-          findsOneWidget,
-        );
-
-        // Complete Artist B fetch -> updates in-place reusing the exact same TrackArtwork State.
-        secondArtistGate.complete();
+        await tester.runAsync(() async {
+          await app.playback.play(
+            const Track(
+              videoId: 'vid_c',
+              title: 'Song C',
+              artists: [ArtistRef(id: 'UC_artist_c', name: 'Artist C')],
+              duration: Duration(minutes: 3),
+            ),
+            origin: QueueOrigin.home,
+          );
+        });
+        await tester.pump();
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 60)),
         );
         await tester.pumpAndSettle();
 
+        final artistCard = find.byKey(
+          const ValueKey('queue-about-artist-card'),
+        );
         expect(artistCard, findsOneWidget);
-        expect(bannerFinder, findsOneWidget);
-        expect(tester.state(bannerFinder), same(bannerStateBefore));
         expect(
-          find.descendant(of: artistCard, matching: find.text('Artist B')),
+          find.descendant(of: artistCard, matching: find.text('Artist C')),
           findsOneWidget,
         );
+
+        // Complete late responses for A and B -> must NEVER overwrite Artist C.
+        gateA.complete();
+        gateB.complete();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.descendant(of: artistCard, matching: find.text('Artist C')),
+          findsOneWidget,
+        );
+        expect(find.text('Artist A'), findsNothing);
+        expect(find.text('Artist B'), findsNothing);
         expect(tester.takeException(), isNull);
       } finally {
-        if (!secondArtistGate.isCompleted) {
-          secondArtistGate.complete();
-        }
+        if (!gateA.isCompleted) gateA.complete();
+        if (!gateB.isCompleted) gateB.complete();
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.runAsync(() async {
           await app.dispose();

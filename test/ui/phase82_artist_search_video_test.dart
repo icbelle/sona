@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -17,6 +19,8 @@ import 'package:ytmusic_client/core/storage/app_database.dart';
 import 'package:ytmusic_client/core/storage/listening_session_dao.dart';
 import 'package:ytmusic_client/core/storage/track_dao.dart';
 import 'package:ytmusic_client/main.dart';
+import 'package:ytmusic_client/ui/screens/search_screen.dart';
+import 'package:ytmusic_client/ui/widgets/track_tile.dart';
 import 'package:ytmusic_client/state/analytics_state.dart';
 import 'package:ytmusic_client/state/app_state.dart';
 import 'package:ytmusic_client/state/models/models.dart';
@@ -723,6 +727,647 @@ Map<String, dynamic> _mockArtistPagePayload() {
 }
 
 void main() {
+  testWidgets(
+    'Focused inactive rows activate on Space and Enter across Search All, Search Songs, and PlaylistDetail without clashing with global Space',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final engine = FakeAudioEngine();
+      const yenaId = 'UC4mOLela441MNvGJNy6h8bg';
+      Map<String, dynamic> trackRow({
+        required String videoId,
+        required String title,
+        required String subtitle,
+        String? artistName,
+      }) => {
+        'musicResponsiveListItemRenderer': {
+          'playlistItemData': {'videoId': videoId},
+          'flexColumns': [
+            {
+              'musicResponsiveListItemFlexColumnRenderer': {
+                'text': {
+                  'runs': [
+                    {
+                      'text': title,
+                      'navigationEndpoint': {
+                        'watchEndpoint': {'videoId': videoId},
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+            {
+              'musicResponsiveListItemFlexColumnRenderer': {
+                'text': {
+                  'runs': artistName != null
+                      ? [
+                          {
+                            'text': artistName,
+                            'navigationEndpoint': {
+                              'browseEndpoint': {'browseId': yenaId},
+                            },
+                          },
+                          {'text': ' • '},
+                          {'text': subtitle},
+                        ]
+                      : [
+                          {'text': subtitle},
+                        ],
+                },
+              },
+            },
+          ],
+          'menu': {
+            'menuRenderer': {
+              'items': [
+                {
+                  'menuNavigationItemRenderer': {
+                    'text': {
+                      'runs': [
+                        {'text': 'Sanatçıya git'},
+                      ],
+                    },
+                    'icon': {'iconType': 'ARTIST'},
+                    'navigationEndpoint': {
+                      'browseEndpoint': {
+                        'browseId': yenaId,
+                        'browseEndpointContextSupportedConfigs': {
+                          'browseEndpointContextMusicConfig': {
+                            'pageType': 'MUSIC_PAGE_TYPE_ARTIST',
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      };
+
+      final client = MockClient((req) async {
+        final body = req.body.isEmpty
+            ? <String, dynamic>{}
+            : jsonDecode(req.body) as Map<String, dynamic>;
+        if (req.url.path.endsWith('/browse') &&
+            body['browseId'] == 'VLPL_keyboard_multi') {
+          return http.Response(
+            jsonEncode({
+              'contents': {
+                'twoColumnBrowseResultsRenderer': {
+                  'secondaryContents': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'musicPlaylistShelfRenderer': {
+                            'contents': [
+                              trackRow(
+                                videoId: 'vid_1',
+                                title: 'Catch Catch',
+                                subtitle: '3:00',
+                                artistName: 'YENA',
+                              ),
+                              trackRow(
+                                videoId: 'vid_2',
+                                title: 'Hate Rodrigo (feat. YUQI)',
+                                subtitle: '3:02',
+                                artistName: 'YENA',
+                              ),
+                              trackRow(
+                                videoId: 'vid_3',
+                                title: 'WICKED LOVE',
+                                subtitle: '2:47',
+                                artistName: 'YENA',
+                              ),
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            }),
+            200,
+            headers: _utf8JsonHeaders,
+          );
+        }
+        if (req.url.path.endsWith('/search')) {
+          final isSongs =
+              body['params'] ==
+              SearchAdapter.paramsForFilter(SearchFilter.songs);
+          return http.Response(
+            jsonEncode({
+              'contents': {
+                'tabbedSearchResultsRenderer': {
+                  'tabs': [
+                    {
+                      'tabRenderer': {
+                        'content': {
+                          'sectionListRenderer': {
+                            'contents': [
+                              if (!isSongs)
+                                {
+                                  'musicCardShelfRenderer': {
+                                    'title': {
+                                      'runs': [
+                                        {
+                                          'text': 'YENA',
+                                          'navigationEndpoint': {
+                                            'browseEndpoint': {
+                                              'browseId': yenaId,
+                                            },
+                                          },
+                                        },
+                                      ],
+                                    },
+                                    'onTap': {
+                                      'browseEndpoint': {'browseId': yenaId},
+                                    },
+                                    'contents': [
+                                      trackRow(
+                                        videoId: 'vid_1',
+                                        title: 'Catch Catch',
+                                        subtitle: 'Şarkı • 3:00',
+                                      ),
+                                      trackRow(
+                                        videoId: 'vid_2',
+                                        title: 'Hate Rodrigo (feat. YUQI)',
+                                        subtitle: 'Şarkı • 3:02',
+                                      ),
+                                    ],
+                                  },
+                                },
+                              {
+                                'musicShelfRenderer': {
+                                  'title': {
+                                    'runs': [
+                                      {'text': 'Şarkılar'},
+                                    ],
+                                  },
+                                  'contents': [
+                                    if (isSongs)
+                                      trackRow(
+                                        videoId: 'vid_1',
+                                        title: 'Catch Catch',
+                                        subtitle: '3:00',
+                                        artistName: 'YENA',
+                                      ),
+                                    trackRow(
+                                      videoId: 'vid_3',
+                                      title: 'WICKED LOVE',
+                                      subtitle: '2:47',
+                                      artistName: 'YENA',
+                                    ),
+                                  ],
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            }),
+            200,
+            headers: _utf8JsonHeaders,
+          );
+        }
+        if (req.url.path.endsWith('/player')) {
+          final id = body['videoId'] as String;
+          return http.Response(
+            jsonEncode({
+              'playabilityStatus': {'status': 'OK'},
+              'videoDetails': {
+                'videoId': id,
+                'title': id,
+                'lengthSeconds': '180',
+              },
+              'streamingData': {
+                'expiresInSeconds': '21600',
+                'adaptiveFormats': [
+                  {
+                    'itag': 251,
+                    'url': 'https://example.invalid/$id.webm',
+                    'mimeType': 'audio/webm; codecs="opus"',
+                    'bitrate': 128000,
+                  },
+                ],
+              },
+            }),
+            200,
+            headers: _utf8JsonHeaders,
+          );
+        }
+        if (req.url.host == 'example.invalid') return http.Response('', 206);
+        return http.Response('{}', 200, headers: _utf8JsonHeaders);
+      });
+
+      final app = AppState(
+        uiMode: UiMode.real,
+        credentialStore: signedInCredentialStore(),
+        settingsStore: InMemorySettingsStore(),
+        audioEngine: engine,
+        httpClient: client,
+      );
+      await tester.runAsync(app.init);
+      await tester.runAsync(() => app.settings.setLocaleCode('tr'));
+      addTearDown(() => tester.runAsync(app.dispose));
+      await tester.pumpWidget(buildRootApp(app));
+      await tester.pumpAndSettle();
+
+      final field = find.byType(TextField).first;
+      await tester.tap(field);
+      await tester.enterText(field, 'YENA');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      // Turkish All-tab inline rows show YENA without duplicate 'Şarkı ·' prefix.
+      expect(find.text('YENA · 3:02'), findsOneWidget);
+      expect(find.textContaining('Unknown artist'), findsNothing);
+      expect(find.textContaining('Bilinmeyen sanatçı'), findsNothing);
+
+      Finder rowByTitle(String title) => find
+          .descendant(of: find.byType(TrackRowInk), matching: find.text(title))
+          .first;
+
+      Future<void> focusAndKey(String title, LogicalKeyboardKey key) async {
+        final target = rowByTitle(title);
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        Focus.of(tester.element(target)).requestFocus();
+        await tester.pumpAndSettle();
+        await tester.runAsync(() async {
+          await tester.sendKeyEvent(key);
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+        });
+        await tester.pumpAndSettle();
+      }
+
+      // 1. Search All (inline + shelf): Start Track 1, then Space on INACTIVE Track 2 plays Track 2 (not pause!).
+      await focusAndKey('Catch Catch', LogicalKeyboardKey.enter);
+      expect(app.playback.snapshot.track?.videoId, 'vid_1');
+      expect(app.playback.snapshot.phase, PlaybackPhase.playing);
+
+      await focusAndKey('Hate Rodrigo (feat. YUQI)', LogicalKeyboardKey.space);
+      expect(app.playback.snapshot.track?.videoId, 'vid_2');
+      expect(app.playback.snapshot.phase, PlaybackPhase.playing);
+
+      await focusAndKey('WICKED LOVE', LogicalKeyboardKey.enter);
+      expect(app.playback.snapshot.track?.videoId, 'vid_3');
+      expect(app.playback.snapshot.phase, PlaybackPhase.playing);
+
+      // 2. Search Songs tab: Space on INACTIVE Track 1 plays Track 1.
+      await app.search.setFilter(SearchFilter.songs);
+      await tester.pumpAndSettle();
+      await focusAndKey('Catch Catch', LogicalKeyboardKey.space);
+      expect(app.playback.snapshot.track?.videoId, 'vid_1');
+      expect(app.playback.snapshot.phase, PlaybackPhase.playing);
+
+      // 3. PlaylistDetailScreen: Space on INACTIVE Track 2 plays Track 2, Enter on Track 3 plays Track 3.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      tester.widget<SearchScreen>(find.byType(SearchScreen)).onOpenPlaylist!(
+        const LibraryPlaylist(
+          browseId: 'VLPL_keyboard_multi',
+          title: 'YENA Playlist',
+        ),
+      );
+      await tester.pumpAndSettle();
+      await focusAndKey('Hate Rodrigo (feat. YUQI)', LogicalKeyboardKey.space);
+      expect(app.playback.snapshot.track?.videoId, 'vid_2');
+      expect(app.playback.snapshot.phase, PlaybackPhase.playing);
+
+      await focusAndKey('WICKED LOVE', LogicalKeyboardKey.enter);
+      expect(app.playback.snapshot.track?.videoId, 'vid_3');
+      expect(app.playback.snapshot.phase, PlaybackPhase.playing);
+
+      // 4. Unfocused global Space pauses & resumes cleanly without re-activating any row.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(app.playback.snapshot.phase, PlaybackPhase.paused);
+      expect(app.playback.snapshot.track?.videoId, 'vid_3');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(app.playback.snapshot.phase, PlaybackPhase.playing);
+      expect(app.playback.snapshot.track?.videoId, 'vid_3');
+    },
+  );
+
+  testWidgets(
+    'Search row text starts playback before radio responds and the row accepts Space and Enter',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final gate = Completer<void>();
+      final engine = FakeAudioEngine();
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/browse') &&
+            jsonDecode(req.body)['browseId'] == 'VLPL_keyboard') {
+          return http.Response(
+            jsonEncode({
+              'contents': {
+                'twoColumnBrowseResultsRenderer': {
+                  'secondaryContents': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'musicPlaylistShelfRenderer': {
+                            'contents': [
+                              {
+                                'musicResponsiveListItemRenderer': {
+                                  'playlistItemData': {
+                                    'videoId': 'pm_song_001',
+                                  },
+                                  'flexColumns': [
+                                    for (final value in [
+                                      'Baby Love',
+                                      'Petite Meller',
+                                    ])
+                                      {
+                                        'musicResponsiveListItemFlexColumnRenderer':
+                                            {
+                                              'text': {
+                                                'runs': [
+                                                  {'text': value},
+                                                ],
+                                              },
+                                            },
+                                      },
+                                  ],
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            }),
+            200,
+            headers: _utf8JsonHeaders,
+          );
+        }
+        if (req.url.path.endsWith('/search')) {
+          return http.Response(
+            jsonEncode(_mockFullAllSearchPayload()),
+            200,
+            headers: _utf8JsonHeaders,
+          );
+        }
+        if (req.url.path.endsWith('/next')) await gate.future;
+        if (req.url.path.endsWith('/player')) {
+          final id = jsonDecode(req.body)['videoId'];
+          return http.Response(
+            jsonEncode({
+              'playabilityStatus': {'status': 'OK'},
+              'videoDetails': {
+                'videoId': id,
+                'title': 'Baby Love',
+                'lengthSeconds': '180',
+              },
+              'streamingData': {
+                'expiresInSeconds': '21600',
+                'adaptiveFormats': [
+                  {
+                    'itag': 251,
+                    'url': 'https://example.invalid/test.webm',
+                    'mimeType': 'audio/webm; codecs="opus"',
+                    'bitrate': 128000,
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.host == 'example.invalid') return http.Response('', 206);
+        return http.Response('{}', 200);
+      });
+      final app = AppState(
+        uiMode: UiMode.real,
+        credentialStore: signedInCredentialStore(),
+        settingsStore: InMemorySettingsStore(),
+        audioEngine: engine,
+        httpClient: client,
+      );
+      await tester.runAsync(app.init);
+      addTearDown(() => tester.runAsync(app.dispose));
+      await tester.pumpWidget(buildRootApp(app));
+      await tester.pumpAndSettle();
+      final field = find.byType(TextField).first;
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      expect(find.text('No search history yet'), findsOneWidget);
+      await tester.enterText(field, 'Petite Meller');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      final text = find
+          .descendant(
+            of: find.byType(TrackRowInk),
+            matching: find.text('Baby Love'),
+          )
+          .first;
+      await tester.ensureVisible(text);
+      await tester.pumpAndSettle();
+      // Start database-backed session tracking outside the fake timer zone.
+      await tester.runAsync(() async {
+        await tester.tap(text);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      });
+      await tester.pumpAndSettle();
+      expect(app.playback.snapshot.phase, PlaybackPhase.playing);
+      expect(app.playback.snapshot.track?.title, 'Baby Love');
+      gate.complete();
+      await tester.pumpAndSettle();
+      Future<void> verifyKeys() async {
+        await tester.ensureVisible(text);
+        await tester.pumpAndSettle();
+        Focus.of(tester.element(text)).requestFocus();
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.pumpAndSettle();
+        expect(app.playback.snapshot.phase, PlaybackPhase.paused);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(app.playback.snapshot.phase, PlaybackPhase.playing);
+        expect(engine.openedUris, hasLength(1));
+      }
+
+      await verifyKeys();
+      await app.search.setFilter(SearchFilter.songs);
+      await tester.pumpAndSettle();
+      await verifyKeys();
+      await tester.tap(field);
+      await tester.enterText(field, 'unrelated');
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(find.text('No matching search history'), findsOneWidget);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      tester.widget<SearchScreen>(find.byType(SearchScreen)).onOpenPlaylist!(
+        const LibraryPlaylist(browseId: 'VLPL_keyboard', title: 'Keyboard'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(TrackTile), findsWidgets);
+      await verifyKeys();
+      expect(engine.pauseCalls, 3);
+      expect(engine.playCalls, 3);
+    },
+  );
+  testWidgets(
+    'Ctrl+K artist navigation restores each scroll position after album loading, error and retry',
+    (tester) async {
+      final db = await tester.runAsync(AppDatabase.openInMemory);
+      addTearDown(() => tester.runAsync(db!.close));
+      final gate = Completer<void>();
+      var fail = true;
+      final mockHttp = MockClient((req) async {
+        final body = req.body.isEmpty ? {} : jsonDecode(req.body);
+        final bid = body['browseId'];
+        if (req.url.path.endsWith('get_search_suggestions')) {
+          return http.Response(
+            jsonEncode(_mockSearchSuggestionsPayload()),
+            200,
+            headers: _utf8JsonHeaders,
+          );
+        }
+        if (bid == 'UC_first' || bid == 'UCpetite_meller_01') {
+          return http.Response(
+            jsonEncode(_mockArtistPagePayload()).replaceAll(
+              'Petite Meller',
+              bid == 'UC_first' ? 'Artist A' : 'Petite Meller',
+            ),
+            200,
+            headers: _utf8JsonHeaders,
+          );
+        }
+        if (bid == 'MPREb_lil_empire') {
+          await gate.future;
+          if (fail) return http.Response('{}', 400);
+          return http.Response(
+            jsonEncode({
+              'contents': {
+                'twoColumnBrowseResultsRenderer': {
+                  'secondaryContents': {
+                    'sectionListRenderer': {
+                      'contents': [
+                        {
+                          'musicPlaylistShelfRenderer': {'contents': []},
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            }),
+            200,
+            headers: _utf8JsonHeaders,
+          );
+        }
+        return http.Response('{}', 200, headers: _utf8JsonHeaders);
+      });
+      final app = AppState(
+        uiMode: UiMode.real,
+        credentialStore: signedInCredentialStore(),
+        settingsStore: InMemorySettingsStore(),
+        audioEngine: FakeAudioEngine(),
+        httpClient: mockHttp,
+        database: db,
+      );
+      await tester.runAsync(app.init);
+      addTearDown(() => tester.runAsync(app.dispose));
+      tester.view.physicalSize = const Size(1440, 650);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(buildRootApp(app));
+      await tester.pumpAndSettle();
+      await app.library.openArtist(
+        browseId: 'UC_first',
+        artistName: 'Artist A',
+      );
+      await tester.pumpAndSettle();
+      final vertical = find
+          .descendant(
+            of: find.byKey(const Key('artist_detail_screen')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      ScrollPosition position() =>
+          tester.state<ScrollableState>(vertical).position;
+      position().jumpTo(45);
+      await tester.pumpAndSettle();
+      final firstY = position().pixels;
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      await tester.enterText(find.byType(TextField).first, 'Petite');
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      final entity = find.descendant(
+        of: find.byKey(const Key('search_suggestions_dropdown')),
+        matching: find.text('Petite Meller'),
+      );
+      await tester.tap(entity);
+      await tester.pumpAndSettle();
+      expect(app.library.activeArtist?.browseId, 'UCpetite_meller_01');
+      expect(position().pixels, 0);
+      position().jumpTo(220);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Lil Empire'));
+      await tester.pumpAndSettle();
+      final y = position().pixels;
+      expect(y, greaterThan(firstY));
+      await tester.tap(find.text('Lil Empire'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(app.library.activePlaylistLoading, isTrue);
+      void expectActionsDisabled() {
+        final play = find.ancestor(
+          of: find.text('Play All'),
+          matching: find.byType(InkWell),
+        );
+        expect(tester.widget<InkWell>(play.first).onTap, isNull);
+      }
+
+      expectActionsDisabled();
+      expect(find.text('0 tracks'), findsNothing);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(app.library.activePlaylistError, isNotNull);
+      expectActionsDisabled();
+      expect(find.text('0 tracks'), findsNothing);
+      fail = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(app.library.activePlaylistError, isNull);
+      expect(find.text('0 tracks'), findsOneWidget);
+      expectActionsDisabled();
+      await tester.tap(find.byTooltip('Back').first);
+      await tester.pumpAndSettle();
+      expect(app.library.activeArtist?.browseId, 'UCpetite_meller_01');
+      expect(position().pixels, closeTo(y, 1));
+      await tester.tap(find.byTooltip('Back').first);
+      await tester.pumpAndSettle();
+      expect(app.library.activeArtist?.browseId, 'UC_first');
+      expect(position().pixels, closeTo(firstY, 1));
+    },
+  );
   test('PlayerAdapter.extractPlayableVideoCandidates prefers VISIONOS/IOS HLS and skips cipher-only formats', () {
     final json = {
       'streamingData': {

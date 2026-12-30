@@ -42,6 +42,260 @@ Map<String, dynamic> _responsiveTrackItem(String videoId, String title) {
 }
 
 void main() {
+  test('Curated Fall Asleep & localized auto subtitles are read-only and checkDropPermission caches resolved editability', () async {
+    const fallAsleepEn = LibraryPlaylist(
+      browseId: 'VLPL_fall_asleep',
+      title: 'Fall Asleep',
+      subtitle: 'YouTube Music • 50 songs',
+    );
+    const fallAsleepTr = LibraryPlaylist(
+      browseId: 'VLPL_fall_asleep_tr',
+      title: 'Fall Asleep',
+      subtitle: 'YouTube Music • 50 şarkı',
+    );
+    const autoTr = LibraryPlaylist(
+      browseId: 'VLPL_auto_tr',
+      title: 'Beğenilen Müzikler',
+      subtitle: 'Otomatik liste',
+    );
+    const madeFor = LibraryPlaylist(
+      browseId: 'VLPL_made_for',
+      title: 'Chill Mix',
+      subtitle: 'Made for Yusuf Keskin',
+    );
+    expect(fallAsleepEn.canManage, isFalse);
+    expect(fallAsleepTr.canManage, isFalse);
+    expect(autoTr.canManage, isFalse);
+    expect(madeFor.canManage, isFalse);
+
+    var browseChecks = 0;
+    final store = InMemoryCredentialStore();
+    final auth = SapisidHashAuth(store: store);
+    await auth.importCookieHeader('SAPISID=test_cookie; SID=test_sid');
+    final client = InnerTubeClient(
+      config: AppConfig(maxRetries: 0, bootstrapVisitorData: false),
+      auth: auth,
+      credentialStore: store,
+      httpClient: MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        final bid = body['browseId'] as String?;
+        if (bid == 'FEmusic_liked_playlists') {
+          return http.Response(
+            jsonEncode({
+              'contents': {
+                'singleColumnBrowseResultsRenderer': {
+                  'tabs': [
+                    {
+                      'tabRenderer': {
+                        'content': {
+                          'sectionListRenderer': {
+                            'contents': [
+                              {
+                                'musicTwoRowItemRenderer': {
+                                  'title': {
+                                    'runs': [
+                                      {'text': 'Saved By Other'},
+                                    ],
+                                  },
+                                  'subtitle': {
+                                    'runs': [
+                                      {'text': 'MusicArtStrings • 50 songs'},
+                                    ],
+                                  },
+                                  'navigationEndpoint': {
+                                    'browseEndpoint': {
+                                      'browseId': 'VLPL_other_saved',
+                                    },
+                                  },
+                                },
+                              },
+                              {
+                                'musicTwoRowItemRenderer': {
+                                  'title': {
+                                    'runs': [
+                                      {'text': 'My Playlist'},
+                                    ],
+                                  },
+                                  'subtitle': {
+                                    'runs': [
+                                      {'text': 'Yusuf Keskin • 12 songs'},
+                                    ],
+                                  },
+                                  'navigationEndpoint': {
+                                    'browseEndpoint': {'browseId': 'VLPL_mine'},
+                                  },
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        browseChecks++;
+        return http.Response(
+          jsonEncode({
+            'header': {
+              'musicResponsiveHeaderRenderer': {
+                'isEditable': bid == 'VLPL_mine',
+              },
+            },
+          }),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+    final library = LibraryState(browseAdapter: BrowseAdapter(client));
+    addTearDown(library.dispose);
+    await library.refreshPlaylists();
+    final saved = library.playlists.firstWhere(
+      (p) => p.playlistId == 'PL_other_saved',
+    );
+    final mine = library.playlists.firstWhere((p) => p.playlistId == 'PL_mine');
+    expect(saved.isEditable, isNull);
+    expect(mine.isEditable, isNull);
+
+    expect(await library.checkDropPermission(saved), isFalse);
+    expect(await library.checkDropPermission(mine), isTrue);
+    expect(browseChecks, 2);
+
+    // Cached directly onto LibraryState.playlists so subsequent drags do zero extra fetches.
+    final cachedSaved = library.playlists.firstWhere(
+      (p) => p.playlistId == 'PL_other_saved',
+    );
+    final cachedMine = library.playlists.firstWhere(
+      (p) => p.playlistId == 'PL_mine',
+    );
+    expect(cachedSaved.isEditable, isFalse);
+    expect(cachedSaved.canManage, isFalse);
+    expect(cachedMine.isEditable, isTrue);
+    expect(cachedMine.canManage, isTrue);
+    expect(await library.checkDropPermission(cachedSaved), isFalse);
+    expect(await library.checkDropPermission(cachedMine), isTrue);
+    expect(browseChecks, 2);
+  });
+
+  test('Sidebar edit permissions distinguish owners, saved playlists and incomplete menus', () {
+    LibraryPlaylist parse(Map<String, dynamic> flags) {
+      final item = {
+        'musicTwoRowItemRenderer': {
+          'title': {
+            'runs': [
+              {'text': 'Fall Asleep'},
+            ],
+          },
+          'navigationEndpoint': {
+            'browseEndpoint': {'browseId': 'VLPL_sleep'},
+          },
+          'menu': {
+            'menuRenderer': {
+              'items': [
+                {
+                  'icon': {'iconType': 'SHARE'},
+                },
+              ],
+            },
+          },
+          ...flags,
+        },
+      };
+      return BrowseAdapter.parseLibraryPlaylistsResponse({
+        'contents': {
+          'singleColumnBrowseResultsRenderer': {
+            'tabs': [
+              {
+                'tabRenderer': {
+                  'content': {
+                    'sectionListRenderer': {
+                      'contents': [item],
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      }).single;
+    }
+
+    expect(parse({}).isEditable, isNull);
+    expect(parse({'isOwned': true}).canManage, isTrue);
+    expect(parse({'isEditable': false, 'isOwned': true}).canManage, isFalse);
+    expect(parse({'isOwner': false}).canManage, isFalse);
+    expect(parse({'canEdit': true, 'isOwner': false}).canManage, isTrue);
+  });
+  test('A drop checks unknown permissions, submits the canonical ID and reports a denied edit', () async {
+    final writes = <Map<String, dynamic>>[];
+    final logs = <String>[];
+    var editable = false;
+    var status = 'STATUS_SUCCEEDED';
+    final store = InMemoryCredentialStore();
+    final auth = SapisidHashAuth(store: store);
+    await auth.importCookieHeader('SAPISID=test_cookie; SID=test_sid');
+    final client = InnerTubeClient(
+      config: AppConfig(maxRetries: 0, bootstrapVisitorData: false),
+      auth: auth,
+      credentialStore: store,
+      httpClient: MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        if (req.url.path.endsWith('/browse')) {
+          expect(body['browseId'], 'VLPL_sleep');
+          return http.Response(
+            jsonEncode({
+              'header': {
+                'musicResponsiveHeaderRenderer': {'isEditable': editable},
+              },
+            }),
+            200,
+          );
+        }
+        expect(req.url.path, endsWith('/browse/edit_playlist'));
+        writes.add(body);
+        return http.Response(jsonEncode({'status': status}), 200);
+      }),
+    );
+    final library = LibraryState(
+      browseAdapter: BrowseAdapter(client),
+      onDiagnosticLog: logs.add,
+    );
+    addTearDown(library.dispose);
+    const pl = LibraryPlaylist(browseId: 'VLPL_sleep', title: 'Fall Asleep');
+    expect(await library.checkDropPermission(pl), isFalse);
+    expect(
+      (await library.addTrackToPlaylist(
+        playlist: pl.copyWith(isEditable: false),
+        videoId: 'song',
+      )).ok,
+      isFalse,
+    );
+    expect(writes, isEmpty);
+    editable = true;
+    expect(await library.checkDropPermission(pl), isTrue);
+    expect(
+      (await library.addTrackToPlaylist(playlist: pl, videoId: 'song')).ok,
+      isTrue,
+    );
+    expect(writes.single['playlistId'], 'PL_sleep');
+    expect(writes.single['actions'], [
+      {'addedVideoId': 'song', 'action': 'ACTION_ADD_VIDEO'},
+    ]);
+    status = 'STATUS_FAILED';
+    expect(
+      (await library.addTrackToPlaylist(playlist: pl, videoId: 'other')).ok,
+      isFalse,
+    );
+    expect(logs.last, contains('STATUS_FAILED'));
+    expect(writes, hasLength(2));
+  });
+
   test('Group C | YouTube Music waits for acknowledgement and rejects ambiguous playlist writes', () async {
     final likeResponse = Completer<http.Response>();
     final requests = <Map<String, dynamic>>[];

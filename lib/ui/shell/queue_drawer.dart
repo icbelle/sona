@@ -736,6 +736,11 @@ class _Cards extends State<_ContextCards> {
   void didUpdateWidget(_ContextCards old) {
     super.didUpdateWidget(old);
     final trackChanged = old.track.videoId != widget.track.videoId;
+    final artistHydrated =
+        !trackChanged &&
+        yt == null &&
+        (old.track.artists.firstOrNull?.id ?? '').trim().isEmpty &&
+        (widget.track.artists.firstOrNull?.id ?? '').trim().isNotEmpty;
     final previewEnabled = widget.app.settings.lyricsPreview;
     final reopened = !_wasPreviewEnabled && previewEnabled;
     _wasPreviewEnabled = previewEnabled;
@@ -745,11 +750,23 @@ class _Cards extends State<_ContextCards> {
       _userReopenedPreview = true;
     }
     if (trackChanged) {
+      // Invalidate pending metadata before the first frame of the new track.
+      final scheduledGen = ++_artistLoadGeneration;
+      yt = null;
+      following = null;
+      busy = false;
+      _bannerAvailable = false;
       requested = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
+        if (!mounted || scheduledGen != _artistLoadGeneration) return;
         unawaited(loadArtist(widget.track));
         loadLyrics();
+      });
+    } else if (artistHydrated) {
+      final scheduledGen = ++_artistLoadGeneration;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || scheduledGen != _artistLoadGeneration) return;
+        unawaited(loadArtist(widget.track));
       });
     } else if (reopened || (!requested && previewEnabled)) {
       if (reopened) requested = false;
@@ -777,10 +794,7 @@ class _Cards extends State<_ContextCards> {
       final nextArtist = await app.library.previewArtist(track);
       if (!mounted || gen != _artistLoadGeneration) return;
 
-      // Pre-decode the new artist banner into Flutter's ImageCache BEFORE
-      // swapping the card so TrackArtwork renders the real photo on Frame 0
-      // (or crossfades directly from the previous artist) with zero dark
-      // silhouette placeholder flash.
+      // Decode the incoming banner before showing the new card.
       final nextImage = nextArtist == null
           ? null
           : pickBestThumbnailUrl(nextArtist.thumbnails);
@@ -814,8 +828,9 @@ class _Cards extends State<_ContextCards> {
     final currentFollow = following!;
     final value = !currentFollow;
     setState(() => busy = true);
+    final generation = _artistLoadGeneration;
     final ok = await widget.app.library.followArtist(yt!, value);
-    if (!mounted) return;
+    if (!mounted || generation != _artistLoadGeneration) return;
     setState(() {
       busy = false;
       if (ok) following = value;

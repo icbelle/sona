@@ -996,6 +996,15 @@ base class AppStrings {
   String get hourlyListening => 'Listening by hour';
   String get allListeningAccounts => 'All accounts';
   String get listeningAccountFilter => 'Filter statistics by account';
+  String get searchHistoryNoMatch => 'No matching search history';
+  String get playlistDropNetwork =>
+      'Check your connection, then try adding the track again.';
+  String get playlistDropAuth =>
+      'Check your signed-in account and playlist permissions.';
+  String get playlistDropFailure =>
+      'Could not add track. Choose an editable playlist or check your account.';
+  String get playlistReadOnly => 'Read-only playlist';
+  String hotkeyAlternative(String keys) => 'Try $keys';
   String get searchHistoryEmpty => 'No search history yet';
   String get actionPinToSidebar => 'Pin to sidebar';
   String get actionUnpinFromSidebar => 'Unpin from sidebar';

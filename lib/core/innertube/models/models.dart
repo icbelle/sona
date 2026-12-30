@@ -133,6 +133,23 @@ final class Track {
     return false;
   }
 
+  Track withCredits(List<ArtistRef> credits, String? byline) => Track(
+    videoId: videoId,
+    setVideoId: setVideoId,
+    title: title,
+    artists: credits,
+    album: album,
+    duration: duration,
+    thumbnails: thumbnails,
+    explicit: explicit,
+    videoType: videoType,
+    itagHint: itagHint,
+    likeStatus: likeStatus,
+    pairedVideoId: pairedVideoId,
+    isVideo: isVideo,
+    subtitle: byline,
+  );
+
   String get artistLabel => artists.isEmpty
       ? 'Unknown artist'
       : artists.map((a) => a.name).join(', ');
@@ -924,7 +941,7 @@ final class LibraryPlaylist {
       browseId.startsWith('VL') ? browseId.substring(2) : browseId;
 
   static final RegExp _autoSubtitleRe = RegExp(
-    r'(?:^|[•·]\s*)(?:auto playlist|youtube music|youtube|episodes for later)(?:\s*[•·]|$)',
+    r'(?:^|[•·]\s*)(?:auto playlist|otomatik liste|otomatik çalma listesi|lista automática|playlist automática|automatische playlist|playlist automatique|автоплейлист|youtube music|youtube|episodes for later)(?:\s*[•·]|$)|(?:^|[•·]\s*)(?:made for |created for |sizin için )',
     caseSensitive: false,
   );
 

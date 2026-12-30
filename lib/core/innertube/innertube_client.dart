@@ -358,6 +358,12 @@ final class InnerTubeClient {
           retryAfter: lastRetryAfter,
           statusCode: lastStatusCode,
         );
+      } on TlsException catch (e) {
+        throw InnerTubeNetworkException(
+          'TLS handshake failed: ${e.message}',
+          retryAfter: lastRetryAfter,
+          statusCode: lastStatusCode,
+        );
       }
     }
 

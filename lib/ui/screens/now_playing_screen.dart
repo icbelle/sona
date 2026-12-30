@@ -1272,12 +1272,17 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
           playback: widget.appState.playback,
           builder: (context, livePb) {
             return InteractiveSeekBar(
+              key: ValueKey(livePb.track?.videoId),
               position: livePb.position,
               duration: livePb.duration,
               buffered: livePb.bufferedPosition,
               accentColor: palette.accent,
               compact: true,
-              enabled: livePb.track != null,
+              enabled:
+                  livePb.track != null &&
+                  livePb.phase != PlaybackPhase.resolving &&
+                  livePb.phase != PlaybackPhase.buffering &&
+                  livePb.phase != PlaybackPhase.error,
               onSeek: widget.appState.playback.seek,
             );
           },

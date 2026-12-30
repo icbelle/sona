@@ -1263,6 +1263,21 @@ final class _TrStrings extends AppStrings {
   @override
   String get listeningAccountFilter => 'İstatistikleri hesaba göre filtrele';
   @override
+  String get searchHistoryNoMatch => 'Arama geçmişinde eşleşme yok';
+  @override
+  String get playlistDropNetwork =>
+      'Bağlantını kontrol edip parçayı yeniden eklemeyi dene.';
+  @override
+  String get playlistDropAuth =>
+      'Oturum açtığın hesabı ve çalma listesi izinlerini kontrol et.';
+  @override
+  String get playlistDropFailure =>
+      'Parça eklenemedi. Düzenleyebildiğin bir liste seç veya hesabını kontrol et.';
+  @override
+  String get playlistReadOnly => 'Salt okunur çalma listesi';
+  @override
+  String hotkeyAlternative(String keys) => 'Şunu dene $keys';
+  @override
   String get searchHistoryEmpty => 'Henüz arama geçmişi yok';
   @override
   String get actionPinToSidebar => 'Kenar çubuğuna sabitle';
