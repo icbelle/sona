@@ -1559,4 +1559,8 @@ final class _EsStrings extends AppStrings {
   @override
   String get importPlaylistSignInRequired =>
       'Inicia sesión en YouTube Music primero para importar playlists.';
+  @override
+  String get linkPreviewNotFound => 'No se pudo encontrar este enlace';
+  @override
+  String get linkPreviewLoading => 'Cargando vista previa...';
 }

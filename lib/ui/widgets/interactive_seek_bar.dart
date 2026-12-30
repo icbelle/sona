@@ -543,6 +543,7 @@ final class _InteractiveSeekBarState extends State<InteractiveSeekBar> {
                                       showHours: widget.duration.inHours >= 1,
                                     ),
                                     maxLines: 1,
+                                    softWrap: false,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
                                       fontFamily: AppTheme.fontFamily,
@@ -575,12 +576,15 @@ final class _InteractiveSeekBarState extends State<InteractiveSeekBar> {
     if (widget.compact) {
       return RepaintBoundary(
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            SizedBox(
-              width: 38,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 34),
               child: Text(
                 elapsedText,
                 textAlign: TextAlign.right,
+                maxLines: 1,
+                softWrap: false,
                 style: const TextStyle(
                   fontSize: 11,
                   fontFeatures: AppTheme.tabularNums,
@@ -589,10 +593,13 @@ final class _InteractiveSeekBarState extends State<InteractiveSeekBar> {
               ),
             ),
             Expanded(child: slider),
-            SizedBox(
-              width: 38,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 34),
               child: Text(
                 totalText,
+                textAlign: TextAlign.left,
+                maxLines: 1,
+                softWrap: false,
                 style: const TextStyle(
                   fontSize: 11,
                   fontFeatures: AppTheme.tabularNums,
@@ -614,9 +621,12 @@ final class _InteractiveSeekBarState extends State<InteractiveSeekBar> {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Text(
                   elapsedText,
+                  maxLines: 1,
+                  softWrap: false,
                   style: const TextStyle(
                     fontSize: 12,
                     fontFeatures: AppTheme.tabularNums,
@@ -625,6 +635,8 @@ final class _InteractiveSeekBarState extends State<InteractiveSeekBar> {
                 ),
                 Text(
                   totalText,
+                  maxLines: 1,
+                  softWrap: false,
                   style: const TextStyle(
                     fontSize: 12,
                     fontFeatures: AppTheme.tabularNums,

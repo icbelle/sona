@@ -67,6 +67,19 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
   bool _videoViewportReady = false;
   bool _videoViewportError = false;
 
+  // Left-stage mouse wheel volume control (with controlled touchpad accumulation
+  // and brief auto-fading %XX HUD pill).
+  static const double _volumeWheelThreshold = 40.0;
+  static const int _volumeWheelStepPercent = 5;
+  double _wheelDeltaAccumulator = 0.0;
+  DateTime _lastWheelEventAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int? _pendingWheelVolumePct;
+  double? _wheelBaselineSnapshotVolume;
+  DateTime _lastVolumeCommandAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _volumeHudVisible = false;
+  int _volumeHudPercent = 0;
+  Timer? _volumeHudTimer;
+
   // Cached structural playback fields so position/bufferedPosition ticks NEVER
   // rebuild NowPlayingScreen, ResonanceBackdrop, or SyncedVideoViewport.
   String? _lastPbVideoId;
@@ -185,12 +198,84 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
 
   @override
   void dispose() {
+    _volumeHudTimer?.cancel();
     widget.appState.playback.transport.removeListener(
       _onPlaybackStructuralChanged,
     );
     widget.appState.queue.removeListener(_onQueueChanged);
     _chipsScrollController.dispose();
     super.dispose();
+  }
+
+  void _handleDesktopVolumeWheel(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    final dy = event.scrollDelta.dy;
+    if (dy == 0) return;
+
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      if (!mounted) return;
+      final now = DateTime.now();
+      if (now.difference(_lastWheelEventAt) >
+              const Duration(milliseconds: 220) ||
+          (_wheelDeltaAccumulator != 0 &&
+              dy.sign != _wheelDeltaAccumulator.sign)) {
+        _wheelDeltaAccumulator = 0.0;
+      }
+      _lastWheelEventAt = now;
+
+      bool? increase;
+      if (dy.abs() >= _volumeWheelThreshold) {
+        // Discrete wheel notch or large momentum spike -> cap to 1 controlled step.
+        increase = dy < 0;
+        _wheelDeltaAccumulator = 0.0;
+      } else {
+        // Accumulate high-precision touchpad / smooth-scroll micro-deltas.
+        _wheelDeltaAccumulator += dy;
+        if (_wheelDeltaAccumulator.abs() >= _volumeWheelThreshold) {
+          increase = _wheelDeltaAccumulator < 0;
+          _wheelDeltaAccumulator = 0.0;
+        }
+      }
+      if (increase == null) return;
+
+      final snapshotVol = widget.appState.playback.snapshot.volume.clamp(
+        0.0,
+        1.0,
+      );
+      final usePending =
+          _pendingWheelVolumePct != null &&
+          _wheelBaselineSnapshotVolume != null &&
+          (snapshotVol - _wheelBaselineSnapshotVolume!).abs() < 0.001 &&
+          now.difference(_lastVolumeCommandAt) <
+              const Duration(milliseconds: 500);
+      final currentPct = usePending
+          ? _pendingWheelVolumePct!
+          : (snapshotVol * 100).round().clamp(0, 100);
+      final nextPct =
+          (currentPct +
+                  (increase
+                      ? _volumeWheelStepPercent
+                      : -_volumeWheelStepPercent))
+              .clamp(0, 100);
+      _pendingWheelVolumePct = nextPct;
+      _wheelBaselineSnapshotVolume = snapshotVol;
+      _lastVolumeCommandAt = now;
+      unawaited(widget.appState.playback.setVolume(nextPct / 100.0));
+
+      _volumeHudTimer?.cancel();
+      if (!_volumeHudVisible || _volumeHudPercent != nextPct) {
+        setState(() {
+          _volumeHudPercent = nextPct;
+          _volumeHudVisible = true;
+        });
+      }
+      _volumeHudTimer = Timer(const Duration(milliseconds: 1100), () {
+        if (mounted && _volumeHudVisible) {
+          setState(() => _volumeHudVisible = false);
+        }
+      });
+    });
   }
 
   void _selectDesktopTab(NowPlayingTab tab) {
@@ -418,97 +503,174 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
         pb.hasVideo &&
         pb.videoStreamUrl != null;
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        isVideoMode ? 32 : 48,
-        4,
-        isVideoMode ? 28 : 40,
-        20,
-      ),
-      child: LayoutBuilder(
-        builder: (context, splitConstraints) {
-          final totalW = splitConstraints.maxWidth;
-          final gap = isVideoMode ? 28.0 : 40.0;
-          final rightPanelWidth = isVideoMode
-              ? (totalW * 0.34).clamp(340.0, 420.0)
-              : (totalW * 0.42).clamp(360.0, 520.0);
-          final showDesktopTranslate =
-              _desktopTab == NowPlayingTab.lyrics &&
-              translationSnap.canTranslate;
+    final leftPad = isVideoMode ? 32.0 : 48.0;
+    final rightPad = isVideoMode ? 28.0 : 40.0;
+    final reducedMotion =
+        widget.appState.settings.reducedMotion ||
+        MediaQuery.disableAnimationsOf(context);
 
-          return Stack(
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Left: Smoothly expands to ~62–66% widescreen in Video mode,
-                  // or centers a square album cover in Song mode.
-                  Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final verticalReserve = pb.hasVideo ? 88.0 : 36.0;
-                        final availH = (constraints.maxHeight - verticalReserve)
-                            .clamp(180.0, 760.0);
-                        final availW =
-                            (constraints.maxWidth - (isVideoMode ? 12.0 : 48.0))
-                                .clamp(220.0, 1200.0);
+    return LayoutBuilder(
+      builder: (context, outerConstraints) {
+        final totalW = (outerConstraints.maxWidth - leftPad - rightPad).clamp(
+          0.0,
+          double.infinity,
+        );
+        final gap = isVideoMode ? 28.0 : 40.0;
+        final rightPanelWidth = isVideoMode
+            ? (totalW * 0.34).clamp(340.0, 420.0)
+            : (totalW * 0.42).clamp(360.0, 520.0);
+        final showDesktopTranslate =
+            _desktopTab == NowPlayingTab.lyrics && translationSnap.canTranslate;
 
-                        final squareSide = (availH < availW ? availH : availW)
-                            .clamp(220.0, 560.0);
+        return Stack(
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Left: Smoothly expands to ~62–66% widescreen in Video mode,
+                // or centers a square album cover in Song mode. Scrolling the
+                // mouse wheel anywhere in this left zone adjusts volume without
+                // ever intercepting right-panel scroll views.
+                Expanded(
+                  child: Listener(
+                    key: const Key('now_playing_volume_wheel_zone'),
+                    behavior: HitTestBehavior.translucent,
+                    onPointerSignal: _handleDesktopVolumeWheel,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(leftPad, 4, gap, 20),
+                      child: Stack(
+                        children: [
+                          LayoutBuilder(
+                            builder: (context, constraints) {
+                              final verticalReserve = pb.hasVideo ? 88.0 : 36.0;
+                              final availH =
+                                  (constraints.maxHeight - verticalReserve)
+                                      .clamp(180.0, 760.0);
+                              final availW =
+                                  (constraints.maxWidth -
+                                          (isVideoMode ? 12.0 : 48.0))
+                                      .clamp(220.0, 1200.0);
 
-                        // Compute generous 16:9 widescreen dimensions clamped to viewport.
-                        var videoW = availW;
-                        var videoH = videoW / (16.0 / 9.0);
-                        if (videoH > availH) {
-                          videoH = availH;
-                          videoW = videoH * (16.0 / 9.0);
-                        }
+                              final squareSide =
+                                  (availH < availW ? availH : availW).clamp(
+                                    220.0,
+                                    560.0,
+                                  );
 
-                        return Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (pb.hasVideo &&
-                                  (pb.videoStreamUrl?.isNotEmpty ?? false)) ...[
-                                _buildMediaModePill(strings, palette),
-                                const SizedBox(height: 16),
-                              ],
-                              _buildArtworkOrVideoStage(
-                                pb: pb,
-                                track: track,
-                                coverUrl: coverUrl,
-                                strings: strings,
-                                squareSize: squareSide,
-                                videoWidth: videoW,
-                                videoHeight: videoH,
-                                artBorderRadius: 6,
-                              ),
-                              if (track == null) ...[
-                                const SizedBox(height: 18),
-                                Text(
-                                  strings.nothingPlaying,
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppColors.textMuted,
+                              // Compute generous 16:9 widescreen dimensions clamped to viewport.
+                              var videoW = availW;
+                              var videoH = videoW / (16.0 / 9.0);
+                              if (videoH > availH) {
+                                videoH = availH;
+                                videoW = videoH * (16.0 / 9.0);
+                              }
+
+                              return Center(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (pb.hasVideo &&
+                                        (pb.videoStreamUrl?.isNotEmpty ??
+                                            false)) ...[
+                                      _buildMediaModePill(strings, palette),
+                                      const SizedBox(height: 16),
+                                    ],
+                                    _buildArtworkOrVideoStage(
+                                      pb: pb,
+                                      track: track,
+                                      coverUrl: coverUrl,
+                                      strings: strings,
+                                      squareSize: squareSide,
+                                      videoWidth: videoW,
+                                      videoHeight: videoH,
+                                      artBorderRadius: 6,
+                                    ),
+                                    if (track == null) ...[
+                                      const SizedBox(height: 18),
+                                      Text(
+                                        strings.nothingPlaying,
+                                        style: const TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.textMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 8,
+                            child: IgnorePointer(
+                              child: Center(
+                                child: AnimatedOpacity(
+                                  key: const Key('now_playing_volume_hud'),
+                                  opacity: _volumeHudVisible ? 1.0 : 0.0,
+                                  duration: reducedMotion
+                                      ? Duration.zero
+                                      : const Duration(milliseconds: 140),
+                                  curve: Curves.easeOutCubic,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xCC121216),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: Colors.white.withValues(
+                                          alpha: 0.12,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          _volumeHudPercent == 0
+                                              ? SonaIcons.volumeMuted
+                                              : _volumeHudPercent <= 50
+                                              ? SonaIcons.volumeLow
+                                              : SonaIcons.volumeHigh,
+                                          size: 14,
+                                          color: AppColors.textPrimary,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          '$_volumeHudPercent%',
+                                          maxLines: 1,
+                                          softWrap: false,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            fontFeatures: AppTheme.tabularNums,
+                                            color: AppColors.textPrimary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                              ],
-                            ],
+                              ),
+                            ),
                           ),
-                        );
-                      },
+                        ],
+                      ),
                     ),
                   ),
+                ),
 
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 260),
-                    curve: Curves.easeOutCubic,
-                    width: gap,
-                  ),
-
-                  // Right: UP NEXT | LYRICS | RELATED Tabbed Panel
-                  AnimatedContainer(
+                // Right: UP NEXT | LYRICS | RELATED Tabbed Panel (strictly
+                // outside the volume wheel listener so scrolling is untouched).
+                Padding(
+                  padding: EdgeInsets.fromLTRB(0, 4, rightPad, 20),
+                  child: AnimatedContainer(
+                    key: const Key('now_playing_right_panel'),
                     duration: const Duration(milliseconds: 260),
                     curve: Curves.easeOutCubic,
                     width: rightPanelWidth,
@@ -545,33 +707,32 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
                       ],
                     ),
                   ),
-                ],
-              ),
-              // Anchored strictly on the right edge 10px to the left of the
-              // UP NEXT / LYRICS / RELATED tab bar so leftward morphing never
-              // shifts the segmented tab pill by even 1px.
-              AnimatedPositioned(
-                duration: const Duration(milliseconds: 260),
-                curve: Curves.easeOutCubic,
-                top: 1,
-                right: rightPanelWidth + 10,
-                child: LyricsTranslateButton(
-                  key: const Key('now_playing_desktop_translate_host'),
-                  visible: showDesktopTranslate,
-                  mode: translationSnap.mode,
-                  isLoading: translationSnap.isLoading,
-                  strings: strings,
-                  accentColor: palette.lightAccent,
-                  errorTooltip: translationSnap.errorMessage,
-                  onSelectMode: (mode) => unawaited(
-                    widget.appState.lyricsTranslation.setMode(mode),
-                  ),
                 ),
+              ],
+            ),
+            // Anchored strictly on the right edge 10px to the left of the
+            // UP NEXT / LYRICS / RELATED tab bar so leftward morphing never
+            // shifts the segmented tab pill by even 1px.
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+              top: 5,
+              right: rightPad + rightPanelWidth + 10,
+              child: LyricsTranslateButton(
+                key: const Key('now_playing_desktop_translate_host'),
+                visible: showDesktopTranslate,
+                mode: translationSnap.mode,
+                isLoading: translationSnap.isLoading,
+                strings: strings,
+                accentColor: palette.lightAccent,
+                errorTooltip: translationSnap.errorMessage,
+                onSelectMode: (mode) =>
+                    unawaited(widget.appState.lyricsTranslation.setMode(mode)),
               ),
-            ],
-          );
-        },
-      ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -1968,9 +2129,12 @@ final class _UpNextTrackRowState extends State<_UpNextTrackRow> {
               else if (widget.track.duration > Duration.zero)
                 Text(
                   formatClockDuration(widget.track.duration),
+                  maxLines: 1,
+                  softWrap: false,
                   style: const TextStyle(
                     fontFamily: 'monospace',
                     fontSize: 12.5,
+                    fontFeatures: AppTheme.tabularNums,
                     color: AppColors.textMuted,
                   ),
                 ),

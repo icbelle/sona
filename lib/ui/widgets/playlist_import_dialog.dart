@@ -24,9 +24,15 @@ Future<void> showPlaylistImportDialog(
   required AppState appState,
   required AppStrings strings,
   required ValueChanged<LibraryPlaylist> onOpenPlaylist,
+  String? initialUrl,
+  ExternalPlaylistInfo? preloadedPlaylist,
 }) async {
   if (!appState.playlistImport.isBusy) {
-    appState.playlistImport.reset();
+    if (preloadedPlaylist != null) {
+      appState.playlistImport.seedPreviewPlaylist(preloadedPlaylist);
+    } else {
+      appState.playlistImport.reset();
+    }
   }
   await showDialog<void>(
     context: context,
@@ -35,6 +41,7 @@ Future<void> showPlaylistImportDialog(
       appState: appState,
       strings: strings,
       onOpenPlaylist: onOpenPlaylist,
+      initialUrl: initialUrl,
     ),
   );
 }
@@ -44,11 +51,13 @@ final class _PlaylistImportDialog extends StatefulWidget {
     required this.appState,
     required this.strings,
     required this.onOpenPlaylist,
+    this.initialUrl,
   });
 
   final AppState appState;
   final AppStrings strings;
   final ValueChanged<LibraryPlaylist> onOpenPlaylist;
+  final String? initialUrl;
 
   @override
   State<_PlaylistImportDialog> createState() => _PlaylistImportDialogState();
@@ -67,8 +76,20 @@ final class _PlaylistImportDialogState extends State<_PlaylistImportDialog> {
   @override
   void initState() {
     super.initState();
+    final initial = widget.initialUrl?.trim();
+    if (initial != null && initial.isNotEmpty) {
+      _urlController.text = initial;
+    }
     _syncFromSnapshot(widget.appState.playlistImport.snapshot);
     widget.appState.playlistImport.addListener(_onImportStateChanged);
+    if (initial != null &&
+        initial.isNotEmpty &&
+        widget.appState.playlistImport.snapshot.phase ==
+            PlaylistImportPhase.idle) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_fetchPlaylist());
+      });
+    }
   }
 
   @override

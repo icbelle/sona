@@ -29,10 +29,14 @@ final class LinksState extends ChangeNotifier {
   bool _resolving = false;
   CommandResult? _lastResult;
 
+  LinkPreviewSnapshot _previewSnapshot = LinkPreviewSnapshot.idle;
+  int _previewGeneration = 0;
+
   ParsedLink? get lastParsed => _lastParsed;
   ResolvedLinkTarget? get lastResolved => _lastResolved;
   List<ParsedLink> get history => List<ParsedLink>.unmodifiable(_history);
   bool get resolving => _resolving;
+  LinkPreviewSnapshot get previewSnapshot => _previewSnapshot;
   String get phaseLabel =>
       'Phase 6 (YouTube / YT Music / Spotify / Apple Music link resolver)';
   CommandResult? get lastResult => _lastResult;
@@ -53,6 +57,173 @@ final class LinksState extends ChangeNotifier {
 
   /// Fast heuristic used by the search bar to recognize URLs and `spotify:` URIs.
   bool looksLikeLink(String input) => LinkParser.looksLikeSupportedLink(input);
+
+  /// Returns `true` when [input] should display the instant search-bar link
+  /// preview card (YouTube / YouTube Music tracks & playlists, Spotify / Apple
+  /// Music playlists, or invalid URLs targeting those hosts).
+  bool supportsInstantPreview(String input) {
+    final trimmed = input.trim();
+    if (trimmed.isEmpty || !looksLikeLink(trimmed)) return false;
+    final parsed = LinkParser.parse(trimmed);
+    if (!parsed.isSupported) {
+      // Show a clean "link not found" preview for broken YouTube / Spotify /
+      // Apple Music URLs instead of leaving the user with no feedback.
+      return parsed.provider == LinkSourceProvider.spotify ||
+          parsed.provider == LinkSourceProvider.appleMusic ||
+          trimmed.toLowerCase().contains('youtube.com') ||
+          trimmed.toLowerCase().contains('youtu.be');
+    }
+    if (!parsed.isExternal) {
+      return parsed.kind == ParsedLinkKind.track ||
+          parsed.kind == ParsedLinkKind.playlist ||
+          parsed.kind == ParsedLinkKind.browse;
+    }
+    return parsed.kind == ParsedLinkKind.playlist ||
+        parsed.kind == ParsedLinkKind.shortLink;
+  }
+
+  void clearPreview() {
+    _previewGeneration++;
+    if (_previewSnapshot.isIdle) return;
+    _previewSnapshot = LinkPreviewSnapshot.idle;
+    _notify();
+  }
+
+  /// Fetches preview metadata for [input] while invalidating any older in-flight
+  /// preview requests so stale network responses never overwrite newer input.
+  Future<void> requestPreview(String input) async {
+    if (_disposed) return;
+    final trimmed = input.trim();
+    if (trimmed.isEmpty || !supportsInstantPreview(trimmed)) {
+      clearPreview();
+      return;
+    }
+    if (_previewSnapshot.rawInput == trimmed &&
+        (_previewSnapshot.isLoading || _previewSnapshot.isReady)) {
+      return;
+    }
+
+    final gen = ++_previewGeneration;
+    final parsed = LinkParser.parse(trimmed);
+    if (!parsed.isSupported) {
+      _previewSnapshot = LinkPreviewSnapshot(
+        phase: LinkPreviewPhase.error,
+        rawInput: trimmed,
+        parsed: parsed,
+        errorMessage: parsed.errorReason,
+      );
+      _notify();
+      return;
+    }
+
+    final resolver = _resolver;
+    if (resolver == null) {
+      _previewSnapshot = LinkPreviewSnapshot(
+        phase: LinkPreviewPhase.error,
+        rawInput: trimmed,
+        parsed: parsed,
+        errorMessage: 'Link resolver is not attached.',
+      );
+      _notify();
+      return;
+    }
+
+    _previewSnapshot = LinkPreviewSnapshot(
+      phase: LinkPreviewPhase.loading,
+      rawInput: trimmed,
+      parsed: parsed,
+    );
+    _notify();
+
+    try {
+      final preview = await resolver.fetchPreview(parsed);
+      if (_disposed || gen != _previewGeneration) return;
+      _previewSnapshot = LinkPreviewSnapshot(
+        phase: LinkPreviewPhase.ready,
+        rawInput: trimmed,
+        parsed: preview.parsed,
+        preview: preview,
+      );
+      _notify();
+    } catch (e) {
+      if (_disposed || gen != _previewGeneration) return;
+      _previewSnapshot = LinkPreviewSnapshot(
+        phase: LinkPreviewPhase.error,
+        rawInput: trimmed,
+        parsed: parsed,
+        errorMessage: e.toString(),
+      );
+      _notify();
+    }
+  }
+
+  /// Plays an already-previewed single track using its hydrated metadata &
+  /// optional prefetched radio page without duplicating metadata fetches.
+  Future<CommandResult> playPreview(LinkPreview preview) async {
+    final track = preview.track;
+    final queue = _queue;
+    final playback = _playback;
+    if (track == null || queue == null || playback == null) {
+      return resolveAndPlay(preview.rawInput);
+    }
+    _lastParsed = preview.parsed;
+    _recordHistory(preview.parsed);
+    _lastResolved = ResolvedLinkTarget(
+      parsed: preview.parsed,
+      track: track,
+      radioPage: preview.radioPage,
+      displayTitle: track.title,
+    );
+    _resolving = true;
+    _notify();
+    try {
+      final radioResult = await queue.startRadio(
+        track,
+        autoPlay: true,
+        startPosition: preview.parsed.startPosition,
+        origin: QueueOrigin.link,
+        prefetchedPage: preview.radioPage,
+      );
+      final CommandResult result;
+      if (radioResult.ok || playback.snapshot.track?.videoId == track.videoId) {
+        result = radioResult;
+      } else {
+        result = await queue.loadTracks(
+          [track],
+          origin: QueueOrigin.link,
+          autoPlay: true,
+          startPosition: preview.parsed.startPosition,
+          sourceLabel: track.title,
+        );
+      }
+      _resolving = false;
+      _lastResult = result;
+      _notify();
+      return result;
+    } catch (e) {
+      _resolving = false;
+      final result = CommandFailure(mapInnerTubeException(e));
+      _lastResult = result;
+      _notify();
+      return result;
+    }
+  }
+
+  /// Appends an already-previewed single track to the active queue without
+  /// interrupting the currently playing track.
+  Future<CommandResult> addPreviewToQueue(LinkPreview preview) async {
+    final track = preview.track;
+    final queue = _queue;
+    if (track == null || queue == null) {
+      return const CommandFailure(
+        InvalidState('No single track available to add to queue.'),
+      );
+    }
+    final result = await queue.addToQueue(track, origin: QueueOrigin.link);
+    _lastResult = result;
+    _notify();
+    return result;
+  }
 
   ParsedLink parse(String input) {
     final parsed = LinkParser.parse(input);

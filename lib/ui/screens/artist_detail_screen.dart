@@ -570,9 +570,12 @@ final class _ArtistSongRowState extends State<_ArtistSongRow> {
                   padding: const EdgeInsets.only(left: 8, right: 6),
                   child: Text(
                     formatClockDuration(track.duration),
+                    maxLines: 1,
+                    softWrap: false,
                     style: const TextStyle(
                       fontFamily: 'monospace',
                       fontSize: 12,
+                      fontFeatures: AppTheme.tabularNums,
                       color: AppColors.textDim,
                     ),
                   ),

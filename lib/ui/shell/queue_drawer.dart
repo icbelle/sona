@@ -679,6 +679,8 @@ final class _QueueItemRowState extends State<_QueueItemRow> {
               else if (widget.track.duration > Duration.zero)
                 Text(
                   formatClockDuration(widget.track.duration),
+                  maxLines: 1,
+                  softWrap: false,
                   style: const TextStyle(
                     fontSize: 12,
                     fontFeatures: AppTheme.tabularNums,

@@ -1560,4 +1560,8 @@ final class _FrStrings extends AppStrings {
   @override
   String get importPlaylistSignInRequired =>
       'Connectez-vous d’abord à YouTube Music pour importer des playlists.';
+  @override
+  String get linkPreviewNotFound => 'Ce lien est introuvable';
+  @override
+  String get linkPreviewLoading => 'Chargement de l’aperçu...';
 }

@@ -1257,10 +1257,12 @@ final class _SearchResultRowState extends State<_SearchResultRow> {
                     padding: const EdgeInsets.only(left: 8, right: 6),
                     child: Text(
                       durationText,
+                      maxLines: 1,
+                      softWrap: false,
                       style: const TextStyle(
                         fontSize: 12.5,
                         color: AppColors.textDim,
-                        fontFeatures: [FontFeature.tabularFigures()],
+                        fontFeatures: AppTheme.tabularNums,
                       ),
                     ),
                   ),

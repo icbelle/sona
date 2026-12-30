@@ -1579,4 +1579,8 @@ final class _TrStrings extends AppStrings {
   @override
   String get importPlaylistSignInRequired =>
       'Çalma listesi aktarmak için önce YouTube Music hesabına giriş yap.';
+  @override
+  String get linkPreviewNotFound => 'Bu bağlantı bulunamadı';
+  @override
+  String get linkPreviewLoading => 'Bağlantı önizlemesi yükleniyor...';
 }

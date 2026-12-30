@@ -60,6 +60,19 @@ final class PlaylistImportState extends ChangeNotifier {
     _notify();
   }
 
+  /// Seeds the import flow with an already-fetched [ExternalPlaylistInfo] (for
+  /// example from the global search-bar link preview card) to avoid refetching.
+  void seedPreviewPlaylist(ExternalPlaylistInfo source) {
+    if (_disposed) return;
+    _generation++;
+    _snapshot = PlaylistImportSnapshot(
+      phase: PlaylistImportPhase.ready,
+      sourcePlaylist: source,
+      totalCount: source.tracks.length,
+    );
+    _notify();
+  }
+
   void cancel() {
     if (!_snapshot.isBusy) return;
     _generation++;

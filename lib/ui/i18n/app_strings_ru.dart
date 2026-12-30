@@ -1596,4 +1596,8 @@ final class _RuStrings extends AppStrings {
   @override
   String get importPlaylistSignInRequired =>
       'Сначала войдите в YouTube Music, чтобы импортировать плейлисты.';
+  @override
+  String get linkPreviewNotFound => 'Эта ссылка не найдена';
+  @override
+  String get linkPreviewLoading => 'Загрузка предпросмотра...';
 }

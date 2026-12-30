@@ -7,6 +7,8 @@ library;
 
 import 'package:flutter/foundation.dart';
 import 'package:ytmusic_client/core/innertube/models/models.dart';
+import 'package:ytmusic_client/core/links/link_parser.dart' show ParsedLink;
+import 'package:ytmusic_client/core/links/link_resolver.dart' show LinkPreview;
 import 'package:ytmusic_client/core/playback/equalizer.dart';
 import 'package:ytmusic_client/state/commands.dart';
 
@@ -107,7 +109,7 @@ export 'package:ytmusic_client/core/links/external_music_models.dart'
 export 'package:ytmusic_client/core/links/link_parser.dart'
     show LinkSourceProvider, ParsedLink, ParsedLinkKind;
 export 'package:ytmusic_client/core/links/link_resolver.dart'
-    show ResolvedLinkTarget;
+    show LinkPreview, LinkPreviewKind, ResolvedLinkTarget;
 export 'package:ytmusic_client/core/lyrics/lyrics_models.dart'
     show LyricLine, LyricsDocument, LyricsSnapshot, LyricsSource;
 export 'package:ytmusic_client/core/lyrics/lyrics_translation_models.dart'
@@ -152,6 +154,32 @@ export 'package:ytmusic_client/core/sync/sync_models.dart'
         SyncPhase,
         SyncRunResult,
         SyncStatus;
+
+enum LinkPreviewPhase { idle, loading, ready, error }
+
+@immutable
+final class LinkPreviewSnapshot {
+  const LinkPreviewSnapshot({
+    this.phase = LinkPreviewPhase.idle,
+    this.rawInput = '',
+    this.parsed,
+    this.preview,
+    this.errorMessage,
+  });
+
+  static const LinkPreviewSnapshot idle = LinkPreviewSnapshot();
+
+  final LinkPreviewPhase phase;
+  final String rawInput;
+  final ParsedLink? parsed;
+  final LinkPreview? preview;
+  final String? errorMessage;
+
+  bool get isIdle => phase == LinkPreviewPhase.idle;
+  bool get isLoading => phase == LinkPreviewPhase.loading;
+  bool get isReady => phase == LinkPreviewPhase.ready && preview != null;
+  bool get isError => phase == LinkPreviewPhase.error;
+}
 
 enum UiMode {
   debug,

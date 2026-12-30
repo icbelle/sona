@@ -1554,4 +1554,8 @@ final class _PtStrings extends AppStrings {
   @override
   String get importPlaylistSignInRequired =>
       'Entre no YouTube Music primeiro para importar playlists.';
+  @override
+  String get linkPreviewNotFound => 'Este link não foi encontrado';
+  @override
+  String get linkPreviewLoading => 'Carregando prévia do link...';
 }

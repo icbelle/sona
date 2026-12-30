@@ -1195,4 +1195,6 @@ base class AppStrings {
   String get importPlaylistCancelled => 'Import cancelled.';
   String get importPlaylistSignInRequired =>
       'Sign in with YouTube Music first to import playlists.';
+  String get linkPreviewNotFound => 'This link could not be found';
+  String get linkPreviewLoading => 'Loading link preview...';
 }

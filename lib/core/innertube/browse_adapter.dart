@@ -1332,12 +1332,29 @@ final class BrowseAdapter {
     List<Thumbnail> headerThumbnails = const [];
     List<ArtistRef> headerArtists = const [];
     String? headerTitle;
+    int? playlistTrackCount;
     String? playlistDescription;
     String? playlistPrivacy;
     bool? isEditablePlaylist;
 
+    int? parseHeaderTrackCount(Object? textObj) {
+      final raw = extractRunsText(textObj);
+      if (raw == null || raw.isEmpty) return null;
+      final match = RegExp(
+        r'(\d[\d,.\u00A0\s]*)\s+(?:songs?|tracks?|videos?|episodes?|items?|şarkı|parça|video|canciones?|pistas?|titel|músicas?|faixas?|titres?|morceaux?|трек\w*|пес\w*)',
+        caseSensitive: false,
+      ).firstMatch(raw);
+      if (match == null) return null;
+      final digits = match.group(1)!.replaceAll(RegExp(r'[^\d]'), '');
+      final parsed = int.tryParse(digits);
+      return (parsed != null && parsed > 0) ? parsed : null;
+    }
+
     void inspectHeader(Map<String, dynamic> header) {
       headerTitle ??= extractRunsText(header['title']);
+      playlistTrackCount ??=
+          parseHeaderTrackCount(header['secondSubtitle']) ??
+          parseHeaderTrackCount(header['subtitle']);
       final description = asJsonMap(header['description']);
       final shelf = asJsonMap(description?['musicDescriptionShelfRenderer']);
       playlistDescription ??= extractRunsText(
@@ -1676,6 +1693,9 @@ final class BrowseAdapter {
 
     return RadioPage(
       tracks: List.unmodifiable(tracks.map(enrichTrack)),
+      playlistTitle: headerTitle,
+      playlistThumbnails: List<Thumbnail>.unmodifiable(headerThumbnails),
+      playlistTrackCount: playlistTrackCount,
       playlistDescription: playlistDescription,
       playlistPrivacy: playlistPrivacy,
       isEditablePlaylist: isEditablePlaylist,

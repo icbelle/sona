@@ -872,6 +872,9 @@ final class RadioPage {
     required this.tracks,
     this.continuation,
     this.continuationUsesNext = false,
+    this.playlistTitle,
+    this.playlistThumbnails = const [],
+    this.playlistTrackCount,
     this.playlistDescription,
     this.playlistPrivacy,
     this.isEditablePlaylist,
@@ -883,6 +886,9 @@ final class RadioPage {
   final List<Track> tracks;
   final String? continuation;
   final bool continuationUsesNext;
+  final String? playlistTitle;
+  final List<Thumbnail> playlistThumbnails;
+  final int? playlistTrackCount;
   final String? playlistDescription;
   final String? playlistPrivacy;
   final bool? isEditablePlaylist;
@@ -896,6 +902,9 @@ final class RadioPage {
       _listEquals(other.tracks, tracks) &&
       other.continuation == continuation &&
       other.continuationUsesNext == continuationUsesNext &&
+      other.playlistTitle == playlistTitle &&
+      _listEquals(other.playlistThumbnails, playlistThumbnails) &&
+      other.playlistTrackCount == playlistTrackCount &&
       other.playlistDescription == playlistDescription &&
       other.playlistPrivacy == playlistPrivacy &&
       other.isEditablePlaylist == isEditablePlaylist &&
@@ -908,6 +917,9 @@ final class RadioPage {
     Object.hashAll(tracks),
     continuation,
     continuationUsesNext,
+    playlistTitle,
+    Object.hashAll(playlistThumbnails),
+    playlistTrackCount,
     playlistDescription,
     playlistPrivacy,
     isEditablePlaylist,

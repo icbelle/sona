@@ -217,6 +217,8 @@ final class _TrackTileState extends State<TrackTile> {
                     const SizedBox(width: 8),
                     Text(
                       formatClockDuration(widget.track.duration),
+                      maxLines: 1,
+                      softWrap: false,
                       style: const TextStyle(
                         fontSize: 11.5,
                         fontFeatures: AppTheme.tabularNums,

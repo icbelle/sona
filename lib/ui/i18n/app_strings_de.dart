@@ -1557,4 +1557,8 @@ final class _DeStrings extends AppStrings {
   @override
   String get importPlaylistSignInRequired =>
       'Melde dich zuerst bei YouTube Music an, um Playlists zu importieren.';
+  @override
+  String get linkPreviewNotFound => 'Dieser Link wurde nicht gefunden';
+  @override
+  String get linkPreviewLoading => 'Link-Vorschau wird geladen...';
 }

@@ -45,6 +45,8 @@ import 'package:ytmusic_client/ui/theme/app_theme.dart';
 import 'package:ytmusic_client/ui/theme/formatters.dart';
 import 'package:ytmusic_client/ui/theme/sona_icons.dart';
 import 'package:ytmusic_client/ui/widgets/playlist_editor.dart';
+import 'package:ytmusic_client/ui/widgets/playlist_import_dialog.dart';
+import 'package:ytmusic_client/ui/widgets/link_preview_card.dart';
 import 'package:ytmusic_client/ui/widgets/app_update_banner.dart';
 import 'package:ytmusic_client/ui/widgets/interactive_seek_bar.dart';
 import 'package:ytmusic_client/ui/widgets/motion/notice_stack.dart';
@@ -274,6 +276,7 @@ final class _AppShellState extends State<AppShell>
     debugLabel: 'compact-workspace',
   );
   bool _suggestionsVisible = false;
+  bool _linkPreviewVisible = false;
   bool _looksLikeLink(String raw) => widget.appState.links.looksLikeLink(raw);
 
   Future<void> _loadSuggestions(String input) {
@@ -480,6 +483,7 @@ final class _AppShellState extends State<AppShell>
     _suggestionDebounce?.cancel();
     _linkBannerTimer?.cancel();
     _suggestionsVisible = false;
+    _linkPreviewVisible = false;
     widget.appState.playback.transport.removeListener(_onLocalPlayback);
     widget.appState.settings.removeListener(_onActiveAccountChanged);
     _searchFocusNode.removeListener(_onSearchFocusChanged);
@@ -667,13 +671,22 @@ final class _AppShellState extends State<AppShell>
     if (!mounted) return;
     if (_searchFocusNode.hasFocus) {
       _highlightedSuggestionIdx = -1;
-      _showSuggestionsOverlay();
-      unawaited(_loadSuggestions(_searchController.text));
+      final current = _searchController.text;
+      if (widget.appState.links.supportsInstantPreview(current)) {
+        _hideSuggestionsOverlay();
+        _showLinkPreviewOverlay();
+        unawaited(widget.appState.links.requestPreview(current));
+      } else {
+        _hideLinkPreviewOverlay();
+        _showSuggestionsOverlay();
+        unawaited(_loadSuggestions(current));
+      }
     } else {
       // Allow pointer clicks inside the overlay to process before dismissing.
       Future<void>.delayed(const Duration(milliseconds: 140), () {
         if (mounted && !_searchFocusNode.hasFocus) {
           _hideSuggestionsOverlay();
+          _hideLinkPreviewOverlay();
         }
       });
     }
@@ -691,6 +704,168 @@ final class _AppShellState extends State<AppShell>
       setState(() => _suggestionsVisible = false);
     }
     _highlightedSuggestionIdx = -1;
+  }
+
+  void _showLinkPreviewOverlay() {
+    if (mounted && !_linkPreviewVisible) {
+      setState(() => _linkPreviewVisible = true);
+    }
+  }
+
+  void _hideLinkPreviewOverlay({bool clearState = true}) {
+    if (clearState) {
+      widget.appState.links.clearPreview();
+    }
+    if (mounted && _linkPreviewVisible) {
+      setState(() => _linkPreviewVisible = false);
+    }
+  }
+
+  Future<void> _activateLinkPreview(
+    LinkPreview preview,
+    AppStrings strings,
+  ) async {
+    _hideLinkPreviewOverlay();
+    _hideSuggestionsOverlay();
+    _searchFocusNode.unfocus();
+    _searchController.clear();
+    _linkBannerTimer?.cancel();
+
+    if (preview.kind == LinkPreviewKind.youtubePlaylist &&
+        preview.playlistBrowseId != null &&
+        preview.playlistBrowseId!.isNotEmpty) {
+      setState(() {
+        _hasSearchText = false;
+        _linkBannerMessage = strings.linkOpened(preview.title);
+        _linkBannerError = false;
+      });
+      _scheduleLinkBannerDismiss();
+      _openPlaylist(
+        LibraryPlaylist(
+          browseId: preview.playlistBrowseId!,
+          title: preview.title,
+          thumbnails: preview.playlistThumbnails,
+        ),
+      );
+      return;
+    }
+
+    if (preview.kind == LinkPreviewKind.externalPlaylist) {
+      setState(() {
+        _hasSearchText = false;
+        _linkBannerMessage = null;
+      });
+      await showPlaylistImportDialog(
+        context,
+        appState: widget.appState,
+        strings: strings,
+        onOpenPlaylist: _openPlaylist,
+        initialUrl: preview.rawInput,
+        preloadedPlaylist: preview.externalPlaylist,
+      );
+      return;
+    }
+
+    setState(() {
+      _hasSearchText = false;
+      _linkBannerMessage = strings.linkResolving(preview.parsed.kind.name);
+      _linkBannerError = false;
+    });
+    final res = await widget.appState.links.playPreview(preview);
+    if (!mounted) return;
+    if (res.ok) {
+      setState(() {
+        _linkBannerMessage = strings.linkPlaying(preview.title);
+        _linkBannerError = false;
+      });
+      _scheduleLinkBannerDismiss();
+    } else if (res case CommandFailure(:final failure)) {
+      setState(() {
+        _linkBannerMessage = failure.userMessage;
+        _linkBannerError = true;
+      });
+      _scheduleLinkBannerDismiss();
+    }
+  }
+
+  Future<void> _addLinkPreviewToQueue(
+    LinkPreview preview,
+    AppStrings strings,
+  ) async {
+    _hideLinkPreviewOverlay();
+    _hideSuggestionsOverlay();
+    _searchFocusNode.unfocus();
+    _searchController.clear();
+    setState(() => _hasSearchText = false);
+
+    final res = await widget.appState.links.addPreviewToQueue(preview);
+    if (!mounted) return;
+    if (res.ok) {
+      AppToastHost.show(context, message: strings.toastAddedQueue);
+    } else if (res case CommandFailure(:final failure)) {
+      AppToastHost.show(context, message: failure.userMessage);
+    }
+  }
+
+  Widget _buildLinkPreviewOverlay(BuildContext ctx) {
+    final box =
+        _searchFieldKey.currentContext?.findRenderObject() as RenderBox?;
+    final fieldWidth = (box != null && box.hasSize ? box.size.width : 260.0)
+        .clamp(120.0, 560.0);
+
+    return Positioned.fill(
+      child: Stack(
+        children: [
+          CompositedTransformFollower(
+            link: _searchLayerLink,
+            showWhenUnlinked: false,
+            offset: const Offset(0, 50),
+            child: TapRegion(
+              groupId: 'search_dropdown',
+              onTapOutside: (_) {
+                _hideLinkPreviewOverlay();
+                if (_searchFocusNode.hasFocus) {
+                  _searchFocusNode.unfocus();
+                }
+              },
+              child: Material(
+                color: Colors.transparent,
+                child: AnimatedBuilder(
+                  animation: Listenable.merge([
+                    widget.appState.links,
+                    widget.appState.settings,
+                    widget.appState.palette,
+                  ]),
+                  builder: (context, _) {
+                    final snap = widget.appState.links.previewSnapshot;
+                    if (snap.isIdle) {
+                      return const SizedBox.shrink();
+                    }
+                    final strings = AppStrings.ofCode(
+                      widget.appState.settings.localeCode,
+                    );
+                    final palette = AppPaletteColors.of(
+                      context,
+                      widget.appState.palette.palette,
+                    );
+                    return LinkPreviewCard(
+                      snapshot: snap,
+                      width: fieldWidth,
+                      strings: strings,
+                      accentColor: palette.accent,
+                      onActivate: (preview) =>
+                          unawaited(_activateLinkPreview(preview, strings)),
+                      onAddToQueue: (preview) =>
+                          unawaited(_addLinkPreviewToQueue(preview, strings)),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _activateSuggestion(
@@ -918,8 +1093,9 @@ final class _AppShellState extends State<AppShell>
       return true;
     }
     if (key == LogicalKeyboardKey.escape) {
-      if (_suggestionsVisible && !_nowPlayingOpen) {
+      if ((_suggestionsVisible || _linkPreviewVisible) && !_nowPlayingOpen) {
         _hideSuggestionsOverlay();
+        _hideLinkPreviewOverlay();
         _searchFocusNode.unfocus();
         return true;
       }
@@ -1176,9 +1352,19 @@ final class _AppShellState extends State<AppShell>
   }
 
   Future<void> _onSearchSubmitted(String rawValue, AppStrings strings) async {
-    _hideSuggestionsOverlay();
-    _searchFocusNode.unfocus();
     final trimmed = rawValue.trim();
+    final previewSnap = widget.appState.links.previewSnapshot;
+    if (trimmed.isNotEmpty &&
+        previewSnap.isReady &&
+        previewSnap.rawInput == trimmed &&
+        previewSnap.preview != null) {
+      await _activateLinkPreview(previewSnap.preview!, strings);
+      return;
+    }
+
+    _hideSuggestionsOverlay();
+    _hideLinkPreviewOverlay();
+    _searchFocusNode.unfocus();
     if (trimmed.isEmpty) {
       _linkBannerTimer?.cancel();
       setState(() {
@@ -1190,6 +1376,36 @@ final class _AppShellState extends State<AppShell>
 
     final parsed = widget.appState.links.parse(trimmed);
     if (parsed.isSupported) {
+      if (parsed.kind == ParsedLinkKind.playlist) {
+        _searchController.clear();
+        _linkBannerTimer?.cancel();
+        if (parsed.isExternal) {
+          setState(() {
+            _hasSearchText = false;
+            _linkBannerMessage = null;
+          });
+          await showPlaylistImportDialog(
+            context,
+            appState: widget.appState,
+            strings: strings,
+            onOpenPlaylist: _openPlaylist,
+            initialUrl: trimmed,
+          );
+          return;
+        }
+        final pid = parsed.playlistId?.trim() ?? '';
+        if (pid.isNotEmpty) {
+          final browseId = pid.startsWith('VL') ? pid : 'VL$pid';
+          setState(() {
+            _hasSearchText = false;
+            _linkBannerMessage = strings.linkOpened(pid);
+            _linkBannerError = false;
+          });
+          _scheduleLinkBannerDismiss();
+          _openPlaylist(LibraryPlaylist(browseId: browseId, title: pid));
+          return;
+        }
+      }
       _linkBannerTimer?.cancel();
       final resolvingMsg = parsed.isExternal
           ? strings.linkResolvingProvider(
@@ -1498,6 +1714,7 @@ final class _AppShellState extends State<AppShell>
                       ),
                     ),
                     if (_suggestionsVisible) _buildSuggestionsOverlay(context),
+                    if (_linkPreviewVisible) _buildLinkPreviewOverlay(context),
                     if (_nowPlayingMounted)
                       AnimatedBuilder(
                         animation: _barProgress,
@@ -2004,11 +2221,19 @@ final class _AppShellState extends State<AppShell>
                             focusNode: _searchFocusNode,
                             textInputAction: TextInputAction.search,
                             onTap: () {
-                              if (!_suggestionsVisible) {
-                                _showSuggestionsOverlay();
+                              final current = _searchController.text;
+                              if (widget.appState.links.supportsInstantPreview(
+                                current,
+                              )) {
+                                _hideSuggestionsOverlay();
+                                _showLinkPreviewOverlay();
                                 unawaited(
-                                  _loadSuggestions(_searchController.text),
+                                  widget.appState.links.requestPreview(current),
                                 );
+                              } else if (!_suggestionsVisible) {
+                                _hideLinkPreviewOverlay();
+                                _showSuggestionsOverlay();
+                                unawaited(_loadSuggestions(current));
                               }
                             },
                             onChanged: (value) {
@@ -2028,6 +2253,17 @@ final class _AppShellState extends State<AppShell>
 
                               _highlightedSuggestionIdx = -1;
                               _suggestionDebounce?.cancel();
+                              if (widget.appState.links.supportsInstantPreview(
+                                value,
+                              )) {
+                                _hideSuggestionsOverlay();
+                                _showLinkPreviewOverlay();
+                                unawaited(
+                                  widget.appState.links.requestPreview(value),
+                                );
+                                return;
+                              }
+                              _hideLinkPreviewOverlay();
                               if (_looksLikeLink(value)) {
                                 _hideSuggestionsOverlay();
                                 return;
@@ -2073,6 +2309,7 @@ final class _AppShellState extends State<AppShell>
                                       onPressed: () {
                                         _searchController.clear();
                                         _linkBannerTimer?.cancel();
+                                        _hideLinkPreviewOverlay();
                                         setState(() {
                                           _hasSearchText = false;
                                           _linkBannerMessage = null;

@@ -1127,13 +1127,16 @@ void main() {
         of: seekBar,
         matching: find.byType(MouseRegion),
       );
-      final hitArea = tester.getRect(region);
-      final track = Rect.fromLTRB(
-        hitArea.left + 12,
-        hitArea.top,
-        hitArea.right - 12,
-        hitArea.bottom,
-      );
+      Rect currentTrack() {
+        final hitArea = tester.getRect(region);
+        return Rect.fromLTRB(
+          hitArea.left + 12,
+          hitArea.top,
+          hitArea.right - 12,
+          hitArea.bottom,
+        );
+      }
+
       final pill = find.descendant(
         of: seekBar,
         matching: find.byType(CustomSingleChildLayout),
@@ -1152,8 +1155,10 @@ void main() {
           (widget) => widget is Semantics && widget.properties.slider == true,
         ),
       );
-      Offset at(double fraction) =>
-          Offset(track.left + track.width * fraction, track.center.dy);
+      Offset at(double fraction) {
+        final t = currentTrack();
+        return Offset(t.left + t.width * fraction, t.center.dy);
+      }
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
@@ -1165,7 +1170,7 @@ void main() {
       expect(tester.getCenter(previewText).dx, closeTo(at(0.25).dx, 0.01));
       expect(
         tester.getRect(previewBox).bottom,
-        closeTo(track.center.dy - 13, 0.01),
+        closeTo(currentTrack().center.dy - 13, 0.01),
       );
       expect(
         tester.getSemantics(sliderSemantics).getSemanticsData().value,
@@ -1189,11 +1194,17 @@ void main() {
       await mouse.moveTo(at(0));
       await tester.pump();
       expect(tester.widget<Text>(previewText).data, '0:00');
-      expect(tester.getRect(previewBox).left, greaterThanOrEqualTo(track.left));
+      expect(
+        tester.getRect(previewBox).left,
+        greaterThanOrEqualTo(currentTrack().left),
+      );
       await mouse.moveTo(at(1));
       await tester.pump();
       expect(tester.widget<Text>(previewText).data, '4:00');
-      expect(tester.getRect(previewBox).right, lessThanOrEqualTo(track.right));
+      expect(
+        tester.getRect(previewBox).right,
+        lessThanOrEqualTo(currentTrack().right),
+      );
 
       await mouse.moveTo(Offset.zero);
       await tester.pump();

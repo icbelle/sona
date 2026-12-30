@@ -13,9 +13,51 @@ import 'package:ytmusic_client/core/innertube/models/models.dart';
 import 'package:ytmusic_client/core/innertube/player_adapter.dart';
 import 'package:ytmusic_client/core/innertube/radio_adapter.dart';
 import 'package:ytmusic_client/core/innertube/search_adapter.dart';
+import 'package:ytmusic_client/core/links/external_music_models.dart';
 import 'package:ytmusic_client/core/links/external_music_service.dart';
 import 'package:ytmusic_client/core/links/link_parser.dart';
 import 'package:ytmusic_client/core/storage/track_dao.dart';
+
+enum LinkPreviewKind { track, youtubePlaylist, externalPlaylist }
+
+/// Lightweight metadata preview rendered beneath the global search bar before
+/// the user submits a pasted link.
+final class LinkPreview {
+  LinkPreview({
+    required this.rawInput,
+    required this.parsed,
+    required this.kind,
+    required this.title,
+    this.subtitle,
+    this.duration,
+    this.trackCount,
+    this.thumbnailUrl,
+    this.track,
+    this.radioPage,
+    this.playlistBrowseId,
+    List<Thumbnail> playlistThumbnails = const [],
+    this.externalPlaylist,
+  }) : playlistThumbnails = List<Thumbnail>.unmodifiable(playlistThumbnails);
+
+  final String rawInput;
+  final ParsedLink parsed;
+  final LinkPreviewKind kind;
+  final String title;
+  final String? subtitle;
+  final Duration? duration;
+  final int? trackCount;
+  final String? thumbnailUrl;
+  final Track? track;
+  final RadioPage? radioPage;
+  final String? playlistBrowseId;
+  final List<Thumbnail> playlistThumbnails;
+  final ExternalPlaylistInfo? externalPlaylist;
+
+  bool get isTrack => kind == LinkPreviewKind.track && track != null;
+  bool get isPlaylist =>
+      kind == LinkPreviewKind.youtubePlaylist ||
+      kind == LinkPreviewKind.externalPlaylist;
+}
 
 final class ResolvedLinkTarget {
   ResolvedLinkTarget({
@@ -116,6 +158,199 @@ final class LinkResolver {
       track.artists.isEmpty ||
       track.duration <= Duration.zero ||
       track.thumbnails.isEmpty;
+
+  static final RegExp _letterboxedYtThumb = RegExp(
+    r'^/vi(?:_webp)?/([A-Za-z0-9_-]{11})/(?:default|hqdefault|sddefault|maxresdefault)\.(?:jpg|webp)$',
+  );
+
+  /// Picks a crisp cover URL for square cropped (`BoxFit.cover`) previews.
+  /// Prefer square Google/YTM artwork; for 4:3 letterboxed `i.ytimg.com` stills
+  /// (`hqdefault`/`sddefault`/`default`), switch to pure 16:9 `mqdefault.jpg`
+  /// so `BoxFit.cover` fills the square cleanly without baked-in black bars.
+  static String? pickCroppedPreviewThumbnail(
+    List<Thumbnail> thumbnails, {
+    String? videoId,
+  }) {
+    Thumbnail? best;
+    for (final t in thumbnails) {
+      final url = t.url.trim();
+      if (url.isEmpty) continue;
+      final isSquareOrGoogle =
+          url.contains('googleusercontent.com') ||
+          url.contains('ggpht.com') ||
+          (t.width > 0 && t.height > 0 && (t.width - t.height).abs() <= 4);
+      final bestIsSquare =
+          best != null &&
+          (best.url.contains('googleusercontent.com') ||
+              best.url.contains('ggpht.com') ||
+              (best.width > 0 &&
+                  best.height > 0 &&
+                  (best.width - best.height).abs() <= 4));
+      if (best == null ||
+          (isSquareOrGoogle && !bestIsSquare) ||
+          (isSquareOrGoogle == bestIsSquare && t.width > best.width)) {
+        best = t;
+      }
+    }
+    final raw = best?.url.trim();
+    if (raw != null && raw.isNotEmpty) {
+      final uri = Uri.tryParse(raw);
+      if (uri != null &&
+          (uri.host == 'img.youtube.com' ||
+              uri.host == 'ytimg.com' ||
+              uri.host.endsWith('.ytimg.com'))) {
+        final match = _letterboxedYtThumb.firstMatch(uri.path);
+        if (match != null) {
+          return 'https://i.ytimg.com/vi/${match.group(1)}/mqdefault.jpg';
+        }
+      }
+      return raw;
+    }
+    final cleanId = videoId?.trim();
+    if (cleanId != null && cleanId.isNotEmpty) {
+      return 'https://i.ytimg.com/vi/$cleanId/mqdefault.jpg';
+    }
+    return null;
+  }
+
+  /// Fetches lightweight metadata for the floating search-bar link preview card.
+  ///
+  /// Supports YouTube / YouTube Music tracks & videos, YouTube / YouTube Music
+  /// playlists, and public Spotify / Apple Music playlists. Throws
+  /// [FormatException] when a link is private, deleted, unsupported, or empty.
+  Future<LinkPreview> fetchPreview(ParsedLink parsed) async {
+    if (!parsed.isSupported) {
+      throw FormatException(parsed.errorReason ?? 'Unsupported link.');
+    }
+
+    if (parsed.isExternal) {
+      final ext = _effectiveExternalService;
+      if (ext == null) {
+        throw const FormatException(
+          'External music link preview is not configured.',
+        );
+      }
+      final effective = parsed.kind == ParsedLinkKind.shortLink
+          ? await ext.expandShortLink(parsed)
+          : parsed;
+      if (effective.kind != ParsedLinkKind.playlist) {
+        throw const FormatException(
+          'Only Spotify and Apple Music playlists support instant preview.',
+        );
+      }
+      final info = await ext.fetchPlaylist(effective);
+      final cleanTitle = info.title.trim();
+      if (cleanTitle.isEmpty) {
+        throw const FormatException('External playlist could not be found.');
+      }
+      final providerName = effective.provider == LinkSourceProvider.spotify
+          ? 'Spotify'
+          : 'Apple Music';
+      final owner = info.owner?.trim();
+      return LinkPreview(
+        rawInput: parsed.rawInput.trim(),
+        parsed: effective,
+        kind: LinkPreviewKind.externalPlaylist,
+        title: cleanTitle,
+        subtitle: (owner != null && owner.isNotEmpty) ? owner : providerName,
+        trackCount: info.totalTrackCount ?? info.tracks.length,
+        thumbnailUrl: info.coverUrl?.trim(),
+        externalPlaylist: info,
+      );
+    }
+
+    switch (parsed.kind) {
+      case ParsedLinkKind.track:
+        final videoId = parsed.videoId?.trim() ?? '';
+        if (videoId.isEmpty) {
+          throw const FormatException('Parsed track link has no videoId.');
+        }
+        final resolved = await _resolveTrackLink(parsed, videoId);
+        final track = resolved.track;
+        if (track == null || isStubTrack(track)) {
+          throw FormatException('Track $videoId could not be found.');
+        }
+        final artist = track.artists.isNotEmpty
+            ? track.artists.map((a) => a.name).join(', ')
+            : null;
+        return LinkPreview(
+          rawInput: parsed.rawInput.trim(),
+          parsed: parsed,
+          kind: LinkPreviewKind.track,
+          title: track.title,
+          subtitle: artist,
+          duration: track.duration > Duration.zero ? track.duration : null,
+          thumbnailUrl: pickCroppedPreviewThumbnail(
+            track.thumbnails,
+            videoId: track.videoId,
+          ),
+          track: track,
+          radioPage: resolved.radioPage,
+        );
+
+      case ParsedLinkKind.playlist:
+      case ParsedLinkKind.browse:
+        final rawId =
+            (parsed.kind == ParsedLinkKind.playlist
+                    ? parsed.playlistId
+                    : parsed.browseId)
+                ?.trim() ??
+            '';
+        final isPlayablePlaylist =
+            parsed.kind == ParsedLinkKind.playlist ||
+            rawId.startsWith('VL') ||
+            rawId.startsWith('PL') ||
+            rawId.startsWith('OLAK') ||
+            rawId.startsWith('RD') ||
+            rawId.startsWith('MPRE');
+        if (rawId.isEmpty || !isPlayablePlaylist) {
+          throw FormatException('Playlist $rawId is not supported.');
+        }
+        final page = await browseAdapter.fetchPlaylist(rawId);
+        final title =
+            page.playlistTitle?.trim() ??
+            (page.tracks.isNotEmpty
+                ? page.tracks.first.album?.name.trim()
+                : null);
+        if (page.tracks.isEmpty && (title == null || title.isEmpty)) {
+          throw FormatException('Playlist $rawId could not be found.');
+        }
+        final thumbs = page.playlistThumbnails.isNotEmpty
+            ? page.playlistThumbnails
+            : (page.tracks.isNotEmpty
+                  ? page.tracks.first.thumbnails
+                  : const <Thumbnail>[]);
+        final count = page.playlistTrackCount ?? page.tracks.length;
+        final browseId =
+            rawId.startsWith('VL') ||
+                rawId.startsWith('MPRE') ||
+                rawId.startsWith('FE')
+            ? rawId
+            : 'VL$rawId';
+        return LinkPreview(
+          rawInput: parsed.rawInput.trim(),
+          parsed: parsed,
+          kind: LinkPreviewKind.youtubePlaylist,
+          title: (title != null && title.isNotEmpty) ? title : rawId,
+          trackCount: count > 0 ? count : null,
+          thumbnailUrl: pickCroppedPreviewThumbnail(
+            thumbs,
+            videoId: page.tracks.isNotEmpty ? page.tracks.first.videoId : null,
+          ),
+          playlistBrowseId: browseId,
+          playlistThumbnails: thumbs,
+        );
+
+      case ParsedLinkKind.channel:
+      case ParsedLinkKind.album:
+      case ParsedLinkKind.artist:
+      case ParsedLinkKind.shortLink:
+      case ParsedLinkKind.unsupported:
+        throw FormatException(
+          parsed.errorReason ?? 'Unsupported link: ${parsed.rawInput}',
+        );
+    }
+  }
 
   Future<ResolvedLinkTarget> resolve(ParsedLink parsed) async {
     if (parsed.isExternal) {
