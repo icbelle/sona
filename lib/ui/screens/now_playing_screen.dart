@@ -29,6 +29,7 @@ import 'package:ytmusic_client/ui/widgets/motion/tactile_reorder_list.dart';
 import 'package:ytmusic_client/ui/widgets/synced_video_viewport.dart';
 import 'package:ytmusic_client/ui/widgets/track_actions.dart';
 import 'package:ytmusic_client/ui/widgets/track_artwork.dart';
+import 'package:ytmusic_client/ui/widgets/track_multi_select.dart';
 import 'package:ytmusic_client/ui/widgets/visual_effects_preferences.dart';
 
 enum NowPlayingTab { player, upNext, lyrics, related }
@@ -79,6 +80,8 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
   bool _volumeHudVisible = false;
   int _volumeHudPercent = 0;
   Timer? _volumeHudTimer;
+  final TrackMultiSelectionController _queueSelection =
+      TrackMultiSelectionController();
 
   // Cached structural playback fields so position/bufferedPosition ticks NEVER
   // rebuild NowPlayingScreen, ResonanceBackdrop, or SyncedVideoViewport.
@@ -199,6 +202,7 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
   @override
   void dispose() {
     _volumeHudTimer?.cancel();
+    _queueSelection.dispose();
     widget.appState.playback.transport.removeListener(
       _onPlaybackStructuralChanged,
     );
@@ -280,9 +284,14 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
 
   void _selectDesktopTab(NowPlayingTab tab) {
     if (_desktopTab == tab) return;
+    if (tab != NowPlayingTab.upNext) {
+      _queueSelection.clear();
+    }
     setState(() => _desktopTab = tab);
     _syncTabData(tab);
   }
+
+  String _upNextRowKey(QueueItem item) => 'np_${identityHashCode(item)}';
 
   @override
   Widget build(BuildContext context) {
@@ -298,6 +307,7 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
         app.downloads.statusChanges,
         app.library,
         app.settings,
+        _queueSelection,
       ]),
       builder: (context, _) {
         final pb = app.playback.snapshot;
@@ -778,246 +788,373 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final primaryCount = q.primaryCount.clamp(0, q.items.length);
     final hasAutoplayItems = q.autoplayEnabled && primaryCount < q.items.length;
 
-    return ScrollConfiguration(
-      behavior: const NoMouseDragScrollBehavior(),
-      child: CustomScrollView(
-        slivers: [
-          // Top-right "+ Save" pill (YouTube Music only)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(4, 2, 4, 10),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  PlaylistSaveButton(
-                    key: ValueKey((
-                      widget.appState.library.accountGeneration,
-                      currentTrack?.videoId,
-                    )),
-                    strings: strings,
-                    accent: palette.lightAccent,
-                    onSave: currentTrack == null
-                        ? null
-                        : () => showAddToPlaylistPicker(
+    final orderedKeys = [for (final item in q.items) _upNextRowKey(item)];
+    if (_queueSelection.isActive) {
+      _queueSelection.pruneToValidKeys(orderedKeys);
+    }
+    final selectedQueueIndices = <int>[
+      for (var i = 0; i < q.items.length; i++)
+        if (_queueSelection.isSelected(orderedKeys[i])) i,
+    ];
+    final selectedTracks = [
+      for (final i in selectedQueueIndices) q.items[i].track,
+    ];
+
+    return Stack(
+      children: [
+        ScrollConfiguration(
+          behavior: const NoMouseDragScrollBehavior(),
+          child: CustomScrollView(
+            slivers: [
+              // Top-right "+ Save" pill (YouTube Music only)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 2, 4, 10),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      PlaylistSaveButton(
+                        key: ValueKey((
+                          widget.appState.library.accountGeneration,
+                          currentTrack?.videoId,
+                        )),
+                        strings: strings,
+                        accent: palette.lightAccent,
+                        onSave: currentTrack == null
+                            ? null
+                            : () => showAddToPlaylistPicker(
+                                context: context,
+                                appState: widget.appState,
+                                strings: strings,
+                                track: currentTrack,
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Primary / Explicit Queue tracks (0..primaryCount-1) with lazy SliverTactileReorderList
+              if (q.items.isEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 20,
+                    ),
+                    child: Text(
+                      strings.queueEmptyHint,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ),
+                )
+              else if (primaryCount > 0)
+                SliverTactileReorderList(
+                  itemCount: primaryCount,
+                  accentColor: palette.accent,
+                  onReorder: (oldIndex, newIndex) =>
+                      widget.appState.queue.reorder(oldIndex, newIndex),
+                  itemBuilder: (context, i) {
+                    final queueItem = q.items[i];
+                    final rowKey = orderedKeys[i];
+                    return RemoveGesture(
+                      key: ValueKey<Object>((
+                        'np_primary',
+                        ObjectKey(queueItem),
+                      )),
+                      enabled: !_queueSelection.isActive,
+                      deleteLabel: strings.actionSwipeRemove,
+                      onDelete: () async {
+                        final items = widget.appState.queue.snapshot.items;
+                        if (i >= items.length ||
+                            !identical(items[i], queueItem)) {
+                          return;
+                        }
+                        final removal = widget.appState.queue.removeAt(i);
+                        AppToastHost.show(
+                          context,
+                          duration:
+                              widget.appState.settings.queueNoticeDuration,
+                          message: strings.toastQueueRemoved(
+                            queueItem.track.title,
+                          ),
+                          actionLabel: strings.actionUndo,
+                          onAction: () =>
+                              widget.appState.queue.insertAt(i, queueItem),
+                          stripeColor: palette.accent,
+                          icon: SonaIcons.trash,
+                        );
+                        await removal;
+                      },
+                      child: _UpNextTrackRow(
+                        key: i == q.currentIndex
+                            ? const ValueKey('ytm-np-current-track')
+                            : null,
+                        reorderIndex: _queueSelection.isActive ? null : i,
+                        track: queueItem.track,
+                        isCurrent: i == q.currentIndex,
+                        isPlaying:
+                            i == q.currentIndex &&
+                            pb.phase == PlaybackPhase.playing,
+                        accentColor: palette.lightAccent,
+                        selected: _queueSelection.isSelected(rowKey),
+                        selectionMode: _queueSelection.isActive,
+                        strings: strings,
+                        onTap: () {
+                          if (_queueSelection.handleRowTap(
+                            key: rowKey,
+                            index: i,
+                            orderedKeys: orderedKeys,
+                          )) {
+                            return;
+                          }
+                          widget.appState.queue.jumpTo(i);
+                        },
+                        onMoreTap: (pos) => showTrackContextMenu(
+                          context: context,
+                          globalPosition: pos,
+                          appState: widget.appState,
+                          strings: strings,
+                          track: queueItem.track,
+                          queueIndex: i,
+                          onCloseQueue: widget.onClose,
+                          onSelect: () => _queueSelection.selectFromMenu(
+                            key: rowKey,
+                            index: i,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+
+              // Autoplay toggle relocated below the active/primary track section
+              SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 14),
+                    const Divider(height: 1, color: Color(0xFF22222A)),
+                    const SizedBox(height: 12),
+                    _NowPlayingAutoplayRow(
+                      key: const ValueKey('ytm-np-autoplay-row'),
+                      switchKey: const ValueKey('ytm-np-autoplay-switch'),
+                      strings: strings,
+                      value: q.autoplayEnabled,
+                      onChanged: (v) =>
+                          widget.appState.queue.setAutoplayEnabled(v),
+                    ),
+                    if (q.autoplayEnabled) ...[
+                      const SizedBox(height: 10),
+                      // Mood Filter Chips (All, Deep cuts, Popular, Familiar songs, Discover...)
+                      _buildMoodChipsBar(q, strings),
+                      if (q.loadingChip || q.autoExtending)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
+                          child: LinearProgressIndicator(
+                            minHeight: 2,
+                            color: palette.accent,
+                            backgroundColor: Colors.white.withValues(
+                              alpha: 0.08,
+                            ),
+                          ),
+                        )
+                      else
+                        const SizedBox(height: 8),
+                    ],
+                  ],
+                ),
+              ),
+
+              // Autoplay Section
+              if (q.autoplayEnabled) ...[
+                // Autoplay tracks (primaryCount..items.length-1) with lazy SliverTactileReorderList
+                if (hasAutoplayItems)
+                  SliverTactileReorderList(
+                    itemCount: q.items.length - primaryCount,
+                    accentColor: palette.accent,
+                    onReorder: (oldLocal, newLocal) =>
+                        widget.appState.queue.reorder(
+                          primaryCount + oldLocal,
+                          primaryCount + newLocal,
+                        ),
+                    itemBuilder: (context, localIdx) {
+                      final i = primaryCount + localIdx;
+                      final queueItem = q.items[i];
+                      final rowKey = orderedKeys[i];
+                      return RemoveGesture(
+                        key: ValueKey<Object>((
+                          'np_auto',
+                          ObjectKey(queueItem),
+                        )),
+                        enabled: !_queueSelection.isActive,
+                        deleteLabel: strings.actionSwipeRemove,
+                        onDelete: () async {
+                          final items = widget.appState.queue.snapshot.items;
+                          if (i >= items.length ||
+                              !identical(items[i], queueItem)) {
+                            return;
+                          }
+                          final removal = widget.appState.queue.removeAt(i);
+                          AppToastHost.show(
+                            context,
+                            duration:
+                                widget.appState.settings.queueNoticeDuration,
+                            message: strings.toastQueueRemoved(
+                              queueItem.track.title,
+                            ),
+                            actionLabel: strings.actionUndo,
+                            onAction: () =>
+                                widget.appState.queue.insertAt(i, queueItem),
+                            stripeColor: palette.accent,
+                            icon: SonaIcons.trash,
+                          );
+                          await removal;
+                        },
+                        child: _UpNextTrackRow(
+                          reorderIndex: _queueSelection.isActive
+                              ? null
+                              : localIdx,
+                          track: queueItem.track,
+                          isCurrent: i == q.currentIndex,
+                          isPlaying:
+                              i == q.currentIndex &&
+                              pb.phase == PlaybackPhase.playing,
+                          accentColor: palette.lightAccent,
+                          selected: _queueSelection.isSelected(rowKey),
+                          selectionMode: _queueSelection.isActive,
+                          strings: strings,
+                          onTap: () {
+                            if (_queueSelection.handleRowTap(
+                              key: rowKey,
+                              index: i,
+                              orderedKeys: orderedKeys,
+                            )) {
+                              return;
+                            }
+                            widget.appState.queue.jumpTo(i);
+                          },
+                          onMoreTap: (pos) => showTrackContextMenu(
                             context: context,
+                            globalPosition: pos,
                             appState: widget.appState,
                             strings: strings,
-                            track: currentTrack,
+                            track: queueItem.track,
+                            queueIndex: i,
+                            onCloseQueue: widget.onClose,
+                            onSelect: () => _queueSelection.selectFromMenu(
+                              key: rowKey,
+                              index: i,
+                            ),
                           ),
+                        ),
+                      );
+                    },
+                  )
+                else if (!q.loadingChip &&
+                    !q.autoExtending &&
+                    q.items.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 10,
+                      ),
+                      child: Text(
+                        strings.queueEmpty,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ),
                   ),
-                ],
-              ),
-            ),
-          ),
 
-          // Primary / Explicit Queue tracks (0..primaryCount-1) with lazy SliverTactileReorderList
-          if (q.items.isEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 6,
-                  vertical: 20,
-                ),
-                child: Text(
-                  strings.queueEmptyHint,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    color: AppColors.textMuted,
+                if (q.hasMore && !q.loadingChip)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+                      child: OutlinedButton.icon(
+                        onPressed: q.autoExtending
+                            ? null
+                            : widget.appState.queue.loadMoreRadio,
+                        icon: q.autoExtending
+                            ? const BeatIndicator.compact(size: 14)
+                            : const Icon(SonaIcons.sparkle, size: 15),
+                        label: Text(strings.loadMoreRadio),
+                      ),
+                    ),
+                  ),
+              ] else
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: _AutoplayOffHintCard(strings: strings),
                   ),
                 ),
+
+              SliverToBoxAdapter(
+                child: SizedBox(height: _queueSelection.isActive ? 88 : 24),
               ),
-            )
-          else if (primaryCount > 0)
-            SliverTactileReorderList(
-              itemCount: primaryCount,
-              accentColor: palette.accent,
-              onReorder: (oldIndex, newIndex) =>
-                  widget.appState.queue.reorder(oldIndex, newIndex),
-              itemBuilder: (context, i) {
-                final queueItem = q.items[i];
-                return RemoveGesture(
-                  key: ValueKey<Object>(('np_primary', ObjectKey(queueItem))),
-                  deleteLabel: strings.actionSwipeRemove,
-                  onDelete: () async {
-                    final items = widget.appState.queue.snapshot.items;
-                    if (i >= items.length || !identical(items[i], queueItem)) {
-                      return;
-                    }
-                    final removal = widget.appState.queue.removeAt(i);
+            ],
+          ),
+        ),
+        Positioned.fill(
+          child: MultiSelectActionBar(
+            count: selectedTracks.length,
+            strings: strings,
+            accentColor: palette.lightAccent,
+            reducedMotion: widget.appState.settings.reduceVisualMotion,
+            onAddToPlaylist: () => unawaited(() async {
+              final ok = await showAddTracksToPlaylistPicker(
+                context: context,
+                appState: widget.appState,
+                strings: strings,
+                tracks: selectedTracks,
+              );
+              if (ok && mounted) {
+                _queueSelection.clear();
+              }
+            }()),
+            onAddToQueue: () => unawaited(() async {
+              await widget.appState.queue.addTracksToQueue(
+                selectedTracks,
+                origin: QueueOrigin.home,
+              );
+              if (!context.mounted) return;
+              AppToastHost.show(
+                context,
+                message: strings.toastAddedTracksToQueue(selectedTracks.length),
+              );
+              _queueSelection.clear();
+            }()),
+            onRemoveFromList: selectedQueueIndices.isNotEmpty
+                ? () => unawaited(() async {
+                    final removed = await widget.appState.queue.removeIndices(
+                      selectedQueueIndices,
+                    );
+                    _queueSelection.clear();
+                    if (!context.mounted || removed.isEmpty) return;
                     AppToastHost.show(
                       context,
                       duration: widget.appState.settings.queueNoticeDuration,
-                      message: strings.toastQueueRemoved(queueItem.track.title),
+                      message: strings.toastRemovedTracksFromQueue(
+                        removed.length,
+                      ),
                       actionLabel: strings.actionUndo,
-                      onAction: () =>
-                          widget.appState.queue.insertAt(i, queueItem),
+                      onAction: () => widget.appState.queue.insertMany(removed),
                       stripeColor: palette.accent,
                       icon: SonaIcons.trash,
                     );
-                    await removal;
-                  },
-                  child: _UpNextTrackRow(
-                    key: i == q.currentIndex
-                        ? const ValueKey('ytm-np-current-track')
-                        : null,
-                    reorderIndex: i,
-                    track: queueItem.track,
-                    isCurrent: i == q.currentIndex,
-                    isPlaying:
-                        i == q.currentIndex &&
-                        pb.phase == PlaybackPhase.playing,
-                    strings: strings,
-                    onTap: () => widget.appState.queue.jumpTo(i),
-                    onMoreTap: (pos) => showTrackContextMenu(
-                      context: context,
-                      globalPosition: pos,
-                      appState: widget.appState,
-                      strings: strings,
-                      track: queueItem.track,
-                      queueIndex: i,
-                      onCloseQueue: widget.onClose,
-                    ),
-                  ),
-                );
-              },
-            ),
-
-          // Autoplay toggle relocated below the active/primary track section
-          SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(height: 14),
-                const Divider(height: 1, color: Color(0xFF22222A)),
-                const SizedBox(height: 12),
-                _NowPlayingAutoplayRow(
-                  key: const ValueKey('ytm-np-autoplay-row'),
-                  switchKey: const ValueKey('ytm-np-autoplay-switch'),
-                  strings: strings,
-                  value: q.autoplayEnabled,
-                  onChanged: (v) => widget.appState.queue.setAutoplayEnabled(v),
-                ),
-                if (q.autoplayEnabled) ...[
-                  const SizedBox(height: 10),
-                  // Mood Filter Chips (All, Deep cuts, Popular, Familiar songs, Discover...)
-                  _buildMoodChipsBar(q, strings),
-                  if (q.loadingChip || q.autoExtending)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
-                      child: LinearProgressIndicator(
-                        minHeight: 2,
-                        color: palette.accent,
-                        backgroundColor: Colors.white.withValues(alpha: 0.08),
-                      ),
-                    )
-                  else
-                    const SizedBox(height: 8),
-                ],
-              ],
-            ),
+                  }())
+                : null,
+            onCancel: _queueSelection.clear,
           ),
-
-          // Autoplay Section
-          if (q.autoplayEnabled) ...[
-            // Autoplay tracks (primaryCount..items.length-1) with lazy SliverTactileReorderList
-            if (hasAutoplayItems)
-              SliverTactileReorderList(
-                itemCount: q.items.length - primaryCount,
-                accentColor: palette.accent,
-                onReorder: (oldLocal, newLocal) => widget.appState.queue
-                    .reorder(primaryCount + oldLocal, primaryCount + newLocal),
-                itemBuilder: (context, localIdx) {
-                  final i = primaryCount + localIdx;
-                  final queueItem = q.items[i];
-                  return RemoveGesture(
-                    key: ValueKey<Object>(('np_auto', ObjectKey(queueItem))),
-                    deleteLabel: strings.actionSwipeRemove,
-                    onDelete: () async {
-                      final items = widget.appState.queue.snapshot.items;
-                      if (i >= items.length ||
-                          !identical(items[i], queueItem)) {
-                        return;
-                      }
-                      final removal = widget.appState.queue.removeAt(i);
-                      AppToastHost.show(
-                        context,
-                        duration: widget.appState.settings.queueNoticeDuration,
-                        message: strings.toastQueueRemoved(
-                          queueItem.track.title,
-                        ),
-                        actionLabel: strings.actionUndo,
-                        onAction: () =>
-                            widget.appState.queue.insertAt(i, queueItem),
-                        stripeColor: palette.accent,
-                        icon: SonaIcons.trash,
-                      );
-                      await removal;
-                    },
-                    child: _UpNextTrackRow(
-                      reorderIndex: localIdx,
-                      track: queueItem.track,
-                      isCurrent: i == q.currentIndex,
-                      isPlaying:
-                          i == q.currentIndex &&
-                          pb.phase == PlaybackPhase.playing,
-                      strings: strings,
-                      onTap: () => widget.appState.queue.jumpTo(i),
-                      onMoreTap: (pos) => showTrackContextMenu(
-                        context: context,
-                        globalPosition: pos,
-                        appState: widget.appState,
-                        strings: strings,
-                        track: queueItem.track,
-                        queueIndex: i,
-                        onCloseQueue: widget.onClose,
-                      ),
-                    ),
-                  );
-                },
-              )
-            else if (!q.loadingChip && !q.autoExtending && q.items.isNotEmpty)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 10,
-                  ),
-                  child: Text(
-                    strings.queueEmpty,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: AppColors.textMuted,
-                    ),
-                  ),
-                ),
-              ),
-
-            if (q.hasMore && !q.loadingChip)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
-                  child: OutlinedButton.icon(
-                    onPressed: q.autoExtending
-                        ? null
-                        : widget.appState.queue.loadMoreRadio,
-                    icon: q.autoExtending
-                        ? const BeatIndicator.compact(size: 14)
-                        : const Icon(SonaIcons.sparkle, size: 15),
-                    label: Text(strings.loadMoreRadio),
-                  ),
-                ),
-              ),
-          ] else
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: _AutoplayOffHintCard(strings: strings),
-              ),
-            ),
-
-          const SliverToBoxAdapter(child: SizedBox(height: 24)),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -2002,6 +2139,9 @@ final class _UpNextTrackRow extends StatefulWidget {
     required this.strings,
     required this.onTap,
     required this.onMoreTap,
+    this.accentColor = AppColors.defaultAccent,
+    this.selected = false,
+    this.selectionMode = false,
   });
 
   final int? reorderIndex;
@@ -2011,6 +2151,9 @@ final class _UpNextTrackRow extends StatefulWidget {
   final AppStrings strings;
   final VoidCallback onTap;
   final void Function(Offset globalPos) onMoreTap;
+  final Color accentColor;
+  final bool selected;
+  final bool selectionMode;
 
   @override
   State<_UpNextTrackRow> createState() => _UpNextTrackRowState();
@@ -2037,12 +2180,17 @@ final class _UpNextTrackRowState extends State<_UpNextTrackRow> {
           duration: const Duration(milliseconds: 120),
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
           decoration: BoxDecoration(
-            color: widget.isCurrent
+            color: widget.selected
+                ? widget.accentColor.withValues(alpha: 0.16)
+                : widget.isCurrent
                 ? Colors.white.withValues(alpha: 0.10)
                 : (_hovered
                       ? Colors.white.withValues(alpha: 0.06)
                       : Colors.transparent),
             borderRadius: BorderRadius.circular(6),
+            border: widget.selected
+                ? Border.all(color: widget.accentColor.withValues(alpha: 0.38))
+                : null,
           ),
           child: Row(
             children: [
@@ -2053,7 +2201,20 @@ final class _UpNextTrackRowState extends State<_UpNextTrackRow> {
                   fit: StackFit.expand,
                   children: [
                     TrackArtwork(url: thumbUrl, size: 44, borderRadius: 4),
-                    if (widget.isCurrent || _hovered)
+                    if (widget.selected)
+                      Container(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.56),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Icon(
+                          SonaIcons.checkCircleFill,
+                          size: 20,
+                          color: widget.accentColor,
+                        ),
+                      )
+                    else if (!widget.selectionMode &&
+                        (widget.isCurrent || _hovered))
                       Container(
                         decoration: BoxDecoration(
                           color: Colors.black.withValues(alpha: 0.52),

@@ -158,6 +158,7 @@ final class LibraryState extends ChangeNotifier {
   }
 
   Set<String> get likedVideoIds => Set<String>.unmodifiable(_likedVideoIds);
+  List<Track> get likedTracks => List<Track>.unmodifiable(_likedTracksCache);
   Set<String> get dislikedVideoIds =>
       Set<String>.unmodifiable(_dislikedVideoIds);
   bool get hydratingLikes => _hydratingLikes;

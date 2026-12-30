@@ -17,19 +17,24 @@ final class HomeState extends ChangeNotifier {
     required this._homeAdapter,
     required this._queueState,
     this._settingsStore,
+    this._onRowsDiscovered,
   });
 
   static const String _cachedHomeFeedKey = 'cachedHomeFeed';
   static const int _maxCachedRows = 5;
   static const int _maxCachedItemsPerRow = 12;
+  static const int _maxAutoContinuationPages = 6;
 
   final HomeAdapter _homeAdapter;
   final QueueState _queueState;
   final SettingsStore? _settingsStore;
+  final void Function(List<FeedRow> rows)? _onRowsDiscovered;
 
   HomeSnapshot _snapshot = HomeSnapshot.initial;
+  HomeFeed? _unfilteredFeed;
   CommandResult? _lastResult;
   int _generation = 0;
+  int _moodGeneration = 0;
   String? _cacheAccountId;
   bool _isShowingCachedFeed = false;
   bool _disposed = false;
@@ -45,6 +50,8 @@ final class HomeState extends ChangeNotifier {
 
   void clearAccountFeed() {
     _generation++;
+    _moodGeneration++;
+    _unfilteredFeed = null;
     _snapshot = HomeSnapshot.initial;
     _lastResult = null;
     _isShowingCachedFeed = false;
@@ -77,7 +84,12 @@ final class HomeState extends ChangeNotifier {
       if (raw is! Map) return false;
       final restored = _decodeCachedFeed(raw);
       if (restored == null || restored.rows.isEmpty) return false;
-      _snapshot = HomeSnapshot(loading: false, feed: restored);
+      _unfilteredFeed = restored;
+      _snapshot = HomeSnapshot(
+        loading: false,
+        feed: restored,
+        moodChips: restored.moodChips,
+      );
       _isShowingCachedFeed = true;
       notifyListeners();
       return true;
@@ -102,17 +114,21 @@ final class HomeState extends ChangeNotifier {
   }
 
   HomeSnapshot get snapshot => _snapshot;
+  HomeFeed? get unfilteredFeed => _unfilteredFeed ?? _snapshot.feed;
   String get phaseLabel =>
       'Phase 1-2 (InnerTube WEB_REMIX home feed & playback)';
   CommandResult? get lastResult => _lastResult;
 
   Future<CommandResult> refresh({bool silent = false}) async {
     final generation = ++_generation;
+    _moodGeneration++;
     final hadFeed = _snapshot.feed != null;
     if (!silent || !hadFeed) {
       _snapshot = _snapshot.copyWith(
         loading: true,
         loadingMore: false,
+        loadingMoodChip: false,
+        clearActiveMoodChip: true,
         clearError: true,
       );
       notifyListeners();
@@ -123,12 +139,21 @@ final class HomeState extends ChangeNotifier {
       if (_disposed || generation != _generation) {
         return const CommandSuccess<void>();
       }
-      _snapshot = HomeSnapshot(loading: false, feed: feed);
+      _unfilteredFeed = feed;
+      _snapshot = HomeSnapshot(
+        loading: false,
+        feed: feed,
+        moodChips: feed.moodChips,
+      );
       _isShowingCachedFeed = false;
       final result = CommandSuccess<int>(feed.rows.length);
       _lastResult = result;
       notifyListeners();
+      _onRowsDiscovered?.call(feed.rows);
       await _persistCachedFeed(feed);
+      if (feed.continuation != null && feed.continuation!.isNotEmpty) {
+        unawaited(_autoFetchContinuations(generation, feed));
+      }
       return result;
     } catch (e) {
       if (_disposed || generation != _generation) {
@@ -143,6 +168,148 @@ final class HomeState extends ChangeNotifier {
       _lastResult = result;
       return result;
     }
+  }
+
+  /// Automatically fetches remaining YouTube Music Home continuation pages in
+  /// the background so every shelf in the user's feed is discovered and cached.
+  Future<void> _autoFetchContinuations(int generation, HomeFeed initial) async {
+    var currentFeed = initial;
+    final seenTokens = <String>{};
+    for (var page = 0; page < _maxAutoContinuationPages; page++) {
+      if (_disposed ||
+          generation != _generation ||
+          _snapshot.activeMoodChipParams != null) {
+        return;
+      }
+      final token = currentFeed.continuation?.trim() ?? '';
+      if (token.isEmpty || !seenTokens.add(token)) return;
+      try {
+        final nextPage = await _homeAdapter.fetchContinuation(token);
+        if (_disposed ||
+            generation != _generation ||
+            _snapshot.activeMoodChipParams != null) {
+          return;
+        }
+        if (nextPage.rows.isEmpty) {
+          currentFeed = HomeFeed(
+            rows: currentFeed.rows,
+            continuation: null,
+            moodChips: currentFeed.moodChips,
+          );
+          _unfilteredFeed = currentFeed;
+          _snapshot = _snapshot.copyWith(feed: currentFeed);
+          notifyListeners();
+          return;
+        }
+        currentFeed = HomeFeed(
+          rows: List<FeedRow>.unmodifiable([
+            ...currentFeed.rows,
+            ...nextPage.rows,
+          ]),
+          continuation: nextPage.continuation,
+          moodChips: currentFeed.moodChips.isNotEmpty
+              ? currentFeed.moodChips
+              : nextPage.moodChips,
+        );
+        _unfilteredFeed = currentFeed;
+        _snapshot = _snapshot.copyWith(
+          feed: currentFeed,
+          moodChips: currentFeed.moodChips,
+        );
+        notifyListeners();
+        _onRowsDiscovered?.call(currentFeed.rows);
+      } catch (_) {
+        // Keep all already-loaded shelves intact if a continuation request fails.
+        return;
+      }
+    }
+  }
+
+  /// Toggles a YouTube Music Home mood/genre filter chip. Clicking the active
+  /// chip again clears the filter and restores the normal unfiltered feed.
+  Future<CommandResult> selectMoodChip(HomeMoodChip chip) async {
+    if (_disposed) return const CommandSuccess<void>();
+    if (_snapshot.activeMoodChipParams == chip.params) {
+      return clearMoodFilter();
+    }
+
+    final moodGen = ++_moodGeneration;
+    final currentChips = _snapshot.moodChips.isNotEmpty
+        ? _snapshot.moodChips
+        : (_unfilteredFeed?.moodChips ?? const <HomeMoodChip>[]);
+    final updatedChips = [
+      for (final c in currentChips)
+        c.copyWith(isSelected: c.params == chip.params),
+    ];
+
+    _snapshot = _snapshot.copyWith(
+      loadingMoodChip: true,
+      activeMoodChipParams: chip.params,
+      moodChips: List<HomeMoodChip>.unmodifiable(updatedChips),
+      clearError: true,
+    );
+    notifyListeners();
+
+    try {
+      final filtered = await _homeAdapter.fetchHome(params: chip.params);
+      if (_disposed || moodGen != _moodGeneration) {
+        return const CommandSuccess<void>();
+      }
+      final nextChips = filtered.moodChips.isNotEmpty
+          ? [
+              for (final c in filtered.moodChips)
+                c.copyWith(isSelected: c.params == chip.params || c.isSelected),
+            ]
+          : updatedChips;
+      _snapshot = HomeSnapshot(
+        loading: false,
+        loadingMore: false,
+        loadingMoodChip: false,
+        feed: filtered,
+        moodChips: List<HomeMoodChip>.unmodifiable(nextChips),
+        activeMoodChipParams: chip.params,
+      );
+      final result = CommandSuccess<int>(filtered.rows.length);
+      _lastResult = result;
+      notifyListeners();
+      return result;
+    } catch (e) {
+      if (_disposed || moodGen != _moodGeneration) {
+        return const CommandSuccess<void>();
+      }
+      final failure = mapInnerTubeException(e);
+      _snapshot = _snapshot.copyWith(loadingMoodChip: false, error: failure);
+      final result = CommandFailure(failure);
+      _lastResult = result;
+      notifyListeners();
+      return result;
+    }
+  }
+
+  /// Clears any active mood/genre chip filter and restores the normal Home feed.
+  Future<CommandResult> clearMoodFilter() async {
+    if (_disposed) return const CommandSuccess<void>();
+    if (_snapshot.activeMoodChipParams == null && !_snapshot.loadingMoodChip) {
+      return const CommandSuccess<void>();
+    }
+    _moodGeneration++;
+    final restored = _unfilteredFeed;
+    final clearedChips = [
+      for (final c in (restored?.moodChips ?? _snapshot.moodChips))
+        c.copyWith(isSelected: false),
+    ];
+    if (restored != null) {
+      _snapshot = HomeSnapshot(
+        loading: false,
+        loadingMore: false,
+        loadingMoodChip: false,
+        feed: restored,
+        moodChips: List<HomeMoodChip>.unmodifiable(clearedChips),
+      );
+      notifyListeners();
+      return CommandSuccess<int>(restored.rows.length);
+    }
+    return refresh();
   }
 
   Future<void> _persistCachedFeed(HomeFeed feed) {
@@ -271,7 +438,15 @@ final class HomeState extends ChangeNotifier {
         rows.add({'t': row.title, 'i': items});
       }
     }
-    return {'v': 1, 'r': rows};
+    final chips = [
+      for (final c in feed.moodChips)
+        {
+          'l': c.label,
+          'p': c.params,
+          if (c.deselectParams != null) 'd': c.deselectParams,
+        },
+    ];
+    return {'v': 1, 'r': rows, if (chips.isNotEmpty) 'c': chips};
   }
 
   static HomeFeed? _decodeCachedFeed(Map raw) {
@@ -389,7 +564,26 @@ final class HomeState extends ChangeNotifier {
       }
     }
     if (rows.isEmpty) return null;
-    return HomeFeed(rows: List<FeedRow>.unmodifiable(rows));
+    final chips = <HomeMoodChip>[];
+    if (raw['c'] case final List rawChips) {
+      for (final entry in rawChips) {
+        if (entry is! Map) continue;
+        final label = entry['l']?.toString().trim() ?? '';
+        final params = entry['p']?.toString().trim() ?? '';
+        if (label.isEmpty || params.isEmpty) continue;
+        chips.add(
+          HomeMoodChip(
+            label: label,
+            params: params,
+            deselectParams: entry['d']?.toString().trim(),
+          ),
+        );
+      }
+    }
+    return HomeFeed(
+      rows: List<FeedRow>.unmodifiable(rows),
+      moodChips: List<HomeMoodChip>.unmodifiable(chips),
+    );
   }
 
   Future<CommandResult> loadMore() async {
@@ -425,8 +619,13 @@ final class HomeState extends ChangeNotifier {
           ...nextPage.rows,
         ]),
         continuation: nextPage.continuation,
+        moodChips: currentFeed.moodChips,
       );
-      _snapshot = HomeSnapshot(
+      if (_snapshot.activeMoodChipParams == null) {
+        _unfilteredFeed = mergedFeed;
+        _onRowsDiscovered?.call(mergedFeed.rows);
+      }
+      _snapshot = _snapshot.copyWith(
         loading: false,
         loadingMore: false,
         feed: mergedFeed,

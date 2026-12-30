@@ -36,7 +36,7 @@ final class PlayerAdapter {
   static const double minWidescreenAspectRatio = 1.22;
   static const Duration playerResolveTimeout = Duration(seconds: 8);
   static const Duration videoProbeTimeout = Duration(seconds: 4);
-  static const Duration hlsManifestProbeTimeout = Duration(seconds: 8);
+  static const Duration hlsManifestProbeTimeout = Duration(seconds: 5);
   static const Duration _videoCacheTtl = Duration(minutes: 25);
   static final RegExp _safeGoogleVideoHostRegex = RegExp(
     r'^[a-z0-9.-]+\.googlevideo\.com$',
@@ -144,6 +144,9 @@ final class PlayerAdapter {
   int _preferredClientSessionRevision = -1;
   final Map<String, DateTime> _deprioritizedClients = <String, DateTime>{};
   static const Duration _clientDeprioritizeTtl = Duration(minutes: 5);
+  final Map<String, DateTime> _hlsPreferredClients = <String, DateTime>{};
+  int _hlsPreferredSessionRevision = -1;
+  static const Duration _hlsPreferTtl = Duration(minutes: 30);
 
   /// Moves [clientName] to the back of the fallback chain temporarily when its
   /// resolved stream fails to open or stalls during playback, clearing it from
@@ -154,7 +157,27 @@ final class PlayerAdapter {
     if (_preferredClientName == clean) {
       _preferredClientName = null;
     }
+    _hlsPreferredClients.remove(clean);
     _deprioritizedClients[clean] = _now().toUtc().add(_clientDeprioritizeTtl);
+  }
+
+  bool _isHlsPreferred(String clientName, int session, DateTime nowUtc) {
+    if (_hlsPreferredSessionRevision != session) return false;
+    final until = _hlsPreferredClients[clientName];
+    if (until == null) return false;
+    if (!nowUtc.isBefore(until)) {
+      _hlsPreferredClients.remove(clientName);
+      return false;
+    }
+    return true;
+  }
+
+  void _markHlsPreferred(String clientName, int session) {
+    if (_hlsPreferredSessionRevision != session) {
+      _hlsPreferredClients.clear();
+      _hlsPreferredSessionRevision = session;
+    }
+    _hlsPreferredClients[clientName] = _now().toUtc().add(_hlsPreferTtl);
   }
 
   bool _isClientDeprioritized(String clientName, DateTime nowUtc) {
@@ -526,16 +549,31 @@ final class PlayerAdapter {
       }
 
       final streamHeaders = candidate.toStreamHttpHeaders();
+      final hlsFormat = extraHlsManifestUrl != null
+          ? _buildHlsAudioFormat(extraHlsManifestUrl)
+          : parsed.audioFormats.where(isHlsFormat).firstOrNull;
+      final directFormats = parsed.audioFormats
+          .where((f) => !isHlsFormat(f))
+          .take(_maxFormatsProbedPerIdentity)
+          .toList(growable: false);
+      final hlsPreferred =
+          hlsFormat != null &&
+          _isHlsPreferred(candidate.clientName, session, nowUtcForChain);
       final formatsToProbe = <AudioFormat>[
-        ...parsed.audioFormats.take(_maxFormatsProbedPerIdentity),
+        if (hlsPreferred) hlsFormat,
+        ...directFormats,
+        if (!hlsPreferred && hlsFormat != null) hlsFormat,
       ];
-      if (extraHlsManifestUrl != null &&
-          !formatsToProbe.any(isHlsFormat) &&
-          !parsed.audioFormats.any(isHlsFormat)) {
-        formatsToProbe.add(_buildHlsAudioFormat(extraHlsManifestUrl));
-      }
+      final hasHlsFallback = hlsFormat != null;
+      var sawDirect403 = false;
 
       for (final fmt in formatsToProbe) {
+        if (!isHlsFormat(fmt) && sawDirect403 && hasHlsFallback) {
+          // Direct adaptive audio returned HTTP 403 on this client/IP; skip
+          // remaining lower-bitrate adaptive itags (250/249) and jump straight
+          // to hlsManifestUrl instead of burning 4+ sequential 403 round-trips.
+          continue;
+        }
         final uri = Uri.tryParse(fmt.url);
         if (uri == null) continue;
 
@@ -574,21 +612,11 @@ final class PlayerAdapter {
               hlsStatus = 200;
               final audioSubUrl = selectBestHlsAudioVariant(masterText);
               if (audioSubUrl != null && audioSubUrl != fmt.url) {
-                final subUri = Uri.tryParse(audioSubUrl);
-                if (subUri != null) {
-                  final subStatus = await _client.probeStreamUrl(
-                    subUri,
-                    headers: streamHeaders,
-                    rangeHeader: null,
-                  );
-                  if (subStatus == 200 || subStatus == 206) {
-                    resolvedHlsUrl = audioSubUrl;
-                    hlsStatus = subStatus;
-                    pickedAudioSubPlaylist = true;
-                  }
-                }
+                resolvedHlsUrl = audioSubUrl;
+                pickedAudioSubPlaylist = true;
+              } else {
+                resolvedHlsUrl = fmt.url;
               }
-              resolvedHlsUrl ??= fmt.url;
             } else {
               hlsStatus = await _client.probeStreamUrl(
                 uri,
@@ -603,6 +631,9 @@ final class PlayerAdapter {
                 (hlsStatus == 200 || hlsStatus == 206)) {
               _preferredClientName = candidate.clientName;
               _preferredClientSessionRevision = session;
+              if (sawDirect403) {
+                _markHlsPreferred(candidate.clientName, session);
+              }
               logs.add(
                 '[probe] ${candidate.clientName} hlsManifestUrl ($hlsMimeType) '
                 '${pickedAudioSubPlaylist ? 'audio-only sub-playlist ' : ''}GET -> HTTP $hlsStatus (OK)',
@@ -627,6 +658,39 @@ final class PlayerAdapter {
                 verifiedVideoHeaders = cachedVideo.url != null
                     ? cachedVideo.headers
                     : const {};
+              } else if (masterText != null &&
+                  !deferVideoToHlsClient &&
+                  candidateVideoStreams.any((c) => c.isHls)) {
+                // Zero-cost video extraction: reuse the already-downloaded HLS
+                // master manifest instead of fetching it a second time.
+                final videoSelection = selectBestHlsVideoVariant(
+                  masterText,
+                  allowSquare: false,
+                );
+                if (videoSelection.onlySquareArt) {
+                  _videoStreamCache[videoId] = (
+                    url: null,
+                    headers: const {},
+                    expiresAt: nowUtc.add(const Duration(minutes: 5)),
+                  );
+                } else if (videoSelection.variantUrl != null) {
+                  verifiedVideoUrl = videoSelection.variantUrl;
+                  verifiedVideoHeaders = streamHeaders;
+                  _videoStreamCache[videoId] = (
+                    url: verifiedVideoUrl,
+                    headers: streamHeaders,
+                    expiresAt: nowUtc.add(_videoCacheTtl),
+                  );
+                } else if (candidateVideoStreams.isNotEmpty) {
+                  videoProbePending = true;
+                  _scheduleBackgroundVideoProbe(
+                    videoId,
+                    candidateVideoStreams,
+                    headers: streamHeaders,
+                    skipDirectWhenHlsPresent: preferHls,
+                    verifyUnboundedRange: candidate.clientName != 'VISIONOS',
+                  );
+                }
               } else if (candidateVideoStreams.isNotEmpty) {
                 videoProbePending = true;
                 if (!deferVideoToHlsClient) {
@@ -757,6 +821,9 @@ final class PlayerAdapter {
               if (midProbeFuture != null) {
                 final midStatus = await midProbeFuture;
                 if (midStatus != 200 && midStatus != 206) {
+                  if (midStatus == 403) {
+                    sawDirect403 = true;
+                  }
                   if (directVideoProbeFuture != null) {
                     unawaited(directVideoProbeFuture.catchError((_) => null));
                   }
@@ -779,6 +846,7 @@ final class PlayerAdapter {
 
               _preferredClientName = candidate.clientName;
               _preferredClientSessionRevision = session;
+              _hlsPreferredClients.remove(candidate.clientName);
 
               final winningFmt = target.isFallback
                   ? fmt.copyWith(url: targetUri.toString())
@@ -845,6 +913,9 @@ final class PlayerAdapter {
               unawaited(directVideoProbeFuture.catchError((_) => null));
             }
 
+            if (status == 403) {
+              sawDirect403 = true;
+            }
             final detail = 'HTTP $status';
             logs.add(
               '[probe] ${candidate.clientName} itag=${fmt.itag} (${fmt.codec})$hostTag -> $detail',
@@ -925,7 +996,28 @@ final class PlayerAdapter {
       }
     }
 
-    final candidates = _client.config.playerIdentities;
+    final session = _client.sessionRevision;
+    final configured = _client.config.playerIdentities;
+    final preferredName =
+        _preferredClientSessionRevision == session &&
+            _preferredClientName != null &&
+            !_isClientDeprioritized(_preferredClientName!, nowUtc)
+        ? _preferredClientName
+        : null;
+    final prioritized =
+        preferredName != null &&
+            configured.any((c) => c.clientName == preferredName)
+        ? [
+            ...configured.where((c) => c.clientName == preferredName),
+            ...configured.where((c) => c.clientName != preferredName),
+          ]
+        : configured;
+    final candidates = [
+      ...prioritized.where(
+        (c) => !_isClientDeprioritized(c.clientName, nowUtc),
+      ),
+      ...prioritized.where((c) => _isClientDeprioritized(c.clientName, nowUtc)),
+    ];
     final shouldProbe = _client.config.verifyStreamReachability;
 
     for (final candidate in candidates) {

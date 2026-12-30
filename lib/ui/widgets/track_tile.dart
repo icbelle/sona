@@ -33,6 +33,8 @@ final class TrackTile extends StatefulWidget {
     required this.onTap,
     this.isCurrent = false,
     this.isPlaying = false,
+    this.selected = false,
+    this.selectionMode = false,
     this.downloadStatus,
     this.onDownloadTap,
     this.rating = TrackRating.none,
@@ -52,6 +54,8 @@ final class TrackTile extends StatefulWidget {
   final VoidCallback onTap;
   final bool isCurrent;
   final bool isPlaying;
+  final bool selected;
+  final bool selectionMode;
   final DownloadStatus? downloadStatus;
   final VoidCallback? onDownloadTap;
   final TrackRating rating;
@@ -74,17 +78,22 @@ final class _TrackTileState extends State<TrackTile> {
 
   @override
   Widget build(BuildContext context) {
-    final bgColor = widget.isCurrent
+    final bgColor = widget.selected
+        ? widget.accentColor.withValues(alpha: 0.16)
+        : widget.isCurrent
         ? widget.accentColor.withValues(alpha: 0.12)
         : (_hovered ? AppColors.cardHover : Colors.transparent);
 
     final hasYtHoverActions =
+        !widget.selectionMode &&
         widget.strings != null &&
         widget.onLike != null &&
         widget.onDislike != null &&
         widget.onMoreTap != null;
     final showHoverActions =
-        _hovered && (hasYtHoverActions || widget.hoverTrailing != null);
+        _hovered &&
+        (hasYtHoverActions ||
+            (!widget.selectionMode && widget.hoverTrailing != null));
 
     final subtitleParts = <String>[
       if (widget.track.artistLabel.isNotEmpty)
@@ -103,7 +112,12 @@ final class _TrackTileState extends State<TrackTile> {
       onExit: (_) => setState(() => _hovered = false),
       child: Material(
         color: bgColor,
-        borderRadius: BorderRadius.circular(8),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(8),
+          side: widget.selected
+              ? BorderSide(color: widget.accentColor.withValues(alpha: 0.38))
+              : BorderSide.none,
+        ),
         child: TrackRowInk(
           onSecondaryTapDown: (d) => widget.onMoreTap?.call(d.globalPosition),
           onTap: widget.onTap,
@@ -115,7 +129,15 @@ final class _TrackTileState extends State<TrackTile> {
                 if (widget.indexLabel != null) ...[
                   SizedBox(
                     width: 24,
-                    child: widget.isCurrent
+                    child: widget.selected
+                        ? Center(
+                            child: Icon(
+                              SonaIcons.checkCircleFill,
+                              size: 15,
+                              color: widget.accentColor,
+                            ),
+                          )
+                        : widget.isCurrent
                         ? Center(
                             child: PlayingBarsIndicator(
                               color: widget.accentColor,
@@ -151,7 +173,21 @@ final class _TrackTileState extends State<TrackTile> {
                         size: widget.artworkSize,
                         borderRadius: 6,
                       ),
-                      if (_hovered || widget.isCurrent)
+                      if (widget.selected && widget.indexLabel == null)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            color: Colors.black.withValues(alpha: 0.56),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              SonaIcons.checkCircleFill,
+                              size: widget.artworkSize * 0.48,
+                              color: widget.accentColor,
+                            ),
+                          ),
+                        )
+                      else if (!widget.selectionMode &&
+                          (_hovered || widget.isCurrent))
                         ClipRRect(
                           borderRadius: BorderRadius.circular(6),
                           child: Container(

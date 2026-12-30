@@ -76,6 +76,7 @@ import 'package:ytmusic_client/state/queue_state.dart';
 import 'package:ytmusic_client/state/scrobble_state.dart';
 import 'package:ytmusic_client/state/search_state.dart';
 import 'package:ytmusic_client/state/settings_state.dart';
+import 'package:ytmusic_client/state/sleep_timer_state.dart';
 import 'package:ytmusic_client/state/sync_state.dart';
 
 final class _LateBoundSettingsStore implements SettingsStore {
@@ -336,6 +337,7 @@ final class AppState {
             );
           },
       onQueueMutated: playback.clearPreloadedNext,
+      onActiveTrackMetadataEnriched: playback.enrichActiveTrackMetadata,
       getCurrentPosition: () => playback.snapshot.position,
       onSeekToStart: () async {
         final res = await playback.seek(Duration.zero);
@@ -358,10 +360,34 @@ final class AppState {
       peekUpcomingTracks: queue.peekUpcomingTracksForWarm,
     );
 
+    final sleepTimer = SleepTimerState(
+      now: clock,
+      isPlaying: () => playback.snapshot.phase == PlaybackPhase.playing,
+      onApplyFadeFactor: playback.applySleepFadeFactor,
+      onRestoreFadeVolume: playback.restoreSleepFadeVolume,
+      onCountdownExpired: playback.pauseImmediateForSleepTimer,
+      onEndOfTrackModeChanged: (enabled) async {
+        if (enabled) {
+          await playback.clearPreloadedNext();
+        } else {
+          playback.refreshPreloadIfNeeded();
+        }
+      },
+    );
+    playback.attachSleepTimerHooks(
+      shouldStopAfterCurrentTrack: () => sleepTimer.isEndOfTrack,
+      onEndOfTrackIntercept: sleepTimer.handleTrackEnded,
+    );
+
     home = HomeState(
       homeAdapter: homeAdapter,
       queueState: queue,
       settingsStore: effectiveSettingsStore,
+      onRowsDiscovered: (rows) {
+        if (!appState._disposed) {
+          unawaited(settings.recordDiscoveredHomeShelves(rows));
+        }
+      },
     );
     library = LibraryState(
       browseAdapter: browseAdapter,
@@ -554,6 +580,7 @@ final class AppState {
       usesMpvEngine: engine is MpvAudioEngine,
       now: clock,
       playback: playback,
+      sleepTimer: sleepTimer,
       queue: queue,
       home: home,
       library: library,
@@ -618,6 +645,7 @@ final class AppState {
     required this._usesMpvEngine,
     required this._now,
     required this.playback,
+    required this.sleepTimer,
     required this.queue,
     required this.home,
     required this.library,
@@ -683,6 +711,7 @@ final class AppState {
   Timer? _deferredWarmupFallbackTimer;
 
   final PlaybackState playback;
+  final SleepTimerState sleepTimer;
   final QueueState queue;
   final HomeState home;
   final LibraryState library;
@@ -1222,6 +1251,7 @@ final class AppState {
     if (_ownsHttpClient) {
       _httpClient.close();
     }
+    sleepTimer.dispose();
     playback.dispose();
     queue.dispose();
     home.dispose();

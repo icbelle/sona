@@ -754,7 +754,15 @@ final class _TrStrings extends AppStrings {
     'romance mixes': 'Romantik miksler',
     'start radio from a song': 'Bir şarkıdan radyo başlat',
     'forgotten favorites': 'Unutulan favoriler',
-    'long listens': 'Uzun dinlemeler',
+    'long listens': 'Uzun parçalar',
+    'long listening': 'Uzun parçalar',
+    'recaps': 'Özetler',
+    'soothing tunes': 'Dingin melodiler',
+    'daily discovery': 'Günlük keşif',
+    'featured playlists for you': 'Sizin için öne çıkan oynatma listeleri',
+    'recommended shows': 'Sizin için önerilen programlar',
+    'relaxing songs': 'Dinlendirici şarkılar',
+    'curated for you': 'Sizin için derlenenler',
     'from your library': 'Kitaplığından',
     'from the community': 'Topluluktan',
     'trending': 'Trendler',
@@ -880,7 +888,6 @@ final class _TrStrings extends AppStrings {
     'chill out': 'Rahatla',
     'feel-good music': 'Keyif veren müzikler',
     'late night vibes': 'Gece modu',
-    'soothing tunes': 'Dinlendirici ezgiler',
   };
 
   @override
@@ -1583,4 +1590,119 @@ final class _TrStrings extends AppStrings {
   String get linkPreviewNotFound => 'Bu bağlantı bulunamadı';
   @override
   String get linkPreviewLoading => 'Bağlantı önizlemesi yükleniyor...';
+
+  // Home layout editor & sidebar hover drawer
+  @override
+  String get editHome => 'Ana sayfayı düzenle';
+  @override
+  String get editHomeSubtitle =>
+      'Ana sayfa raflarını göster, gizle veya sürükleyerek sırala.';
+  @override
+  String get homeShelfQuickAccess => 'Hızlı Erişim';
+  @override
+  String get done => 'Bitti';
+  @override
+  String get resetDefaultOrder => 'Varsayılana sıfırla';
+  @override
+  String get homeEditorEmpty => 'Ana sayfa rafları yükleniyor…';
+  @override
+  String get homeMoodFiltersTitle => 'Ruh hali filtreleri';
+  @override
+  String get homeMoodFiltersSubtitle =>
+      'Akışın üstünde yer alan ve onu tek bir ruh haline veya türe daraltan filtre çipleri satırı.';
+  @override
+  String get homeEditorShelvesSectionTitle => 'Ana sayfa rafları';
+  @override
+  String get homeShelfQuickAccessSubtitle =>
+      'Hızlı erişim kartların ve sabitlenenler';
+  @override
+  String get homeShelfHighlightsTitle => 'Öne çıkanlar';
+  @override
+  String get homeShelfHighlightsSubtitle =>
+      'Aşağıdaki rafların her birinden seçmeler';
+  @override
+  String get homeShelfRecentCollectionsTitle => 'Yeniden dinleyin';
+  @override
+  String get homeShelfRecentCollectionsSubtitle =>
+      'Son dinlediğin albümler ve çalma listeleri';
+  @override
+  String get homeShelfWeeklyArtistsTitle => 'Bu haftaki sanatçıların';
+  @override
+  String get homeShelfWeeklyArtistsSubtitle => 'En çok dinlediğin sanatçılar';
+  @override
+  String get homeShelfHeavyRotationTitle => 'Sık dönenler';
+  @override
+  String get homeShelfHeavyRotationSubtitle => 'Sürekli geri döndüğün albümler';
+  @override
+  String get homeShelfNewFromArtistsTitle => 'Sanatçılarından en yeniler';
+  @override
+  String get homeShelfNewFromArtistsSubtitle =>
+      'Dinlediğin/takip ettiğin sanatçılardan yeni müzikler';
+  @override
+  String get homeShelfTimeOfDayTitle => 'Bu saatlerde';
+  @override
+  String get homeShelfTimeOfDaySubtitle => 'Günün bu saatinde dinlediklerin';
+  @override
+  String get homeShelfShortcutsTitle => 'Kısayollar';
+  @override
+  String get homeShelfShortcutsSubtitle => 'Sabitlediklerin, tek tık uzakta';
+  @override
+  String get homeShelfFillsAsYouListen => 'Dinledikçe dolar';
+  @override
+  String get homeShelfFromYouTubeMusic => 'YouTube Music’ten';
+  @override
+  String get homeShelfNotInTodayFeed =>
+      'YouTube Music’ten · Bugünkü akışta yok';
+
+  // Multi-select & track menu selection
+  @override
+  String get actionSelect => 'Seç';
+  @override
+  String multiSelectCount(int count) => '$count seçili';
+  @override
+  String get actionRemoveFromList => 'Listeden çıkar';
+  @override
+  String multiSelectRemoveConfirmTitle(int count) =>
+      '$count parçayı listeden çıkar?';
+  @override
+  String multiSelectRemoveConfirmBody(int count) =>
+      'Seçili $count parça bu çalma listesinden çıkarılacak.';
+  @override
+  String toastAddedTracksToQueue(int count) => '$count parça sıraya eklendi';
+  @override
+  String toastAddedTracksToPlaylist(int count, String playlistName) =>
+      '$count parça “$playlistName” listesine eklendi';
+  @override
+  String toastRemovedTracksFromList(int count) =>
+      '$count parça listeden çıkarıldı';
+  @override
+  String toastRemovedTracksFromQueue(int count) =>
+      '$count parça sıradan çıkarıldı';
+
+  // Sleep Timer
+  @override
+  String get sleepTimerTitle => 'Uyku zamanlayıcısı';
+  @override
+  String get sleepTimerBadgeHourSuffix => 's';
+  @override
+  String sleepTimerTooltipRemaining(String clock) =>
+      'Uyku zamanlayıcısı · $clock kaldı';
+  @override
+  String get sleepTimerTooltipEndOfTrack => 'Bu şarkı bitince duracak';
+  @override
+  String sleepTimerPresetMinutes(int minutes) => '$minutes dk';
+  @override
+  String get sleepTimerOneHour => '1 saat';
+  @override
+  String get sleepTimerEndOfTrack => 'Bu şarkı bitince';
+  @override
+  String get sleepTimerCustomDuration => 'Özel süre';
+  @override
+  String get sleepTimerStart => 'Başlat';
+  @override
+  String get sleepTimerExtendFiveMin => '+5 dk';
+  @override
+  String get sleepTimerCancel => 'Zamanlayıcıyı iptal et';
+  @override
+  String get sleepTimerRemainingLabel => 'Kalan süre';
 }

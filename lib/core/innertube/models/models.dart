@@ -561,20 +561,69 @@ final class FeedPlaylist extends FeedItem {
       Object.hash(browseId, title, Object.hashAll(thumbnails), seedVideoId);
 }
 
+final class HomeMoodChip {
+  const HomeMoodChip({
+    required this.label,
+    required this.params,
+    this.isSelected = false,
+    this.deselectParams,
+  });
+
+  final String label;
+  final String params;
+  final bool isSelected;
+  final String? deselectParams;
+
+  HomeMoodChip copyWith({
+    String? label,
+    String? params,
+    bool? isSelected,
+    String? deselectParams,
+  }) {
+    return HomeMoodChip(
+      label: label ?? this.label,
+      params: params ?? this.params,
+      isSelected: isSelected ?? this.isSelected,
+      deselectParams: deselectParams ?? this.deselectParams,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is HomeMoodChip &&
+      other.label == label &&
+      other.params == params &&
+      other.isSelected == isSelected &&
+      other.deselectParams == deselectParams;
+
+  @override
+  int get hashCode => Object.hash(label, params, isSelected, deselectParams);
+}
+
 final class HomeFeed {
-  const HomeFeed({required this.rows, this.continuation});
+  const HomeFeed({
+    required this.rows,
+    this.continuation,
+    this.moodChips = const [],
+  });
 
   final List<FeedRow> rows;
   final String? continuation;
+  final List<HomeMoodChip> moodChips;
 
   @override
   bool operator ==(Object other) =>
       other is HomeFeed &&
       _listEquals(other.rows, rows) &&
-      other.continuation == continuation;
+      other.continuation == continuation &&
+      _listEquals(other.moodChips, moodChips);
 
   @override
-  int get hashCode => Object.hash(Object.hashAll(rows), continuation);
+  int get hashCode => Object.hash(
+    Object.hashAll(rows),
+    continuation,
+    Object.hashAll(moodChips),
+  );
 }
 
 enum SearchFilter { all, songs, videos, albums, artists, playlists }

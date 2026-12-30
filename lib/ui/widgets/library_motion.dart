@@ -188,6 +188,13 @@ class _Wave extends CustomPainter {
 class SelectionRail extends StatefulWidget {
   const SelectionRail({super.key, required this.child});
   final Widget child;
+
+  /// Requests an immediate snap re-measurement of the active rail pill (for
+  /// example when an animated sidebar drawer shifts items below it).
+  static void remeasure(BuildContext context) {
+    context.findAncestorStateOfType<_Rail>()?.measure(scrolling: true);
+  }
+
   @override
   State<SelectionRail> createState() => _Rail();
 }

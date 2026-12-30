@@ -97,6 +97,8 @@ final class PlaybackState extends ChangeNotifier {
   List<Track> Function({int maxCount})? _peekUpcomingTracks;
   QueueItem? Function()? _onGaplessAdvance;
   Future<void> Function()? _onNaturalTrackComplete;
+  bool Function()? _shouldStopAfterCurrentTrack;
+  Future<bool> Function()? _onEndOfTrackIntercept;
   AnalyticsTracker? _analyticsTracker;
   ScrobbleCoordinator? _scrobbleCoordinator;
 
@@ -125,6 +127,7 @@ final class PlaybackState extends ChangeNotifier {
   double _lastNonZeroVolume = 0.5;
   double _logicalVolume = 1.0;
   double _currentEngineVolume = 1.0;
+  double? _sleepFadeVolume;
   bool _smoothPauseFadeEnabled = true;
   bool _engineVolumeMutedForFade = false;
   bool _fadingToPause = false;
@@ -136,6 +139,7 @@ final class PlaybackState extends ChangeNotifier {
   DateTime _lastEqAppliedAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   PlaybackSnapshot get snapshot => _snapshot;
+  double get logicalVolume => _logicalVolume;
   bool get smoothPauseFadeEnabled => _smoothPauseFadeEnabled;
   bool get hasVideo => _snapshot.hasVideo;
   String? get videoStreamUrl => _snapshot.videoStreamUrl;
@@ -167,6 +171,14 @@ final class PlaybackState extends ChangeNotifier {
 
   void attachAnalyticsTracker(AnalyticsTracker tracker) {
     _analyticsTracker = tracker;
+  }
+
+  void attachSleepTimerHooks({
+    required bool Function() shouldStopAfterCurrentTrack,
+    required Future<bool> Function() onEndOfTrackIntercept,
+  }) {
+    _shouldStopAfterCurrentTrack = shouldStopAfterCurrentTrack;
+    _onEndOfTrackIntercept = onEndOfTrackIntercept;
   }
 
   void attachScrobbleCoordinator(ScrobbleCoordinator coordinator) {
@@ -866,18 +878,131 @@ final class PlaybackState extends ChangeNotifier {
     if (completer != null && !completer.isCompleted) {
       completer.complete(false);
     }
+    final restoreTarget = _sleepFadeVolume ?? _logicalVolume;
     if (restoreEngineVolume &&
         !_disposed &&
         (_engineVolumeMutedForFade ||
-            (_currentEngineVolume - _logicalVolume).abs() > 0.001)) {
+            (_currentEngineVolume - restoreTarget).abs() > 0.001)) {
       _engineVolumeMutedForFade = false;
-      _currentEngineVolume = _logicalVolume;
+      _currentEngineVolume = restoreTarget;
       try {
-        await _engine.setVolume(_logicalVolume);
+        await _engine.setVolume(restoreTarget);
       } catch (_) {
         // Non-fatal transient engine volume restore failure.
       }
     }
+  }
+
+  /// Applies a transient sleep-timer fade multiplier (`0.0..1.0`) on top of
+  /// [_logicalVolume] without mutating [_logicalVolume] or writing to SQLite.
+  Future<void> applySleepFadeFactor(double factor01) async {
+    if (_disposed) return;
+    final target = (_logicalVolume * factor01.clamp(0.0, 1.0))
+        .clamp(0.0, 1.0)
+        .toDouble();
+    await _cancelActiveFade(restoreEngineVolume: false);
+    if (_disposed) return;
+    _sleepFadeVolume = target;
+    _currentEngineVolume = target;
+    _engineVolumeMutedForFade = false;
+    try {
+      await _engine.setVolume(target);
+    } catch (_) {
+      // Non-fatal transient engine volume update failure.
+    }
+    if (_disposed) return;
+    if ((_snapshot.volume - target).abs() > 0.001) {
+      _snapshot = _snapshot.copyWith(volume: target);
+      notifyListeners();
+    }
+  }
+
+  /// Restores engine and UI volume back to the pre-fade [_logicalVolume].
+  Future<void> restoreSleepFadeVolume() async {
+    if (_disposed) return;
+    final hadSleepFade = _sleepFadeVolume != null;
+    _sleepFadeVolume = null;
+    if (!hadSleepFade &&
+        (_currentEngineVolume - _logicalVolume).abs() <= 0.001 &&
+        (_snapshot.volume - _logicalVolume).abs() <= 0.001) {
+      return;
+    }
+    _engineVolumeMutedForFade = false;
+    _currentEngineVolume = _logicalVolume;
+    try {
+      await _engine.setVolume(_logicalVolume);
+    } catch (_) {
+      // Non-fatal transient engine volume restore failure.
+    }
+    if (_disposed) return;
+    if ((_snapshot.volume - _logicalVolume).abs() > 0.001) {
+      _snapshot = _snapshot.copyWith(volume: _logicalVolume);
+      notifyListeners();
+    }
+  }
+
+  /// Immediately pauses playback when a sleep timer countdown expires (no extra
+  /// pause-fade delay) and immediately restores the pre-fade [_logicalVolume]
+  /// so subsequent playbacks never start muted at 0%.
+  Future<CommandResult> pauseImmediateForSleepTimer() async {
+    if (_disposed) return const CommandSuccess<void>();
+    try {
+      await _cancelActiveFade(restoreEngineVolume: false);
+      if (_disposed) return const CommandSuccess<void>();
+      final isActivePhase =
+          _snapshot.phase == PlaybackPhase.playing ||
+          _snapshot.phase == PlaybackPhase.buffering ||
+          _snapshot.phase == PlaybackPhase.resolving;
+      if (isActivePhase) {
+        if (_sleepFadeVolume != null && _currentEngineVolume > 0.001) {
+          _currentEngineVolume = 0.0;
+          try {
+            await _engine.setVolume(0.0);
+          } catch (_) {}
+        }
+        await _engine.pause();
+        if (_disposed) return const CommandSuccess<void>();
+        _cancelBufferingWatchdog();
+        await _reporter.onPause(_snapshot.position);
+        await _playbackTracker?.onPause(_snapshot.position);
+        await _analyticsTracker?.onPlaybackStateChanged(
+          playing: false,
+          buffering: false,
+          position: _snapshot.position,
+        );
+        _scrobbleCoordinator?.onPlaybackStateChanged(
+          playing: false,
+          buffering: false,
+        );
+        if (_snapshot.phase != PlaybackPhase.error && _snapshot.track != null) {
+          _snapshot = _snapshot.copyWith(phase: PlaybackPhase.paused);
+        }
+      }
+      _sleepFadeVolume = null;
+      _engineVolumeMutedForFade = false;
+      _currentEngineVolume = _logicalVolume;
+      try {
+        await _engine.setVolume(_logicalVolume);
+      } catch (_) {}
+      if (_disposed) return const CommandSuccess<void>();
+      _snapshot = _snapshot.copyWith(volume: _logicalVolume);
+      const result = CommandSuccess<void>();
+      _lastResult = result;
+      notifyListeners();
+      return result;
+    } catch (e) {
+      await restoreSleepFadeVolume();
+      final result = CommandFailure(EngineFailure('Sleep pause failed: $e'));
+      _lastResult = result;
+      notifyListeners();
+      return result;
+    }
+  }
+
+  /// Re-arms gapless preload after "End of track" sleep mode is cancelled.
+  void refreshPreloadIfNeeded() {
+    if (_disposed) return;
+    _maybePreloadNextTrack();
   }
 
   Future<bool> _runVolumeFade({
@@ -1216,6 +1341,7 @@ final class PlaybackState extends ChangeNotifier {
     // User volume adjustments always supersede any transient fade ramp so the
     // logical volume and live engine gain stay aligned and never stick at 0%.
     await _cancelActiveFade(restoreEngineVolume: false);
+    _sleepFadeVolume = null;
     _logicalVolume = clamped;
     _currentEngineVolume = clamped;
     _engineVolumeMutedForFade = false;
@@ -1407,8 +1533,10 @@ final class PlaybackState extends ChangeNotifier {
 
     // Preserve libmpv's prefetched buffer when queue mutations occur further down
     // the queue (e.g. radio auto-extend or removing a later track) without changing
-    // the immediate next track.
-    if (currentMatches &&
+    // the immediate next track — unless "End of track" sleep timer requires
+    // purging any staged next track immediately.
+    if (!(_shouldStopAfterCurrentTrack?.call() == true) &&
+        currentMatches &&
         nextTrack != null &&
         nextTrack.videoId == _preloadedNextVideoId &&
         _queueSource.peekValid(nextTrack.videoId) != null) {
@@ -1449,6 +1577,31 @@ final class PlaybackState extends ChangeNotifier {
     final gen = _openGeneration;
     await _cancelActiveFade(restoreEngineVolume: true);
     if (_disposed || gen != _openGeneration) return;
+    if (_shouldStopAfterCurrentTrack?.call() == true &&
+        _onEndOfTrackIntercept != null) {
+      final intercepted = await _onEndOfTrackIntercept!();
+      if (_disposed || gen != _openGeneration) return;
+      if (intercepted) {
+        final prevPos = _snapshot.position;
+        unawaited(_reporter.onTrackEnd(prevPos));
+        unawaited(_playbackTracker?.finishSession(prevPos));
+        await _engine.pause();
+        if (_disposed || gen != _openGeneration) return;
+        _cancelBufferingWatchdog();
+        await _analyticsTracker?.onPlaybackStateChanged(
+          playing: false,
+          buffering: false,
+          position: _snapshot.position,
+        );
+        _scrobbleCoordinator?.onPlaybackStateChanged(
+          playing: false,
+          buffering: false,
+        );
+        _snapshot = _snapshot.copyWith(phase: PlaybackPhase.paused);
+        notifyListeners();
+        return;
+      }
+    }
     final prevPos = _snapshot.position;
     unawaited(_reporter.onTrackEnd(prevPos));
     unawaited(_playbackTracker?.finishSession(prevPos));
@@ -1653,6 +1806,29 @@ final class PlaybackState extends ChangeNotifier {
     unawaited(_playbackTracker?.finishSession(_snapshot.duration));
     unawaited(_analyticsTracker?.onTrackCompleted());
     _scrobbleCoordinator?.onTrackCompleted();
+    if (_onEndOfTrackIntercept != null) {
+      final intercepted = await _onEndOfTrackIntercept!();
+      if (_disposed) return;
+      if (intercepted) {
+        try {
+          await _engine.pause();
+        } catch (_) {}
+        if (_disposed) return;
+        _cancelBufferingWatchdog();
+        await _analyticsTracker?.onPlaybackStateChanged(
+          playing: false,
+          buffering: false,
+          position: _snapshot.duration,
+        );
+        _scrobbleCoordinator?.onPlaybackStateChanged(
+          playing: false,
+          buffering: false,
+        );
+        _snapshot = _snapshot.copyWith(phase: PlaybackPhase.paused);
+        notifyListeners();
+        return;
+      }
+    }
     if (_onNaturalTrackComplete != null) {
       await _onNaturalTrackComplete!();
     } else {
@@ -1801,6 +1977,7 @@ final class PlaybackState extends ChangeNotifier {
 
   void _maybePreloadNextTrack() {
     if (_disposed || _preloadingNext) return;
+    if (_shouldStopAfterCurrentTrack?.call() == true) return;
     if (_snapshot.phase != PlaybackPhase.playing || _snapshot.track == null) {
       return;
     }
@@ -1843,6 +2020,9 @@ final class PlaybackState extends ChangeNotifier {
         return;
       }
       // Verify the queue still expects this exact track next before staging into mpv.
+      if (_shouldStopAfterCurrentTrack?.call() == true) {
+        return;
+      }
       if (_peekNextTrack?.call()?.videoId != nextTrack.videoId) {
         return;
       }
@@ -1861,13 +2041,55 @@ final class PlaybackState extends ChangeNotifier {
     }
   }
 
+  /// Enriches the currently active track's metadata once parallel `/next` radio
+  /// discovery finishes (e.g. supplying `pairedVideoId`, `videoType`, or high-res
+  /// artwork) and immediately starts background video resolution if a paired
+  /// official music video was discovered.
+  void enrichActiveTrackMetadata(Track enriched) {
+    if (_disposed) return;
+    final current = _snapshot.track;
+    if (current == null || current.videoId != enriched.videoId) return;
+
+    final prevPaired = _pairedCounterpartVideoId(current);
+    final nextPaired = _pairedCounterpartVideoId(enriched);
+    final isOffline = _lastResolvedStream?.origin == StreamOrigin.download;
+    final clearAtvVideo =
+        !isOffline &&
+        enriched.videoType == 'MUSIC_VIDEO_TYPE_ATV' &&
+        nextPaired == null &&
+        _snapshot.videoStreamUrl != null;
+
+    _snapshot = _snapshot.copyWith(
+      track: enriched,
+      duration: _snapshot.duration > Duration.zero
+          ? _snapshot.duration
+          : enriched.duration,
+      clearVideoStream: clearAtvVideo,
+    );
+    notifyListeners();
+
+    if (!isOffline &&
+        nextPaired != null &&
+        (nextPaired != prevPaired || _snapshot.videoStreamUrl == null)) {
+      unawaited(
+        _resolveVideoInBackground(
+          videoId: nextPaired,
+          isCounterpart: true,
+          generation: _openGeneration,
+        ),
+      );
+    }
+  }
+
   void _warmLookaheadTrack() {
     if (_disposed) return;
-    final upcoming = _peekUpcomingTracks?.call(maxCount: 2);
+    final upcoming = _peekUpcomingTracks?.call(maxCount: 3);
     if (upcoming == null || upcoming.length < 2) return;
-    final lookahead = upcoming[1];
-    if (_queueSource.peekValid(lookahead.videoId) != null) return;
-    unawaited(_queueSource.warmTrack(lookahead));
+    for (var i = 1; i < upcoming.length; i++) {
+      final lookahead = upcoming[i];
+      if (_queueSource.peekValid(lookahead.videoId) != null) continue;
+      unawaited(_queueSource.warmTrack(lookahead));
+    }
   }
 
   double _computeTrimDb(StreamInfo? stream) {

@@ -46,7 +46,9 @@ import 'package:ytmusic_client/ui/theme/formatters.dart';
 import 'package:ytmusic_client/ui/theme/sona_icons.dart';
 import 'package:ytmusic_client/ui/widgets/playlist_editor.dart';
 import 'package:ytmusic_client/ui/widgets/playlist_import_dialog.dart';
+import 'package:ytmusic_client/ui/widgets/home_layout_editor_dialog.dart';
 import 'package:ytmusic_client/ui/widgets/link_preview_card.dart';
+import 'package:ytmusic_client/ui/widgets/track_multi_select.dart';
 import 'package:ytmusic_client/ui/widgets/app_update_banner.dart';
 import 'package:ytmusic_client/ui/widgets/interactive_seek_bar.dart';
 import 'package:ytmusic_client/ui/widgets/motion/notice_stack.dart';
@@ -56,6 +58,7 @@ import 'package:ytmusic_client/ui/widgets/performance_backdrop.dart';
 import 'package:ytmusic_client/ui/widgets/shore_backdrop.dart';
 import 'package:ytmusic_client/ui/widgets/sona_logo_mark.dart';
 import 'package:ytmusic_client/ui/widgets/player_buttons.dart';
+import 'package:ytmusic_client/ui/widgets/sleep_timer_button.dart';
 import 'package:ytmusic_client/ui/widgets/status_pill.dart';
 import 'package:ytmusic_client/ui/widgets/track_actions.dart';
 import 'package:ytmusic_client/ui/widgets/track_artwork.dart';
@@ -336,6 +339,19 @@ final class _AppShellState extends State<AppShell>
       return;
     }
     _pushHistoryEntry(_NavHistoryEntry.tab(tab));
+  }
+
+  void _openHomeLayoutEditor(AppStrings strings) {
+    if (_activeTab != _NavTab.home) {
+      _selectTab(_NavTab.home);
+    }
+    unawaited(
+      showHomeLayoutEditorDialog(
+        context,
+        appState: widget.appState,
+        strings: strings,
+      ),
+    );
   }
 
   void _openPlaylist(LibraryPlaylist playlist) {
@@ -1076,6 +1092,7 @@ final class _AppShellState extends State<AppShell>
 
   bool _onGlobalKeyEvent(KeyEvent event) {
     if (event is! KeyDownEvent) return false;
+    if (ModalRoute.of(context)?.isCurrent == false) return false;
     if (widget.appState.hotkeys.isRecordingSuspended) return false;
     if (AnalyticsAccountFilter.handlesKey(event.logicalKey)) return false;
     final key = event.logicalKey;
@@ -1093,6 +1110,9 @@ final class _AppShellState extends State<AppShell>
       return true;
     }
     if (key == LogicalKeyboardKey.escape) {
+      if (TrackMultiSelectionEscapeRegistry.dismissActiveOnEscape()) {
+        return true;
+      }
       if ((_suggestionsVisible || _linkPreviewVisible) && !_nowPlayingOpen) {
         _hideSuggestionsOverlay();
         _hideLinkPreviewOverlay();
@@ -1685,6 +1705,10 @@ final class _AppShellState extends State<AppShell>
                                         Navigator.of(context).pop();
                                         _selectTab(tab);
                                       },
+                                      onEditHome: () {
+                                        Navigator.of(context).pop();
+                                        _openHomeLayoutEditor(strings);
+                                      },
                                       onOpenPlaylist: (pl) {
                                         Navigator.of(context).pop();
                                         _openPlaylist(pl);
@@ -1910,6 +1934,7 @@ final class _AppShellState extends State<AppShell>
                                 }
                               }),
                               onSelect: _selectTab,
+                              onEditHome: () => _openHomeLayoutEditor(strings),
                               onOpenPlaylist: _openPlaylist,
                               onCreatePlaylist: () =>
                                   _showCreatePlaylistDialog(strings),
@@ -2029,6 +2054,7 @@ final class _AppShellState extends State<AppShell>
                           onToggleExpand: () =>
                               _mobileScaffoldKey.currentState?.openDrawer(),
                           onSelect: _selectTab,
+                          onEditHome: () => _openHomeLayoutEditor(strings),
                           onOpenPlaylist: _openPlaylist,
                           onCreatePlaylist: () =>
                               _showCreatePlaylistDialog(strings),
@@ -2586,6 +2612,7 @@ final class _DesktopSidebar extends StatelessWidget {
     required this.accentColor,
     required this.onToggleExpand,
     required this.onSelect,
+    required this.onEditHome,
     required this.onOpenPlaylist,
     required this.onCreatePlaylist,
   });
@@ -2597,6 +2624,7 @@ final class _DesktopSidebar extends StatelessWidget {
   final Color accentColor;
   final VoidCallback onToggleExpand;
   final ValueChanged<_NavTab> onSelect;
+  final VoidCallback onEditHome;
   final ValueChanged<LibraryPlaylist> onOpenPlaylist;
   final VoidCallback onCreatePlaylist;
 
@@ -2728,14 +2756,15 @@ final class _DesktopSidebar extends StatelessWidget {
             onTap: () => onSelect(_NavTab.analytics),
           ),
           const SizedBox(height: 2),
-          _SidebarNavItem(
-            icon: SonaIcons.settings,
-            activeIcon: SonaIcons.settingsActive,
-            label: strings.navSettings,
+          _SettingsSidebarDrawerItem(
             selected: selected == _NavTab.settings,
             expanded: showExpanded,
             accentColor: accentColor,
-            onTap: () => onSelect(_NavTab.settings),
+            settingsLabel: strings.navSettings,
+            editHomeLabel: strings.editHome,
+            reducedMotion: appState.settings.reduceVisualMotion,
+            onSelectSettings: () => onSelect(_NavTab.settings),
+            onEditHome: onEditHome,
           ),
 
           if (showExpanded) ...[
@@ -2744,42 +2773,11 @@ final class _DesktopSidebar extends StatelessWidget {
               child: Divider(height: 1, color: AppColors.border),
             ),
 
-            // "+ New playlist" pill button
-            InkWell(
+            // "+ New playlist" pill button (soft light dark-grey lift on hover/focus)
+            _SidebarNewPlaylistButton(
+              label: strings.newPlaylist,
+              reducedMotion: appState.settings.reduceVisualMotion,
               onTap: onCreatePlaylist,
-              borderRadius: BorderRadius.circular(999),
-              child: Container(
-                height: 36,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: BoxDecoration(
-                  color: AppColors.card,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(
-                      SonaIcons.newPlaylist,
-                      size: 16,
-                      color: AppColors.textPrimary,
-                    ),
-                    const SizedBox(width: 7),
-                    Flexible(
-                      child: Text(
-                        strings.newPlaylist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
             ),
             const SizedBox(height: 10),
 
@@ -3467,6 +3465,7 @@ final class _CompactSidebarPlaylistTileState
 
 final class _SidebarNavItem extends StatefulWidget {
   const _SidebarNavItem({
+    super.key,
     required this.icon,
     required this.activeIcon,
     required this.label,
@@ -3490,76 +3489,87 @@ final class _SidebarNavItem extends StatefulWidget {
 
 final class _SidebarNavItemState extends State<_SidebarNavItem> {
   bool _hovered = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
     final isCompact = !widget.expanded;
+    final highlighted = _hovered || _focused;
     final child = MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 140),
-          padding: EdgeInsets.symmetric(
-            horizontal: widget.expanded ? 12 : 0,
-            vertical: isCompact ? 10 : 9,
-          ),
-          decoration: BoxDecoration(
-            color: widget.selected
-                ? Colors.transparent
-                : (_hovered
-                      ? Colors.white.withValues(alpha: 0.04)
-                      : Colors.transparent),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: isCompact
-              ? SizedBox(
-                  height: 22,
-                  child: Center(
-                    child: Icon(
-                      widget.selected ? widget.activeIcon : widget.icon,
-                      size: 20,
-                      color: widget.selected
-                          ? widget.accentColor
-                          : (_hovered
-                                ? AppColors.iconHover
-                                : AppColors.iconMuted),
-                    ),
-                  ),
-                )
-              : Row(
-                  mainAxisAlignment: MainAxisAlignment.start,
-                  children: [
-                    Icon(
-                      widget.selected ? widget.activeIcon : widget.icon,
-                      size: 19,
-                      color: widget.selected
-                          ? AppColors.textPrimary
-                          : (_hovered
-                                ? AppColors.iconHover
-                                : AppColors.iconMuted),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Text(
-                        widget.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: widget.selected
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: widget.selected || _hovered
-                              ? AppColors.textPrimary
-                              : AppColors.textMuted,
-                        ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: widget.onTap,
+          onFocusChange: (hasFocus) {
+            if (_focused != hasFocus) setState(() => _focused = hasFocus);
+          },
+          borderRadius: BorderRadius.circular(8),
+          hoverColor: Colors.transparent,
+          focusColor: Colors.transparent,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.expanded ? 12 : 0,
+              vertical: isCompact ? 10 : 9,
+            ),
+            decoration: BoxDecoration(
+              color: widget.selected
+                  ? Colors.transparent
+                  : (highlighted
+                        ? Colors.white.withValues(alpha: 0.04)
+                        : Colors.transparent),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: isCompact
+                ? SizedBox(
+                    height: 22,
+                    child: Center(
+                      child: Icon(
+                        widget.selected ? widget.activeIcon : widget.icon,
+                        size: 20,
+                        color: widget.selected
+                            ? widget.accentColor
+                            : (highlighted
+                                  ? AppColors.iconHover
+                                  : AppColors.iconMuted),
                       ),
                     ),
-                  ],
-                ),
+                  )
+                : Row(
+                    mainAxisAlignment: MainAxisAlignment.start,
+                    children: [
+                      Icon(
+                        widget.selected ? widget.activeIcon : widget.icon,
+                        size: 19,
+                        color: widget.selected
+                            ? AppColors.textPrimary
+                            : (highlighted
+                                  ? AppColors.iconHover
+                                  : AppColors.iconMuted),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Text(
+                          widget.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: widget.selected
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            color: widget.selected || highlighted
+                                ? AppColors.textPrimary
+                                : AppColors.textMuted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
         ),
       ),
     );
@@ -3569,6 +3579,386 @@ final class _SidebarNavItemState extends State<_SidebarNavItem> {
       child: widget.expanded
           ? child
           : Tooltip(message: widget.label, child: child),
+    );
+  }
+}
+
+/// Settings sidebar entry that smoothly reveals an "Edit Home" sub-item drawer
+/// directly below Settings after a short hover intent delay (220ms) or keyboard
+/// focus, gently pushing the playlist section downward without jitter.
+final class _SettingsSidebarDrawerItem extends StatefulWidget {
+  const _SettingsSidebarDrawerItem({
+    required this.selected,
+    required this.expanded,
+    required this.accentColor,
+    required this.settingsLabel,
+    required this.editHomeLabel,
+    required this.reducedMotion,
+    required this.onSelectSettings,
+    required this.onEditHome,
+  });
+
+  static const Duration hoverOpenDelay = Duration(milliseconds: 220);
+  static const Duration hoverCloseDelay = Duration(milliseconds: 180);
+
+  final bool selected;
+  final bool expanded;
+  final Color accentColor;
+  final String settingsLabel;
+  final String editHomeLabel;
+  final bool reducedMotion;
+  final VoidCallback onSelectSettings;
+  final VoidCallback onEditHome;
+
+  @override
+  State<_SettingsSidebarDrawerItem> createState() =>
+      _SettingsSidebarDrawerItemState();
+}
+
+final class _SettingsSidebarDrawerItemState
+    extends State<_SettingsSidebarDrawerItem>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 210),
+    reverseDuration: const Duration(milliseconds: 165),
+  )..addListener(_onTick);
+  late final CurvedAnimation _sizeAnim = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+  late final CurvedAnimation _fadeAnim = CurvedAnimation(
+    parent: _controller,
+    curve: const Interval(0.2, 1.0, curve: Curves.easeOut),
+    reverseCurve: const Interval(0.0, 0.7, curve: Curves.easeIn),
+  );
+
+  bool _hovered = false;
+  bool _focused = false;
+  bool _drawerOpen = false;
+  Timer? _openTimer;
+  Timer? _closeTimer;
+
+  bool get _skipAnim =>
+      widget.reducedMotion || MediaQuery.disableAnimationsOf(context);
+
+  void _onTick() {
+    if (mounted) {
+      SelectionRail.remeasure(context);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _SettingsSidebarDrawerItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.expanded && _drawerOpen) {
+      _openTimer?.cancel();
+      _closeTimer?.cancel();
+      _drawerOpen = false;
+      _controller.value = 0.0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _openTimer?.cancel();
+    _closeTimer?.cancel();
+    _controller.removeListener(_onTick);
+    _fadeAnim.dispose();
+    _sizeAnim.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _setDrawerOpen(bool open) {
+    if (!mounted || _drawerOpen == open) return;
+    setState(() => _drawerOpen = open);
+    if (_skipAnim) {
+      _controller.value = open ? 1.0 : 0.0;
+      SelectionRail.remeasure(context);
+    } else if (open) {
+      unawaited(_controller.forward());
+    } else {
+      unawaited(_controller.reverse());
+    }
+  }
+
+  void _onHoverChanged(bool hovered) {
+    _hovered = hovered;
+    if (!widget.expanded) return;
+    if (hovered) {
+      _closeTimer?.cancel();
+      if (_drawerOpen) return;
+      _openTimer?.cancel();
+      _openTimer = Timer(_SettingsSidebarDrawerItem.hoverOpenDelay, () {
+        if (mounted && _hovered && widget.expanded) {
+          _setDrawerOpen(true);
+        }
+      });
+    } else {
+      _openTimer?.cancel();
+      if (!_focused && _drawerOpen) {
+        _scheduleClose();
+      }
+    }
+  }
+
+  void _onFocusChanged(bool focused) {
+    _focused = focused;
+    if (!widget.expanded) return;
+    if (focused) {
+      _closeTimer?.cancel();
+      _openTimer?.cancel();
+      _setDrawerOpen(true);
+    } else if (!_hovered && _drawerOpen) {
+      _scheduleClose();
+    }
+  }
+
+  void _scheduleClose() {
+    _closeTimer?.cancel();
+    _closeTimer = Timer(_SettingsSidebarDrawerItem.hoverCloseDelay, () {
+      if (mounted && !_hovered && !_focused) {
+        _setDrawerOpen(false);
+      }
+    });
+  }
+
+  void _collapseNow() {
+    _openTimer?.cancel();
+    _closeTimer?.cancel();
+    _hovered = false;
+    _focused = false;
+    _setDrawerOpen(false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      key: const Key('sidebar_settings_drawer_region'),
+      onEnter: (_) => _onHoverChanged(true),
+      onExit: (_) => _onHoverChanged(false),
+      child: Focus(
+        canRequestFocus: false,
+        onFocusChange: _onFocusChanged,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _SidebarNavItem(
+              key: const Key('sidebar_nav_settings'),
+              icon: SonaIcons.settings,
+              activeIcon: SonaIcons.settingsActive,
+              label: widget.settingsLabel,
+              selected: widget.selected,
+              expanded: widget.expanded,
+              accentColor: widget.accentColor,
+              onTap: widget.onSelectSettings,
+            ),
+            if (widget.expanded)
+              AnimatedBuilder(
+                animation: _controller,
+                builder: (context, child) {
+                  if (_controller.value <= 0.001 && !_drawerOpen) {
+                    return const SizedBox.shrink();
+                  }
+                  return ClipRect(
+                    child: SizeTransition(
+                      axis: Axis.vertical,
+                      alignment: Alignment.topCenter,
+                      sizeFactor: _sizeAnim,
+                      child: FadeTransition(opacity: _fadeAnim, child: child),
+                    ),
+                  );
+                },
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: _SidebarEditHomeSubItem(
+                    key: const Key('sidebar_edit_home_item'),
+                    label: widget.editHomeLabel,
+                    onTap: () {
+                      _collapseNow();
+                      widget.onEditHome();
+                    },
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+final class _SidebarEditHomeSubItem extends StatefulWidget {
+  const _SidebarEditHomeSubItem({
+    super.key,
+    required this.label,
+    required this.onTap,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  State<_SidebarEditHomeSubItem> createState() =>
+      _SidebarEditHomeSubItemState();
+}
+
+final class _SidebarEditHomeSubItemState
+    extends State<_SidebarEditHomeSubItem> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final highlighted = _hovered || _focused;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: widget.onTap,
+          onFocusChange: (hasFocus) {
+            if (_focused != hasFocus) setState(() => _focused = hasFocus);
+          },
+          borderRadius: BorderRadius.circular(8),
+          hoverColor: Colors.transparent,
+          focusColor: Colors.transparent,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 130),
+            padding: const EdgeInsets.fromLTRB(26, 7, 12, 7),
+            decoration: BoxDecoration(
+              color: highlighted
+                  ? Colors.white.withValues(alpha: 0.05)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  SonaIcons.editHome,
+                  size: 15,
+                  color: highlighted
+                      ? AppColors.textPrimary
+                      : AppColors.iconMuted,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: highlighted
+                          ? AppColors.textPrimary
+                          : AppColors.textMuted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "+ New playlist" pill button whose resting fill matches [AppColors.card] and
+/// smoothly lifts to a slightly lighter dark-grey surface on hover or keyboard focus.
+final class _SidebarNewPlaylistButton extends StatefulWidget {
+  const _SidebarNewPlaylistButton({
+    required this.label,
+    required this.reducedMotion,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool reducedMotion;
+  final VoidCallback onTap;
+
+  static const Color hoverFill = Color(0xFF1F2026);
+
+  @override
+  State<_SidebarNewPlaylistButton> createState() =>
+      _SidebarNewPlaylistButtonState();
+}
+
+final class _SidebarNewPlaylistButtonState
+    extends State<_SidebarNewPlaylistButton> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final highlighted = _hovered || _focused;
+    final duration =
+        widget.reducedMotion || MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 150);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: const Key('sidebar_new_playlist_btn'),
+          onTap: widget.onTap,
+          onFocusChange: (hasFocus) {
+            if (_focused != hasFocus) setState(() => _focused = hasFocus);
+          },
+          borderRadius: BorderRadius.circular(999),
+          hoverColor: Colors.transparent,
+          focusColor: Colors.transparent,
+          child: AnimatedContainer(
+            key: const Key('sidebar_new_playlist_surface'),
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: highlighted
+                  ? _SidebarNewPlaylistButton.hoverFill
+                  : AppColors.card,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: highlighted ? AppColors.borderHover : AppColors.border,
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(
+                  SonaIcons.newPlaylist,
+                  size: 16,
+                  color: AppColors.textPrimary,
+                ),
+                const SizedBox(width: 7),
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -3935,7 +4325,6 @@ final class _DesktopPlayerBar extends StatelessWidget {
           final minWingWidth = isWideBar ? 344.0 : 300.0;
           final availableCenter = innerW - (minWingWidth * 2);
           final centerWidth = availableCenter.clamp(240.0, 650.0);
-          final balanceMoreInset = centerWidth >= 340.0;
 
           return Row(
             children: [
@@ -3961,7 +4350,13 @@ final class _DesktopPlayerBar extends StatelessWidget {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        if (balanceMoreInset) const SizedBox(width: 38),
+                        SleepTimerButton(
+                          appState: appState,
+                          strings: strings,
+                          accentColor: palette.accent,
+                          surfaceColor: AppColors.bg,
+                        ),
+                        const SizedBox(width: 4),
                         Expanded(
                           child: LivePlaybackProgressBuilder(
                             playback: appState.playback,

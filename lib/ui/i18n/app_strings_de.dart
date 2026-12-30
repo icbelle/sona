@@ -1561,4 +1561,129 @@ final class _DeStrings extends AppStrings {
   String get linkPreviewNotFound => 'Dieser Link wurde nicht gefunden';
   @override
   String get linkPreviewLoading => 'Link-Vorschau wird geladen...';
+
+  // Home layout editor & sidebar hover drawer
+  @override
+  String get editHome => 'Startseite bearbeiten';
+  @override
+  String get editHomeSubtitle =>
+      'Bereiche auf der Startseite ein-/ausblenden oder per Ziehen neu anordnen.';
+  @override
+  String get homeShelfQuickAccess => 'Schnellzugriff';
+  @override
+  String get done => 'Fertig';
+  @override
+  String get resetDefaultOrder => 'Zurücksetzen';
+  @override
+  String get homeEditorEmpty => 'Startseiten-Bereiche werden geladen…';
+  @override
+  String get homeMoodFiltersTitle => 'Stimmungsfilter';
+  @override
+  String get homeMoodFiltersSubtitle =>
+      'Eine Reihe von Filter-Chips über dem Feed für eine bestimmte Stimmung oder ein Genre.';
+  @override
+  String get homeEditorShelvesSectionTitle => 'Startseiten-Bereiche';
+  @override
+  String get homeShelfQuickAccessSubtitle =>
+      'Deine Schnellzugriffe und angehefteten Favoriten';
+  @override
+  String get homeShelfHighlightsTitle => 'Highlights';
+  @override
+  String get homeShelfHighlightsSubtitle =>
+      'Auswahl aus jedem der Bereiche unten';
+  @override
+  String get homeShelfRecentCollectionsTitle => 'Nochmal anhören';
+  @override
+  String get homeShelfRecentCollectionsSubtitle =>
+      'Alben und Playlists, die du kürzlich gehört hast';
+  @override
+  String get homeShelfWeeklyArtistsTitle => 'Deine Künstler diese Woche';
+  @override
+  String get homeShelfWeeklyArtistsSubtitle => 'Deine meistgehörten Künstler';
+  @override
+  String get homeShelfHeavyRotationTitle => 'Dauerbrenner';
+  @override
+  String get homeShelfHeavyRotationSubtitle =>
+      'Alben, zu denen du immer wieder zurückkehrst';
+  @override
+  String get homeShelfNewFromArtistsTitle => 'Neu von deinen Künstlern';
+  @override
+  String get homeShelfNewFromArtistsSubtitle =>
+      'Neue Musik von Künstlern, die du hörst oder denen du folgst';
+  @override
+  String get homeShelfTimeOfDayTitle => 'Um diese Uhrzeit';
+  @override
+  String get homeShelfTimeOfDaySubtitle => 'Was du zu dieser Tageszeit hörst';
+  @override
+  String get homeShelfShortcutsTitle => 'Schnellzugriffe';
+  @override
+  String get homeShelfShortcutsSubtitle =>
+      'Deine angehefteten Inhalte, nur einen Klick entfernt';
+  @override
+  String get homeShelfFillsAsYouListen => 'Füllt sich beim Hören';
+  @override
+  String get homeShelfFromYouTubeMusic => 'Von YouTube Music';
+  @override
+  String get homeShelfNotInTodayFeed =>
+      'Von YouTube Music · Heute nicht im Feed';
+
+  // Multi-select & track menu selection
+  @override
+  String get actionSelect => 'Auswählen';
+  @override
+  String multiSelectCount(int count) => '$count ausgewählt';
+  @override
+  String get actionRemoveFromList => 'Aus Liste entfernen';
+  @override
+  String multiSelectRemoveConfirmTitle(int count) => count == 1
+      ? '1 Titel aus Liste entfernen?'
+      : '$count Titel aus Liste entfernen?';
+  @override
+  String multiSelectRemoveConfirmBody(int count) => count == 1
+      ? 'Der ausgewählte Titel wird aus dieser Playlist entfernt.'
+      : 'Die $count ausgewählten Titel werden aus dieser Playlist entfernt.';
+  @override
+  String toastAddedTracksToQueue(int count) => count == 1
+      ? '1 Titel zur Warteschlange hinzugefügt'
+      : '$count Titel zur Warteschlange hinzugefügt';
+  @override
+  String toastAddedTracksToPlaylist(int count, String playlistName) =>
+      count == 1
+      ? 'Zu „$playlistName“ hinzugefügt'
+      : '$count Titel zu „$playlistName“ hinzugefügt';
+  @override
+  String toastRemovedTracksFromList(int count) => count == 1
+      ? '1 Titel aus Liste entfernt'
+      : '$count Titel aus Liste entfernt';
+  @override
+  String toastRemovedTracksFromQueue(int count) => count == 1
+      ? '1 Titel aus Warteschlange entfernt'
+      : '$count Titel aus Warteschlange entfernt';
+
+  // Sleep Timer
+  @override
+  String get sleepTimerTitle => 'Sleep-Timer';
+  @override
+  String get sleepTimerBadgeHourSuffix => 'h';
+  @override
+  String sleepTimerTooltipRemaining(String clock) =>
+      'Sleep-Timer · noch $clock';
+  @override
+  String get sleepTimerTooltipEndOfTrack => 'Stoppt nach diesem Titel';
+  @override
+  String sleepTimerPresetMinutes(int minutes) => '$minutes Min.';
+  @override
+  String get sleepTimerOneHour => '1 Stunde';
+  @override
+  String get sleepTimerEndOfTrack => 'Ende des Titels';
+  @override
+  String get sleepTimerCustomDuration => 'Eigene Dauer';
+  @override
+  String get sleepTimerStart => 'Starten';
+  @override
+  String get sleepTimerExtendFiveMin => '+5 Min.';
+  @override
+  String get sleepTimerCancel => 'Timer abbrechen';
+  @override
+  String get sleepTimerRemainingLabel => 'Verbleibend';
 }

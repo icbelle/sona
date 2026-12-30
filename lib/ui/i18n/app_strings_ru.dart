@@ -1600,4 +1600,121 @@ final class _RuStrings extends AppStrings {
   String get linkPreviewNotFound => 'Эта ссылка не найдена';
   @override
   String get linkPreviewLoading => 'Загрузка предпросмотра...';
+
+  // Home layout editor & sidebar hover drawer
+  @override
+  String get editHome => 'Изменить главную';
+  @override
+  String get editHomeSubtitle =>
+      'Показывайте, скрывайте или перетаскивайте разделы на главной.';
+  @override
+  String get homeShelfQuickAccess => 'Быстрый доступ';
+  @override
+  String get done => 'Готово';
+  @override
+  String get resetDefaultOrder => 'Сбросить';
+  @override
+  String get homeEditorEmpty => 'Загрузка разделов главной…';
+  @override
+  String get homeMoodFiltersTitle => 'Фильтры настроения';
+  @override
+  String get homeMoodFiltersSubtitle =>
+      'Строка фильтров над лентой для выбора одного настроения или жанра.';
+  @override
+  String get homeEditorShelvesSectionTitle => 'Разделы главной';
+  @override
+  String get homeShelfQuickAccessSubtitle =>
+      'Быстрые подборки и закреплённые треки';
+  @override
+  String get homeShelfHighlightsTitle => 'Главное';
+  @override
+  String get homeShelfHighlightsSubtitle => 'Подборка из каждого раздела ниже';
+  @override
+  String get homeShelfRecentCollectionsTitle => 'Послушать снова';
+  @override
+  String get homeShelfRecentCollectionsSubtitle =>
+      'Недавно прослушанные альбомы и плейлисты';
+  @override
+  String get homeShelfWeeklyArtistsTitle => 'Ваши исполнители недели';
+  @override
+  String get homeShelfWeeklyArtistsSubtitle =>
+      'Самые прослушиваемые исполнители';
+  @override
+  String get homeShelfHeavyRotationTitle => 'На повторе';
+  @override
+  String get homeShelfHeavyRotationSubtitle =>
+      'Альбомы, к которым вы часто возвращаетесь';
+  @override
+  String get homeShelfNewFromArtistsTitle => 'Новое от ваших исполнителей';
+  @override
+  String get homeShelfNewFromArtistsSubtitle =>
+      'Новинки от исполнителей, которых вы слушаете';
+  @override
+  String get homeShelfTimeOfDayTitle => 'В это время суток';
+  @override
+  String get homeShelfTimeOfDaySubtitle => 'Что вы слушаете в это время дня';
+  @override
+  String get homeShelfShortcutsTitle => 'Ярлыки';
+  @override
+  String get homeShelfShortcutsSubtitle => 'Закреплённое — в одном клике';
+  @override
+  String get homeShelfFillsAsYouListen => 'Заполняется по мере прослушивания';
+  @override
+  String get homeShelfFromYouTubeMusic => 'Из YouTube Music';
+  @override
+  String get homeShelfNotInTodayFeed =>
+      'Из YouTube Music · Нет в сегодняшней ленте';
+
+  // Multi-select & track menu selection
+  @override
+  String get actionSelect => 'Выбрать';
+  @override
+  String multiSelectCount(int count) => 'Выбрано: $count';
+  @override
+  String get actionRemoveFromList => 'Удалить из списка';
+  @override
+  String multiSelectRemoveConfirmTitle(int count) =>
+      'Удалить $count ${_ruPlural(count, 'трек', 'трека', 'треков')} из списка?';
+  @override
+  String multiSelectRemoveConfirmBody(int count) =>
+      'Выбранные треки ($count) будут удалены из этого плейлиста.';
+  @override
+  String toastAddedTracksToQueue(int count) =>
+      'Добавлено в очередь: $count ${_ruPlural(count, 'трек', 'трека', 'треков')}';
+  @override
+  String toastAddedTracksToPlaylist(int count, String playlistName) =>
+      'Добавлено ($count) в «$playlistName»';
+  @override
+  String toastRemovedTracksFromList(int count) =>
+      'Удалено из списка: $count ${_ruPlural(count, 'трек', 'трека', 'треков')}';
+  @override
+  String toastRemovedTracksFromQueue(int count) =>
+      'Удалено из очереди: $count ${_ruPlural(count, 'трек', 'трека', 'треков')}';
+
+  // Sleep Timer
+  @override
+  String get sleepTimerTitle => 'Таймер сна';
+  @override
+  String get sleepTimerBadgeHourSuffix => 'ч';
+  @override
+  String sleepTimerTooltipRemaining(String clock) =>
+      'Таймер сна · осталось $clock';
+  @override
+  String get sleepTimerTooltipEndOfTrack => 'Остановится после этого трека';
+  @override
+  String sleepTimerPresetMinutes(int minutes) => '$minutes мин';
+  @override
+  String get sleepTimerOneHour => '1 час';
+  @override
+  String get sleepTimerEndOfTrack => 'Конец трека';
+  @override
+  String get sleepTimerCustomDuration => 'Своё время';
+  @override
+  String get sleepTimerStart => 'Запустить';
+  @override
+  String get sleepTimerExtendFiveMin => '+5 мин';
+  @override
+  String get sleepTimerCancel => 'Отменить таймер';
+  @override
+  String get sleepTimerRemainingLabel => 'Осталось';
 }

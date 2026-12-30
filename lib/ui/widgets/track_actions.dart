@@ -17,6 +17,7 @@ import 'package:ytmusic_client/ui/widgets/motion/notice_stack.dart';
 import 'package:ytmusic_client/ui/widgets/playlist_editor.dart';
 
 enum _TrackMenuAction {
+  select,
   like,
   dislike,
   removeFromPlaylist,
@@ -56,7 +57,20 @@ Future<bool> showAddToPlaylistPicker({
   required AppState appState,
   required AppStrings strings,
   required Track track,
+}) => showAddTracksToPlaylistPicker(
+  context: context,
+  appState: appState,
+  strings: strings,
+  tracks: [track],
+);
+
+Future<bool> showAddTracksToPlaylistPicker({
+  required BuildContext context,
+  required AppState appState,
+  required AppStrings strings,
+  required List<Track> tracks,
 }) async {
+  if (tracks.isEmpty) return false;
   if (!appState.settings.authStatus.isAuthenticated) {
     _showToast(context, strings.playlistAuthRequired);
     return false;
@@ -141,20 +155,190 @@ Future<bool> showAddToPlaylistPicker({
       generation != appState.library.accountGeneration) {
     return false;
   }
-  final res = await appState.library.addTrackToPlaylist(
+  if (tracks.length == 1) {
+    final res = await appState.library.addTrackToPlaylist(
+      playlist: picked,
+      videoId: tracks.first.videoId,
+    );
+    if (!context.mounted || generation != appState.library.accountGeneration) {
+      return false;
+    }
+    if (res is CommandSuccess<String>) {
+      _showToast(context, strings.toastAddedToPlaylist(picked.title));
+      return true;
+    } else if (res case CommandFailure(:final failure)) {
+      _showToast(context, failure.userMessage);
+    }
+    return false;
+  }
+
+  final res = await appState.library.addTracksToPlaylist(
     playlist: picked,
-    videoId: track.videoId,
+    videoIds: [for (final t in tracks) t.videoId],
   );
   if (!context.mounted || generation != appState.library.accountGeneration) {
     return false;
   }
-  if (res is CommandSuccess<String>) {
-    _showToast(context, strings.toastAddedToPlaylist(picked.title));
+  if (res is CommandSuccess<int>) {
+    final addedCount = res.value ?? tracks.length;
+    _showToast(
+      context,
+      strings.toastAddedTracksToPlaylist(addedCount, picked.title),
+    );
     return true;
   } else if (res case CommandFailure(:final failure)) {
     _showToast(context, failure.userMessage);
   }
   return false;
+}
+
+/// Top horizontal Like / Dislike icon strip inside the track context menu.
+final class _TrackRatingBarMenuEntry extends PopupMenuEntry<_TrackMenuAction> {
+  const _TrackRatingBarMenuEntry({
+    required this.liked,
+    required this.disliked,
+    required this.likeTooltip,
+    required this.dislikeTooltip,
+    required this.accentColor,
+  });
+
+  final bool liked;
+  final bool disliked;
+  final String likeTooltip;
+  final String dislikeTooltip;
+  final Color accentColor;
+
+  @override
+  double get height => 48.0;
+
+  @override
+  bool represents(_TrackMenuAction? value) =>
+      value == _TrackMenuAction.like || value == _TrackMenuAction.dislike;
+
+  @override
+  State<_TrackRatingBarMenuEntry> createState() =>
+      _TrackRatingBarMenuEntryState();
+}
+
+final class _TrackRatingBarMenuEntryState
+    extends State<_TrackRatingBarMenuEntry> {
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 2, 6, 4),
+          child: SizedBox(
+            height: 40,
+            child: Row(
+              key: const Key('track_menu_rating_bar'),
+              children: [
+                Expanded(
+                  child: _RatingStripButton(
+                    key: const Key('track_menu_like_btn'),
+                    tooltip: widget.likeTooltip,
+                    icon: widget.liked ? SonaIcons.likeActive : SonaIcons.like,
+                    active: widget.liked,
+                    activeColor: widget.accentColor,
+                    onTap: () => Navigator.pop(context, _TrackMenuAction.like),
+                  ),
+                ),
+                Container(
+                  key: const Key('track_menu_rating_divider_v'),
+                  width: 1,
+                  height: 22,
+                  margin: const EdgeInsets.symmetric(horizontal: 4),
+                  color: AppColors.border,
+                ),
+                Expanded(
+                  child: _RatingStripButton(
+                    key: const Key('track_menu_dislike_btn'),
+                    tooltip: widget.dislikeTooltip,
+                    icon: widget.disliked
+                        ? SonaIcons.dislikeActive
+                        : SonaIcons.dislike,
+                    active: widget.disliked,
+                    activeColor: AppColors.textPrimary,
+                    onTap: () =>
+                        Navigator.pop(context, _TrackMenuAction.dislike),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const Divider(
+          key: Key('track_menu_rating_divider_h'),
+          height: 1,
+          thickness: 1,
+          color: AppColors.border,
+        ),
+      ],
+    );
+  }
+}
+
+final class _RatingStripButton extends StatefulWidget {
+  const _RatingStripButton({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.active,
+    required this.activeColor,
+    required this.onTap,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final bool active;
+  final Color activeColor;
+  final VoidCallback onTap;
+
+  @override
+  State<_RatingStripButton> createState() => _RatingStripButtonState();
+}
+
+final class _RatingStripButtonState extends State<_RatingStripButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = widget.active
+        ? widget.activeColor.withValues(alpha: 0.16)
+        : (_hovered
+              ? Colors.white.withValues(alpha: 0.07)
+              : Colors.transparent);
+    final iconColor = widget.active
+        ? widget.activeColor
+        : (_hovered ? AppColors.textPrimary : AppColors.iconMuted);
+
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: widget.onTap,
+            borderRadius: BorderRadius.circular(8),
+            hoverColor: Colors.transparent,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              alignment: Alignment.center,
+              child: Icon(widget.icon, size: 20, color: iconColor),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Shows the YouTube Music-style `⋮` popup menu anchored at [globalPosition] for a [Track].
@@ -167,6 +351,7 @@ Future<void> showTrackContextMenu({
   LibraryPlaylist? fromPlaylist,
   int? queueIndex,
   VoidCallback? onCloseQueue,
+  VoidCallback? onSelect,
 }) async {
   final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
   if (overlay == null) return;
@@ -176,6 +361,7 @@ Future<void> showTrackContextMenu({
   final liked = appState.library.isLiked(track.videoId);
   final disliked = appState.library.isDisliked(track.videoId);
   final pinned = appState.settings.isTrackPinned(track.videoId);
+  final palette = AppPaletteColors.of(context, appState.palette.palette);
 
   final selected = await showMenu<_TrackMenuAction>(
     context: context,
@@ -189,6 +375,21 @@ Future<void> showTrackContextMenu({
       Offset.zero & overlay.size,
     ),
     items: [
+      _TrackRatingBarMenuEntry(
+        liked: liked,
+        disliked: disliked,
+        likeTooltip: liked ? strings.actionUnlike : strings.actionLike,
+        dislikeTooltip: disliked
+            ? strings.actionUndislike
+            : strings.actionDislike,
+        accentColor: palette.lightAccent,
+      ),
+      if (onSelect != null)
+        _menuItem(
+          _TrackMenuAction.select,
+          SonaIcons.selectCheck,
+          strings.actionSelect,
+        ),
       _menuItem(
         _TrackMenuAction.startMix,
         SonaIcons.radio,
@@ -203,16 +404,6 @@ Future<void> showTrackContextMenu({
         _TrackMenuAction.addToQueue,
         SonaIcons.queue,
         strings.actionAddToQueue,
-      ),
-      _menuItem(
-        _TrackMenuAction.like,
-        liked ? SonaIcons.likeActive : SonaIcons.like,
-        liked ? strings.actionUnlike : strings.actionLike,
-      ),
-      _menuItem(
-        _TrackMenuAction.dislike,
-        disliked ? SonaIcons.dislikeActive : SonaIcons.dislike,
-        disliked ? strings.actionUndislike : strings.actionDislike,
       ),
       _menuItem(
         _TrackMenuAction.download,
@@ -267,6 +458,8 @@ Future<void> showTrackContextMenu({
     return;
   }
   switch (selected) {
+    case _TrackMenuAction.select:
+      onSelect?.call();
     case _TrackMenuAction.like:
       await appState.library.toggleLike(track);
     case _TrackMenuAction.dislike:

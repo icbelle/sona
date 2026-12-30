@@ -108,20 +108,24 @@ Duration computeInterpolatedAudioPosition({
 
 /// Computes the initial `libmpv` `start` offset when opening a video stream mid-song.
 ///
-/// Adds `+0.85s` lead when audio is actively playing so `libmpv` fetches directly
-/// from the target HLS segment and decodes slightly ahead of audio, ready for
-/// the precision wait-and-release handshake.
+/// Adds `+0.85s` lead for direct streams (or `+1.25s` when [isHls] is true to
+/// absorb HLS segment fetch + GOP decode) when audio is actively playing so
+/// `libmpv` lands right inside the tight sync lock window on the first frame.
 Duration computeVideoOpenStart({
   required Duration liveAudioPosition,
   required bool isPlaying,
   Duration? trackDuration,
+  bool isHls = false,
 }) {
   if (liveAudioPosition <= Duration.zero && !isPlaying) {
     return Duration.zero;
   }
-  final raw =
-      liveAudioPosition +
-      (isPlaying ? const Duration(milliseconds: 850) : Duration.zero);
+  final lead = isPlaying
+      ? (isHls
+            ? const Duration(milliseconds: 1250)
+            : const Duration(milliseconds: 850))
+      : Duration.zero;
+  final raw = liveAudioPosition + lead;
   if (trackDuration != null &&
       trackDuration > const Duration(milliseconds: 250)) {
     final maxStart = trackDuration - const Duration(milliseconds: 250);
@@ -153,6 +157,7 @@ VideoSyncLockDecision computeVideoSyncLockDecision({
   required int preLockSeekAttempts,
   int maxPreLockSeekAttempts = 2,
   Duration? trackDuration,
+  double softCatchupBehindSec = 0.12,
 }) {
   final driftSec =
       (videoPosition.inMilliseconds - liveAudioPosition.inMilliseconds) /
@@ -179,8 +184,9 @@ VideoSyncLockDecision computeVideoSyncLockDecision({
     );
   }
 
-  // Case B: already inside tight lock window -> start immediately.
-  if (driftSec >= -0.12 && driftSec <= 0.04) {
+  // Case B: already inside tight lock window (or within soft rate catch-up
+  // range) -> start immediately instead of blocking on another hr-seek.
+  if (driftSec >= -softCatchupBehindSec && driftSec <= 0.04) {
     return const VideoSyncLockDecision(action: VideoSyncLockAction.playNow);
   }
 
@@ -323,10 +329,19 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
   static const Duration _firstFrameTimeout = Duration(seconds: 15);
   static const Duration _syncInterval = Duration(milliseconds: 350);
   static const Duration _coverFadeDuration = Duration(milliseconds: 180);
-  static const Duration _backgroundPrewarmDelay = Duration(milliseconds: 450);
+  static const Duration _backgroundPrewarmDelay = Duration(milliseconds: 220);
   static const int _maxVideoRecoveryAttempts = 2;
-  static const int _maxPreLockSeekAttempts = 2;
+  static const int _maxPreLockSeekAttempts = 1;
   static const int _maxMicroReleaseWaits = 5;
+  static const double _liveSoftCatchupBehindSec = 1.35;
+
+  static bool _isHlsUrl(String url) {
+    final lower = url.toLowerCase();
+    return lower.contains('.m3u8') ||
+        lower.contains('/api/manifest/hls_') ||
+        lower.contains('hls_variant') ||
+        lower.contains('hls_playlist');
+  }
 
   mk.Player? _player;
   mk_video.VideoController? _controller;
@@ -585,10 +600,10 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
     _firstFrameRendered = true;
     _errorMessage = null;
     _notifyStatusCallbacks();
-    // Let position/buffering settle briefly (60ms) if still zero on a mid-song start,
+    // Let position/buffering settle briefly if still buffering on a mid-song start,
     // otherwise evaluate lock immediately.
     if (_videoBuffering) {
-      _schedulePreLockSettleCheck(const Duration(milliseconds: 220));
+      _schedulePreLockSettleCheck(const Duration(milliseconds: 80));
     } else {
       _evaluateSyncLock();
     }
@@ -630,6 +645,11 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
       if (mounted) {
         setState(() {});
       }
+      if (startPlayback) {
+        // Engage proportional rate catch-up immediately if the first visible
+        // frame started slightly behind audio instead of waiting 350ms.
+        _runPeriodicSync();
+      }
     }
   }
 
@@ -645,10 +665,10 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
     final player = _player;
     if (player == null) return;
 
-    // Wait until libmpv finishes demuxing/decoding the target segment.
+    // Wait briefly until libmpv finishes demuxing/decoding the target segment.
     _videoBuffering = player.state.buffering;
     if (_videoBuffering && _preLockSettleTimer == null) {
-      _schedulePreLockSettleCheck(const Duration(milliseconds: 250));
+      _schedulePreLockSettleCheck(const Duration(milliseconds: 90));
       return;
     }
 
@@ -666,6 +686,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
       preLockSeekAttempts: _preLockSeekAttempts,
       maxPreLockSeekAttempts: _maxPreLockSeekAttempts,
       trackDuration: trackDur,
+      softCatchupBehindSec: _liveSoftCatchupBehindSec,
     );
 
     switch (decision.action) {
@@ -762,7 +783,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
           .then((_) {
             if (_disposed || !mounted || gen != _lockGeneration) return;
             // Allow mpv to decode the exact frame and publish updated position.
-            _schedulePreLockSettleCheck(const Duration(milliseconds: 160));
+            _schedulePreLockSettleCheck(const Duration(milliseconds: 80));
           })
           .catchError((_) {
             if (_disposed || !mounted || gen != _lockGeneration) return;
@@ -850,7 +871,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
       _setPropertyAsync(platform, 'aid', 'no'),
       _setPropertyAsync(platform, 'ytdl', 'no'),
       _setPropertyAsync(platform, 'hwdec', 'no'),
-      _setPropertyAsync(platform, 'vd-lavc-threads', '2'),
+      _setPropertyAsync(platform, 'vd-lavc-threads', '4'),
       // Balanced non-bursty HLS buffers so video does not saturate bandwidth or
       // starve primary audio; keep-open=yes prevents unloading texture on hiccup.
       // NOTE: Do NOT set multiple_requests=1 or reconnect_streamed=1 on HLS.
@@ -1105,6 +1126,7 @@ final class _SyncedVideoViewportState extends State<SyncedVideoViewport> {
             liveAudioPosition: liveAudioPos,
             isPlaying: isPlaying,
             trackDuration: trackDur,
+            isHls: _isHlsUrl(url),
           );
     final startProp = formatMpvStartProperty(startOffset);
 

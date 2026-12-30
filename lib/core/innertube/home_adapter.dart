@@ -14,8 +14,12 @@ final class HomeAdapter {
 
   final InnerTubeClient _client;
 
-  Future<HomeFeed> fetchHome() async {
-    final json = await _client.post('browse', {'browseId': homeBrowseId});
+  Future<HomeFeed> fetchHome({String? params}) async {
+    final body = <String, dynamic>{'browseId': homeBrowseId};
+    if (params != null && params.trim().isNotEmpty) {
+      body['params'] = params.trim();
+    }
+    final json = await _client.post('browse', body);
     return parseHomeResponse(json);
   }
 
@@ -40,9 +44,21 @@ final class HomeAdapter {
     }
 
     final rows = <FeedRow>[];
+    String? trailingContinuation;
     for (final rawShelf in asJsonList(sectionList['contents'])) {
       final shelfWrapper = asJsonMap(rawShelf);
       if (shelfWrapper == null) continue;
+
+      final contItem = asJsonMap(shelfWrapper['continuationItemRenderer']);
+      if (contItem != null) {
+        final contEndpoint = asJsonMap(contItem['continuationEndpoint']);
+        final contCmd = asJsonMap(contEndpoint?['continuationCommand']);
+        final token = asNonEmptyString(contCmd?['token']);
+        if (token != null) {
+          trailingContinuation ??= token;
+        }
+        continue;
+      }
 
       final row = _parseShelf(shelfWrapper);
       if (row != null && row.items.isNotEmpty) {
@@ -50,8 +66,61 @@ final class HomeAdapter {
       }
     }
 
-    final continuation = extractContinuationToken(sectionList['continuations']);
-    return HomeFeed(rows: List.unmodifiable(rows), continuation: continuation);
+    final continuation =
+        extractContinuationToken(sectionList['continuations']) ??
+        trailingContinuation;
+    final moodChips = _parseMoodChips(json, sectionList);
+    return HomeFeed(
+      rows: List.unmodifiable(rows),
+      continuation: continuation,
+      moodChips: List.unmodifiable(moodChips),
+    );
+  }
+
+  static List<HomeMoodChip> _parseMoodChips(
+    Map<String, dynamic> root,
+    Map<String, dynamic> sectionList,
+  ) {
+    Map<String, dynamic>? findChipCloud(Map<String, dynamic>? header) {
+      if (header == null) return null;
+      return asJsonMap(header['chipCloudRenderer']) ??
+          asJsonMap(header['musicChipCloudRenderer']);
+    }
+
+    final chipCloud =
+        findChipCloud(asJsonMap(sectionList['header'])) ??
+        findChipCloud(asJsonMap(root['header']));
+    if (chipCloud == null) return const [];
+
+    final chips = <HomeMoodChip>[];
+    final seenParams = <String>{};
+    for (final rawChip in asJsonList(chipCloud['chips'])) {
+      final wrapper = asJsonMap(rawChip);
+      final renderer = asJsonMap(wrapper?['chipCloudChipRenderer']);
+      if (renderer == null) continue;
+
+      final label = extractRunsText(renderer['text'])?.trim() ?? '';
+      if (label.isEmpty) continue;
+
+      final navEndpoint = asJsonMap(renderer['navigationEndpoint']);
+      final browseEndpoint = asJsonMap(navEndpoint?['browseEndpoint']);
+      final params = asNonEmptyString(browseEndpoint?['params']);
+      if (params == null || !seenParams.add(params)) continue;
+
+      final deselectCmd = asJsonMap(renderer['onDeselectedCommand']);
+      final deselectBrowse = asJsonMap(deselectCmd?['browseEndpoint']);
+      final deselectParams = asNonEmptyString(deselectBrowse?['params']);
+
+      chips.add(
+        HomeMoodChip(
+          label: label,
+          params: params,
+          isSelected: renderer['isSelected'] == true,
+          deselectParams: deselectParams,
+        ),
+      );
+    }
+    return chips;
   }
 
   static Map<String, dynamic>? _findSectionList(Map<String, dynamic> json) {

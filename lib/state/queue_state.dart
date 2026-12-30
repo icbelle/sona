@@ -38,6 +38,7 @@ final class QueueState extends ChangeNotifier {
   })?
   _onPlayQueueItem;
   Future<void> Function()? _onQueueMutated;
+  void Function(Track enrichedTrack)? _onActiveTrackMetadataEnriched;
   Duration Function()? _getCurrentPosition;
   Future<CommandResult> Function()? _onSeekToStart;
 
@@ -70,6 +71,7 @@ final class QueueState extends ChangeNotifier {
     })
     onPlayQueueItem,
     required Future<void> Function() onQueueMutated,
+    void Function(Track enrichedTrack)? onActiveTrackMetadataEnriched,
     Duration Function()? getCurrentPosition,
     Future<CommandResult> Function()? onSeekToStart,
     bool Function(String videoId)? isTrackDisliked,
@@ -77,6 +79,9 @@ final class QueueState extends ChangeNotifier {
   }) {
     _onPlayQueueItem = onPlayQueueItem;
     _onQueueMutated = onQueueMutated;
+    if (onActiveTrackMetadataEnriched != null) {
+      _onActiveTrackMetadataEnriched = onActiveTrackMetadataEnriched;
+    }
     _getCurrentPosition = getCurrentPosition;
     _onSeekToStart = onSeekToStart;
     if (isTrackDisliked != null) _isTrackDisliked = isTrackDisliked;
@@ -379,132 +384,205 @@ final class QueueState extends ChangeNotifier {
     RadioPage? prefetchedPage,
   }) async {
     final generation = ++_selectionGeneration;
-    _snapshot = _snapshot.copyWith(autoExtending: true, seedTrack: seed);
-    notifyListeners();
 
-    try {
-      final page =
-          prefetchedPage ?? await _radioAdapter.startRadio(seed.videoId);
-      if (generation != _selectionGeneration) {
-        return const CommandFailure(
-          InvalidState('Queue selection superseded.'),
-        );
-      }
-      final allTracks = page.tracks;
+    // Fast path: when starting playback on a fresh click (no prefetched page),
+    // start playing `seed` immediately at t=0 in parallel with the InnerTube
+    // `/next` radio request so audio never waits ~500–900ms for Up Next to load.
+    final startPlaybackInParallel =
+        autoPlay && prefetchedPage == null && _onPlayQueueItem != null;
 
-      if (allTracks.isEmpty) {
-        _primaryItems = [
-          QueueItem(track: seed, origin: origin, isAutoplay: false),
-        ];
-        _autoplayItems = const [];
-      } else if (allTracks.first.videoId == seed.videoId) {
-        // Index 0 (the requested seed track) is primary; subsequent radio items are autoplay.
-        final mergedPrimary = _mergeSeedWithRadioTrack(seed, allTracks.first);
-        _primaryItems = [
-          QueueItem(track: mergedPrimary, origin: origin, isAutoplay: false),
-        ];
-        _autoplayItems = _tracksToQueueItems(
-          allTracks
-              .skip(1)
-              .where((t) => !_isDisliked(t.videoId))
-              .toList(growable: false),
-          QueueOrigin.radio,
-          isAutoplay: true,
-        );
-      } else {
-        // Radio substituted a different track at index 0; keep the exact requested
-        // seed track at index 0 and queue the radio items cleanly behind it.
-        Track? matchingInPage;
-        for (final t in allTracks) {
-          if (t.videoId == seed.videoId) {
-            matchingInPage = t;
-            break;
-          }
-        }
-        final primaryTrack = matchingInPage != null
-            ? _mergeSeedWithRadioTrack(seed, matchingInPage)
-            : seed;
-        _primaryItems = [
-          QueueItem(track: primaryTrack, origin: origin, isAutoplay: false),
-        ];
-        _autoplayItems = _tracksToQueueItems(
-          allTracks
-              .where(
-                (t) => t.videoId != seed.videoId && !_isDisliked(t.videoId),
-              )
-              .toList(growable: false),
-          QueueOrigin.radio,
-          isAutoplay: true,
-        );
-      }
-
-      _continuation = page.continuation;
+    Future<CommandResult>? parallelPlayFuture;
+    if (startPlaybackInParallel) {
+      final initialItem = QueueItem(
+        track: seed,
+        origin: origin,
+        isAutoplay: false,
+      );
+      _primaryItems = [initialItem];
+      _autoplayItems = const [];
+      _continuation = null;
       _unshuffledPrimary = null;
       _unshuffledAutoplay = null;
-
-      final selectedChip = _findSelectedChip(page.chips);
-      final effective = _effectiveItems();
-      final activeSeed = effective.isNotEmpty ? effective.first.track : seed;
       _snapshot = QueueSnapshot(
-        items: effective,
-        currentIndex: effective.isEmpty ? -1 : 0,
-        primaryCount: _primaryItems.length,
+        items: List<QueueItem>.unmodifiable(_primaryItems),
+        currentIndex: 0,
+        primaryCount: 1,
         autoplayEnabled: _snapshot.autoplayEnabled,
-        autoExtending: false,
-        seedTrack: activeSeed,
-        hasMore: _continuation != null,
-        lyricsBrowseId: page.lyricsBrowseId,
-        lyricsBrowseVideoId: page.lyricsBrowseId != null ? seed.videoId : null,
-        relatedBrowseId: page.relatedBrowseId,
+        autoExtending: true,
+        seedTrack: seed,
+        hasMore: false,
+        lyricsBrowseId: null,
+        lyricsBrowseVideoId: null,
+        relatedBrowseId: null,
         relatedFeed: null,
         relatedLoading: false,
-        moodChips: page.chips,
-        activeChipPlaylistId: selectedChip?.playlistId,
+        moodChips: const [],
+        activeChipPlaylistId: null,
         loadingChip: false,
-        sourceLabel: activeSeed.title,
+        sourceLabel: seed.title,
         repeatMode: _snapshot.repeatMode,
         shuffleEnabled: false,
       );
-      await _onQueueMutated?.call();
-      if (generation != _selectionGeneration) {
-        return const CommandFailure(
-          InvalidState('Queue selection superseded.'),
-        );
-      }
-
-      CommandResult result = CommandSuccess<int>(effective.length);
-      if (autoPlay && effective.isNotEmpty && _onPlayQueueItem != null) {
-        final playRes = await _onPlayQueueItem!(
-          effective.first,
-          explicitSkip: false,
-          startPosition: startPosition,
-        );
-        if (!playRes.ok) {
-          result = playRes;
-        }
-      }
-      if (generation != _selectionGeneration) {
-        return const CommandFailure(
-          InvalidState('Queue selection superseded.'),
-        );
-      }
-      _lastResult = result;
       notifyListeners();
-      _maybeAutoExtend();
-      return result;
+      parallelPlayFuture = _onPlayQueueItem!(
+        initialItem,
+        explicitSkip: false,
+        startPosition: startPosition,
+      );
+    } else {
+      _snapshot = _snapshot.copyWith(autoExtending: true, seedTrack: seed);
+      notifyListeners();
+    }
+
+    RadioPage? page;
+    Object? radioError;
+    try {
+      page = prefetchedPage ?? await _radioAdapter.startRadio(seed.videoId);
     } catch (e) {
-      if (generation != _selectionGeneration) {
-        return const CommandFailure(
-          InvalidState('Queue selection superseded.'),
+      radioError = e;
+    }
+
+    if (generation != _selectionGeneration) {
+      if (parallelPlayFuture != null) {
+        unawaited(
+          parallelPlayFuture.catchError((_) => const CommandSuccess<void>()),
         );
       }
-      final failure = mapInnerTubeException(e);
+      return const CommandFailure(InvalidState('Queue selection superseded.'));
+    }
+
+    if (radioError != null || page == null) {
       _snapshot = _snapshot.copyWith(autoExtending: false);
+      if (parallelPlayFuture != null) {
+        final playRes = await parallelPlayFuture;
+        if (generation != _selectionGeneration) {
+          return const CommandFailure(
+            InvalidState('Queue selection superseded.'),
+          );
+        }
+        final result = playRes.ok
+            ? CommandSuccess<int>(_snapshot.items.length)
+            : playRes;
+        _lastResult = result;
+        notifyListeners();
+        return result;
+      }
+      final failure = mapInnerTubeException(
+        radioError ?? StateError('Empty radio page'),
+      );
       final result = CommandFailure(failure);
       _lastResult = result;
       notifyListeners();
       return result;
     }
+
+    final allTracks = page.tracks;
+
+    if (allTracks.isEmpty) {
+      _primaryItems = [
+        QueueItem(track: seed, origin: origin, isAutoplay: false),
+      ];
+      _autoplayItems = const [];
+    } else if (allTracks.first.videoId == seed.videoId) {
+      // Index 0 (the requested seed track) is primary; subsequent radio items are autoplay.
+      final mergedPrimary = _mergeSeedWithRadioTrack(seed, allTracks.first);
+      _primaryItems = [
+        QueueItem(track: mergedPrimary, origin: origin, isAutoplay: false),
+      ];
+      _autoplayItems = _tracksToQueueItems(
+        allTracks
+            .skip(1)
+            .where((t) => !_isDisliked(t.videoId))
+            .toList(growable: false),
+        QueueOrigin.radio,
+        isAutoplay: true,
+      );
+    } else {
+      // Radio substituted a different track at index 0; keep the exact requested
+      // seed track at index 0 and queue the radio items cleanly behind it.
+      Track? matchingInPage;
+      for (final t in allTracks) {
+        if (t.videoId == seed.videoId) {
+          matchingInPage = t;
+          break;
+        }
+      }
+      final primaryTrack = matchingInPage != null
+          ? _mergeSeedWithRadioTrack(seed, matchingInPage)
+          : seed;
+      _primaryItems = [
+        QueueItem(track: primaryTrack, origin: origin, isAutoplay: false),
+      ];
+      _autoplayItems = _tracksToQueueItems(
+        allTracks
+            .where((t) => t.videoId != seed.videoId && !_isDisliked(t.videoId))
+            .toList(growable: false),
+        QueueOrigin.radio,
+        isAutoplay: true,
+      );
+    }
+
+    _continuation = page.continuation;
+    _unshuffledPrimary = null;
+    _unshuffledAutoplay = null;
+
+    final selectedChip = _findSelectedChip(page.chips);
+    final effective = _effectiveItems();
+    final activeSeed = effective.isNotEmpty ? effective.first.track : seed;
+    _snapshot = QueueSnapshot(
+      items: effective,
+      currentIndex: effective.isEmpty ? -1 : 0,
+      primaryCount: _primaryItems.length,
+      autoplayEnabled: _snapshot.autoplayEnabled,
+      autoExtending: false,
+      seedTrack: activeSeed,
+      hasMore: _continuation != null,
+      lyricsBrowseId: page.lyricsBrowseId,
+      lyricsBrowseVideoId: page.lyricsBrowseId != null ? seed.videoId : null,
+      relatedBrowseId: page.relatedBrowseId,
+      relatedFeed: null,
+      relatedLoading: false,
+      moodChips: page.chips,
+      activeChipPlaylistId: selectedChip?.playlistId,
+      loadingChip: false,
+      sourceLabel: activeSeed.title,
+      repeatMode: _snapshot.repeatMode,
+      shuffleEnabled: false,
+    );
+
+    if (startPlaybackInParallel && effective.isNotEmpty) {
+      _onActiveTrackMetadataEnriched?.call(effective.first.track);
+      notifyListeners();
+    }
+
+    await _onQueueMutated?.call();
+    if (generation != _selectionGeneration) {
+      return const CommandFailure(InvalidState('Queue selection superseded.'));
+    }
+
+    CommandResult result = CommandSuccess<int>(effective.length);
+    if (parallelPlayFuture != null) {
+      final playRes = await parallelPlayFuture;
+      if (!playRes.ok) {
+        result = playRes;
+      }
+    } else if (autoPlay && effective.isNotEmpty && _onPlayQueueItem != null) {
+      final playRes = await _onPlayQueueItem!(
+        effective.first,
+        explicitSkip: false,
+        startPosition: startPosition,
+      );
+      if (!playRes.ok) {
+        result = playRes;
+      }
+    }
+    if (generation != _selectionGeneration) {
+      return const CommandFailure(InvalidState('Queue selection superseded.'));
+    }
+    _lastResult = result;
+    notifyListeners();
+    _maybeAutoExtend();
+    return result;
   }
 
   /// Toggles Autoplay (`Autoplay`).
@@ -1343,6 +1421,135 @@ final class QueueState extends ChangeNotifier {
       nextIndex = 0;
     } else if (clamped <= nextIndex) {
       nextIndex = (nextIndex + 1).clamp(0, effective.length - 1);
+    }
+
+    _snapshot = _snapshot.copyWith(
+      items: effective,
+      currentIndex: nextIndex,
+      primaryCount: _primaryItems.length,
+    );
+    const result = CommandSuccess<void>();
+    _lastResult = result;
+    notifyListeners();
+    await _onQueueMutated?.call();
+    return result;
+  }
+
+  /// Removes multiple queue indices atomically and returns the removed
+  /// `(index, item)` entries in ascending index order for single-step Undo.
+  Future<List<({int index, QueueItem item})>> removeIndices(
+    Iterable<int> indices,
+  ) async {
+    final total = _snapshot.items.length;
+    final uniqueAsc = indices.where((i) => i >= 0 && i < total).toSet().toList()
+      ..sort();
+    if (uniqueAsc.isEmpty) return const [];
+
+    final removed = <({int index, QueueItem item})>[
+      for (final idx in uniqueAsc) (index: idx, item: _snapshot.items[idx]),
+    ];
+
+    final updatedPrimary = List<QueueItem>.of(_primaryItems);
+    final updatedAuto = List<QueueItem>.of(_autoplayItems);
+    final primaryBoundary = updatedPrimary.length;
+    var nextIndex = _snapshot.currentIndex;
+    var removedCurrent = false;
+
+    for (final idx in uniqueAsc.reversed) {
+      if (idx == _snapshot.currentIndex) {
+        removedCurrent = true;
+      } else if (idx < nextIndex) {
+        nextIndex--;
+      }
+      if (idx < primaryBoundary) {
+        updatedPrimary.removeAt(idx);
+      } else {
+        final autoIdx = idx - primaryBoundary;
+        if (autoIdx >= 0 && autoIdx < updatedAuto.length) {
+          updatedAuto.removeAt(autoIdx);
+        }
+      }
+    }
+
+    _primaryItems = List<QueueItem>.unmodifiable(updatedPrimary);
+    _autoplayItems = List<QueueItem>.unmodifiable(updatedAuto);
+
+    final effective = _effectiveItems();
+    if (effective.isEmpty) {
+      nextIndex = -1;
+    } else if (nextIndex < 0) {
+      nextIndex = 0;
+    } else if (nextIndex >= effective.length) {
+      nextIndex = effective.length - 1;
+    }
+
+    if (removedCurrent && nextIndex >= 0 && nextIndex >= _primaryItems.length) {
+      _promoteAutoplayThrough(nextIndex);
+    }
+
+    final finalEffective = _effectiveItems();
+    _snapshot = _snapshot.copyWith(
+      items: finalEffective,
+      currentIndex: nextIndex,
+      primaryCount: _primaryItems.length,
+      clearLyricsBrowseId: removedCurrent,
+      clearRelatedFeed: removedCurrent,
+      clearRelatedBrowseId: removedCurrent,
+    );
+    _lastResult = const CommandSuccess<void>();
+    notifyListeners();
+    await _onQueueMutated?.call();
+    return removed;
+  }
+
+  /// Restores multiple removed `(index, item)` queue entries atomically (Undo).
+  Future<CommandResult> insertMany(
+    List<({int index, QueueItem item})> entries,
+  ) async {
+    if (entries.isEmpty) return const CommandSuccess<void>();
+    final sorted = List<({int index, QueueItem item})>.of(entries)
+      ..sort((a, b) => a.index.compareTo(b.index));
+
+    final updatedPrimary = List<QueueItem>.of(_primaryItems);
+    final updatedAuto = List<QueueItem>.of(_autoplayItems);
+    var nextIndex = _snapshot.currentIndex;
+
+    for (final entry in sorted) {
+      final total = updatedPrimary.length + updatedAuto.length;
+      final clamped = entry.index.clamp(0, total);
+      if (clamped <= updatedPrimary.length) {
+        updatedPrimary.insert(
+          clamped,
+          entry.item.isAutoplay
+              ? entry.item.copyWith(isAutoplay: false)
+              : entry.item,
+        );
+      } else {
+        final autoIdx = (clamped - updatedPrimary.length).clamp(
+          0,
+          updatedAuto.length,
+        );
+        updatedAuto.insert(
+          autoIdx,
+          !entry.item.isAutoplay
+              ? entry.item.copyWith(isAutoplay: true)
+              : entry.item,
+        );
+      }
+      if (nextIndex < 0) {
+        nextIndex = 0;
+      } else if (clamped <= nextIndex) {
+        nextIndex++;
+      }
+    }
+
+    _primaryItems = List<QueueItem>.unmodifiable(updatedPrimary);
+    _autoplayItems = List<QueueItem>.unmodifiable(updatedAuto);
+    final effective = _effectiveItems();
+    if (effective.isNotEmpty) {
+      nextIndex = nextIndex.clamp(0, effective.length - 1);
+    } else {
+      nextIndex = -1;
     }
 
     _snapshot = _snapshot.copyWith(

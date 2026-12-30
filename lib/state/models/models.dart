@@ -75,6 +75,7 @@ export 'package:ytmusic_client/core/innertube/models/models.dart'
         FeedRow,
         FeedTrack,
         HomeFeed,
+        HomeMoodChip,
         LibraryPlaylist,
         LoudnessInfo,
         PinnedSidebarPlaylist,
@@ -154,6 +155,12 @@ export 'package:ytmusic_client/core/sync/sync_models.dart'
         SyncPhase,
         SyncRunResult,
         SyncStatus;
+export 'package:ytmusic_client/state/models/home_layout.dart'
+    show DiscoveredHomeShelf, HomeLayoutPreferences, HomeShelfKey;
+export 'package:ytmusic_client/state/models/home_smart_shelves.dart'
+    show HomeSmartShelvesBuilder, SmartHomeShelfData;
+export 'package:ytmusic_client/state/models/sleep_timer.dart'
+    show SleepTimerMode, SleepTimerSnapshot;
 
 enum LinkPreviewPhase { idle, loading, ready, error }
 
@@ -247,7 +254,10 @@ final class HomeSnapshot {
   const HomeSnapshot({
     this.loading = false,
     this.loadingMore = false,
+    this.loadingMoodChip = false,
     this.feed,
+    this.moodChips = const [],
+    this.activeMoodChipParams,
     this.error,
   });
 
@@ -255,20 +265,32 @@ final class HomeSnapshot {
 
   final bool loading;
   final bool loadingMore;
+  final bool loadingMoodChip;
   final HomeFeed? feed;
+  final List<HomeMoodChip> moodChips;
+  final String? activeMoodChipParams;
   final AppFailure? error;
 
   HomeSnapshot copyWith({
     bool? loading,
     bool? loadingMore,
+    bool? loadingMoodChip,
     HomeFeed? feed,
+    List<HomeMoodChip>? moodChips,
+    String? activeMoodChipParams,
+    bool clearActiveMoodChip = false,
     AppFailure? error,
     bool clearError = false,
   }) {
     return HomeSnapshot(
       loading: loading ?? this.loading,
       loadingMore: loadingMore ?? this.loadingMore,
+      loadingMoodChip: loadingMoodChip ?? this.loadingMoodChip,
       feed: feed ?? this.feed,
+      moodChips: moodChips ?? this.moodChips,
+      activeMoodChipParams: clearActiveMoodChip
+          ? null
+          : (activeMoodChipParams ?? this.activeMoodChipParams),
       error: clearError ? null : (error ?? this.error),
     );
   }

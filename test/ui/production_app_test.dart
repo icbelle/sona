@@ -6487,29 +6487,35 @@ Get-FileHash Sona-Setup-1.0.4.exe -Algorithm SHA256
       );
       await tester.pumpAndSettle();
 
-      // Open menu -> verify YouTube Music thumbs Like & Dislike (no heart).
+      // Open menu -> verify top YouTube Music thumbs Like & Dislike icon bar
+      // (no text rows for Like/Dislike, no heart icon, proper tooltips).
       await tester.tap(find.byKey(const ValueKey('open-track-menu')));
       await tester.pumpAndSettle();
-      expect(find.text(strings.actionLike), findsOneWidget);
-      expect(find.text(strings.actionDislike), findsOneWidget);
+      expect(find.byKey(const Key('track_menu_rating_bar')), findsOneWidget);
+      expect(find.byKey(const Key('track_menu_like_btn')), findsOneWidget);
+      expect(find.byKey(const Key('track_menu_dislike_btn')), findsOneWidget);
+      expect(find.text(strings.actionLike), findsNothing);
+      expect(find.text(strings.actionDislike), findsNothing);
+      expect(find.byTooltip(strings.actionLike), findsOneWidget);
+      expect(find.byTooltip(strings.actionDislike), findsOneWidget);
       expect(find.byIcon(SonaIcons.like), findsOneWidget);
       expect(find.byIcon(SonaIcons.dislike), findsOneWidget);
       expect(find.byIcon(SonaIcons.heart), findsNothing);
 
-      // Tap Like -> updates library state and changes label/icon to Remove like.
-      await tester.tap(find.text(strings.actionLike));
+      // Tap Like -> updates library state and changes tooltip/icon to Remove like.
+      await tester.tap(find.byKey(const Key('track_menu_like_btn')));
       await tester.pumpAndSettle();
       expect(app.library.isLiked(track.videoId), isTrue);
       expect(ratingPaths.last, endsWith('/like/like'));
 
       await tester.tap(find.byKey(const ValueKey('open-track-menu')));
       await tester.pumpAndSettle();
-      expect(find.text(strings.actionUnlike), findsOneWidget);
+      expect(find.byTooltip(strings.actionUnlike), findsOneWidget);
       expect(find.byIcon(SonaIcons.likeActive), findsOneWidget);
-      expect(find.text(strings.actionDislike), findsOneWidget);
+      expect(find.byTooltip(strings.actionDislike), findsOneWidget);
 
       // Tap Dislike -> updates library state and switches Dislike to Remove dislike.
-      await tester.tap(find.text(strings.actionDislike));
+      await tester.tap(find.byKey(const Key('track_menu_dislike_btn')));
       await tester.pumpAndSettle();
       expect(app.library.isDisliked(track.videoId), isTrue);
       expect(app.library.isLiked(track.videoId), isFalse);
@@ -6517,8 +6523,8 @@ Get-FileHash Sona-Setup-1.0.4.exe -Algorithm SHA256
 
       await tester.tap(find.byKey(const ValueKey('open-track-menu')));
       await tester.pumpAndSettle();
-      expect(find.text(strings.actionLike), findsOneWidget);
-      expect(find.text(strings.actionUndislike), findsOneWidget);
+      expect(find.byTooltip(strings.actionLike), findsOneWidget);
+      expect(find.byTooltip(strings.actionUndislike), findsOneWidget);
       expect(find.byIcon(SonaIcons.dislikeActive), findsOneWidget);
       expect(tester.takeException(), isNull);
     },

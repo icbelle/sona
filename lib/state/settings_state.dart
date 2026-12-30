@@ -481,6 +481,7 @@ final class SettingsState extends ChangeNotifier {
   ThemeColorMode _themeColorMode = ThemeColorMode.dynamicAlbumArt;
   String _staticThemeColorId = kDefaultStaticThemeColorId;
   String _localeCode = defaultLocaleCode;
+  HomeLayoutPreferences _homeLayout = HomeLayoutPreferences.defaults;
   List<Track> _pinnedTracks = const [];
   Track? _lastPlayedTrack;
   CommandResult? _lastResult;
@@ -559,6 +560,63 @@ final class SettingsState extends ChangeNotifier {
 
   /// The bundled locale overrides legacy account preferences.
   String get localeCode => _localeCode;
+
+  /// Persisted per-profile Home screen shelf order, visibility, mood filter
+  /// toggle, and remembered YouTube Music shelf catalog.
+  HomeLayoutPreferences get homeLayout => _homeLayout;
+
+  Future<void> setHomeMoodFiltersEnabled(bool enabled) async {
+    final next = _homeLayout.withMoodFilters(enabled);
+    if (next == _homeLayout) return;
+    _homeLayout = next;
+    notifyListeners();
+    await _persistChangedKeys(profileChanges: {'homeLayout': next.toJson()});
+  }
+
+  Future<void> setHomeShelfVisible(
+    String shelfKey, {
+    required bool visible,
+    required List<String> displayedOrder,
+  }) async {
+    final next = _homeLayout.withVisibility(
+      shelfKey,
+      visible: visible,
+      displayedOrder: displayedOrder,
+    );
+    if (next == _homeLayout) return;
+    _homeLayout = next;
+    notifyListeners();
+    await _persistChangedKeys(profileChanges: {'homeLayout': next.toJson()});
+  }
+
+  Future<void> reorderHomeShelves(
+    List<String> displayedOrder,
+    int from,
+    int to,
+  ) async {
+    final next = _homeLayout.withReorder(displayedOrder, from, to);
+    if (next == _homeLayout) return;
+    _homeLayout = next;
+    notifyListeners();
+    await _persistChangedKeys(profileChanges: {'homeLayout': next.toJson()});
+  }
+
+  Future<void> recordDiscoveredHomeShelves(List<FeedRow> rows) async {
+    if (_disposed || rows.isEmpty) return;
+    final next = _homeLayout.mergeDiscoveredYouTubeShelves(rows);
+    if (next == _homeLayout) return;
+    _homeLayout = next;
+    notifyListeners();
+    await _persistChangedKeys(profileChanges: {'homeLayout': next.toJson()});
+  }
+
+  Future<void> resetHomeLayout() async {
+    final next = _homeLayout.resetToDefault();
+    if (next == _homeLayout) return;
+    _homeLayout = next;
+    notifyListeners();
+    await _persistChangedKeys(profileChanges: {'homeLayout': next.toJson()});
+  }
 
   /// Tracks pinned to "Listen again" / Quick Access (persisted in SettingsStore).
   static const quickAccessLimit = 9;
@@ -735,6 +793,7 @@ final class SettingsState extends ChangeNotifier {
     'localeCode': defaultLocaleCode,
     'customDisplayName': '',
     'customAvatarPath': '',
+    'homeLayout': HomeLayoutPreferences.defaults.toJson(),
     'pinnedTracks': const [],
   };
 
@@ -793,6 +852,9 @@ final class SettingsState extends ChangeNotifier {
     _localeCode = normalizeLocaleCode(rawLocale);
     _customDisplayName = optionalText('customDisplayName');
     _customAvatarPath = optionalText('customAvatarPath');
+    _homeLayout = HomeLayoutPreferences.fromJson(
+      _records['${prefix}homeLayout'],
+    );
     localVolume = value<num>('localVolume').clamp(0, 1).toDouble();
     localAutoplay = value<bool>('localAutoplay');
     _pinnedTracks = const [];

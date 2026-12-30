@@ -95,6 +95,11 @@ abstract final class SonaIcons {
 
   static const IconData more = PhosphorIconsBold.dotsThreeVertical;
   static const IconData dragHandle = PhosphorIconsRegular.dotsSixVertical;
+  static const IconData minus = PhosphorIconsBold.minus;
+
+  static const IconData sleepTimer = PhosphorIconsRegular.moon;
+  static const IconData sleepTimerActive = PhosphorIconsFill.moon;
+  static const IconData sleepTimerEndOfTrack = PhosphorIconsBold.skipForward;
 
   // ── Actions, Status & Entity Placeholders ─────────────────────────────────
   static const IconData musicNote = PhosphorIconsRegular.musicNoteSimple;
@@ -109,6 +114,8 @@ abstract final class SonaIcons {
   static const IconData checkCircle = PhosphorIconsRegular.checkCircle;
   static const IconData checkCircleFill = PhosphorIconsFill.checkCircle;
   static const IconData check = PhosphorIconsBold.check;
+  static const IconData selectCheck = PhosphorIconsRegular.checkSquare;
+  static const IconData editHome = PhosphorIconsRegular.squaresFour;
 
   static const IconData trash = PhosphorIconsRegular.trash;
   static const IconData removeCircle = PhosphorIconsRegular.minusCircle;

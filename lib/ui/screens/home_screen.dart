@@ -327,26 +327,44 @@ final class _HomeScreenState extends State<HomeScreen> {
     return result;
   }
 
+  List<FeedItem> _filterItems(List<FeedItem> items) {
+    final query = widget.filterQuery.trim().toLowerCase();
+    if (query.isEmpty) return items;
+    return items.where((item) {
+      final haystack = switch (item) {
+        FeedTrack(:final track) => '${track.title} ${track.artistLabel}',
+        FeedAlbum(:final album) => album.name,
+        FeedArtist(:final name) => name,
+        FeedPlaylist(:final title) => title,
+      }.toLowerCase();
+      return haystack.contains(query);
+    }).toList();
+  }
+
   List<FeedRow> _filterRows(List<FeedRow> rows) {
     final query = widget.filterQuery.trim().toLowerCase();
     if (query.isEmpty) return rows;
     final filtered = <FeedRow>[];
     for (final row in rows) {
-      final matching = row.items.where((item) {
-        final haystack = switch (item) {
-          FeedTrack(:final track) => '${track.title} ${track.artistLabel}',
-          FeedAlbum(:final album) => album.name,
-          FeedArtist(:final name) => name,
-          FeedPlaylist(:final title) => title,
-        }.toLowerCase();
-        return haystack.contains(query);
-      }).toList();
+      final matching = _filterItems(row.items);
       if (matching.isNotEmpty) {
         filtered.add(FeedRow(title: row.title, items: matching));
       }
     }
     return filtered;
   }
+
+  String _localShelfTitle(String key, AppStrings strings) => switch (key) {
+    HomeShelfKey.localHighlights => strings.homeShelfHighlightsTitle,
+    HomeShelfKey.localRecentCollections =>
+      strings.homeShelfRecentCollectionsTitle,
+    HomeShelfKey.localWeeklyArtists => strings.homeShelfWeeklyArtistsTitle,
+    HomeShelfKey.localHeavyRotation => strings.homeShelfHeavyRotationTitle,
+    HomeShelfKey.localNewFromArtists => strings.homeShelfNewFromArtistsTitle,
+    HomeShelfKey.localTimeOfDay => strings.homeShelfTimeOfDayTitle,
+    HomeShelfKey.localShortcuts => strings.homeShelfShortcutsTitle,
+    _ => strings.homeShelfQuickAccess,
+  };
 
   Future<void> _playItem(FeedItem item) async {
     switch (item) {
@@ -523,49 +541,215 @@ final class _HomeScreenState extends State<HomeScreen> {
         final horizontalPad = isCompact ? 14.0 : 28.0;
         final activeVideoId = pbSnap.track?.videoId;
         final isPlaying = pbSnap.phase == PlaybackPhase.playing;
+        final greeting = strings.greetingForHour(
+          DateTime.now().hour,
+          displayName: app.settings.effectiveDisplayName,
+        );
+
+        final homeLayout = app.settings.homeLayout;
+        final showMoodChipsBar =
+            homeLayout.showMoodFilters && homeSnap.moodChips.isNotEmpty;
+        final isMoodFiltered =
+            homeLayout.showMoodFilters && homeSnap.activeMoodChipParams != null;
+
+        final moodChipsWidget = showMoodChipsBar
+            ? Padding(
+                padding: const EdgeInsets.only(bottom: 20),
+                child: _HomeMoodChipsBar(
+                  chips: homeSnap.moodChips,
+                  activeParams: homeSnap.activeMoodChipParams,
+                  loading: homeSnap.loadingMoodChip,
+                  strings: strings,
+                  accentColor: palette.accent,
+                  onTapChip: (chip) => unawaited(app.home.selectMoodChip(chip)),
+                ),
+              )
+            : null;
+
+        if (isMoodFiltered) {
+          return wrapWithBackdrop(
+            FeedEntrance(
+              padding: EdgeInsets.fromLTRB(horizontalPad, 4, horizontalPad, 40),
+              children: [
+                Text(
+                  greeting,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: isCompact ? 24 : 30,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.6,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                ?moodChipsWidget,
+                for (var i = 0; i < visibleRows.length; i++) ...[
+                  _HomeShelfSection(
+                    key: ValueKey('mood_shelf_${i}_${visibleRows[i].title}'),
+                    appState: app,
+                    row: visibleRows[i],
+                    strings: strings,
+                    accentColor: palette.accent,
+                    activeVideoId: activeVideoId,
+                    isPlaying: isPlaying,
+                    onPlayItem: _playItem,
+                    onTogglePlayPause: app.playback.togglePlayPause,
+                  ),
+                  const SizedBox(height: 28),
+                ],
+              ],
+            ),
+          );
+        }
+
+        final smartShelves = HomeSmartShelvesBuilder.build(
+          feed: feed,
+          exploreFeed: app.library.exploreFeed,
+          homeSessions: app.analytics.homeSessions,
+          analyticsSummary: app.analytics.current,
+          artistProfileLookup: (name) =>
+              app.analytics.artistProfileFor(name) ??
+              app.library.cachedArtistProfile(name),
+          listeningHistory: app.library.listeningHistory,
+          likedTracks: app.library.likedTracks,
+          pinnedTracks: app.settings.pinnedTracks,
+          userPinnedPlaylists: app.library.orderedSidebarPlaylists
+              .where((p) => app.library.isUserPinnedToSidebar(p.browseId))
+              .toList(growable: false),
+          allPlaylists: app.library.orderedSidebarPlaylists,
+          playlistCoverLookup: app.settings.playlistCover,
+        );
+
+        final quickAccessVisible = !homeLayout.isHidden(
+          HomeShelfKey.quickAccess,
+        );
+        final quickAccessTrackIds = quickAccessVisible
+            ? {
+                for (final entry in quickAccess)
+                  if (entry.videoId != null && entry.videoId!.isNotEmpty)
+                    entry.videoId!,
+              }
+            : const <String>{};
+
+        final rowKeys = HomeShelfKey.keysForFeedRows(visibleRows);
+        final allSections =
+            <({String key, FeedRow? row, String? titleOverride})>[
+                  (
+                    key: HomeShelfKey.quickAccess,
+                    row: null,
+                    titleOverride: null,
+                  ),
+                  for (final localKey in HomeShelfKey.allLocalShelfKeys)
+                    if ((smartShelves[localKey]?.items ?? const <FeedItem>[])
+                        .isNotEmpty)
+                      () {
+                        var filteredLocal = _filterItems(
+                          smartShelves[localKey]!.items,
+                        );
+                        if (localKey == HomeShelfKey.localShortcuts &&
+                            quickAccessTrackIds.isNotEmpty) {
+                          filteredLocal = filteredLocal
+                              .where(
+                                (item) =>
+                                    item is! FeedTrack ||
+                                    !quickAccessTrackIds.contains(
+                                      item.track.videoId,
+                                    ),
+                              )
+                              .toList(growable: false);
+                        }
+                        return (
+                          key: localKey,
+                          row: filteredLocal.isEmpty
+                              ? null
+                              : FeedRow(
+                                  title: _localShelfTitle(localKey, strings),
+                                  items: filteredLocal,
+                                ),
+                          titleOverride: _localShelfTitle(localKey, strings),
+                        );
+                      }(),
+                  for (var i = 0; i < visibleRows.length; i++)
+                    (key: rowKeys[i], row: visibleRows[i], titleOverride: null),
+                ]
+                .where(
+                  (s) => s.key == HomeShelfKey.quickAccess || s.row != null,
+                )
+                .toList(growable: false);
+
+        final orderedVisibleSections = homeLayout
+            .applyOrder(allSections, (s) => s.key)
+            .where((s) => !homeLayout.isHidden(s.key))
+            .toList(growable: false);
+
+        final quickAccessLeadsWithGreeting =
+            !showMoodChipsBar &&
+            orderedVisibleSections.isNotEmpty &&
+            orderedVisibleSections.first.key == HomeShelfKey.quickAccess;
 
         return wrapWithBackdrop(
           FeedEntrance(
             padding: EdgeInsets.fromLTRB(horizontalPad, 4, horizontalPad, 40),
             children: [
-              _QuickAccessSection(
-                greeting: strings.greetingForHour(
-                  DateTime.now().hour,
-                  displayName: app.settings.effectiveDisplayName,
+              if (!quickAccessLeadsWithGreeting) ...[
+                Text(
+                  greeting,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: isCompact ? 24 : 30,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.6,
+                    color: AppColors.textPrimary,
+                  ),
                 ),
-                isCompact: isCompact,
-                refreshEpoch: _refreshEpoch,
-                maxPages: _quickAccessMaxPages,
-                appState: app,
-                strings: strings,
-                entries: quickAccess,
-                activeVideoId: activeVideoId,
-                isPlaying: isPlaying,
-                accentColor: palette.accent,
-                onTapEntry: (entry) {
-                  if (entry.videoId != null && activeVideoId == entry.videoId) {
-                    app.playback.togglePlayPause();
-                  } else {
-                    _playItem(entry.item);
-                  }
-                },
-              ),
-              SizedBox(height: quickAccess.isNotEmpty ? 30 : 24),
-
-              for (var i = 0; i < visibleRows.length; i++) ...[
-                _HomeShelfSection(
-                  key: ValueKey('shelf_${i}_${visibleRows[i].title}'),
-                  appState: app,
-                  row: visibleRows[i],
-                  strings: strings,
-                  accentColor: palette.accent,
-                  activeVideoId: activeVideoId,
-                  isPlaying: isPlaying,
-                  onPlayItem: _playItem,
-                  onTogglePlayPause: app.playback.togglePlayPause,
-                ),
-                const SizedBox(height: 28),
+                SizedBox(height: showMoodChipsBar ? 16 : 24),
+                ?moodChipsWidget,
               ],
+
+              for (final section in orderedVisibleSections)
+                if (section.key == HomeShelfKey.quickAccess) ...[
+                  _QuickAccessSection(
+                    key: const ValueKey('home_section_quick_access'),
+                    greeting: quickAccessLeadsWithGreeting
+                        ? greeting
+                        : strings.homeShelfQuickAccess,
+                    isHeroGreeting: quickAccessLeadsWithGreeting,
+                    isCompact: isCompact,
+                    refreshEpoch: _refreshEpoch,
+                    maxPages: _quickAccessMaxPages,
+                    appState: app,
+                    strings: strings,
+                    entries: quickAccess,
+                    activeVideoId: activeVideoId,
+                    isPlaying: isPlaying,
+                    accentColor: palette.accent,
+                    onTapEntry: (entry) {
+                      if (entry.videoId != null &&
+                          activeVideoId == entry.videoId) {
+                        app.playback.togglePlayPause();
+                      } else {
+                        _playItem(entry.item);
+                      }
+                    },
+                  ),
+                  SizedBox(height: quickAccess.isNotEmpty ? 30 : 24),
+                ] else if (section.row != null) ...[
+                  _HomeShelfSection(
+                    key: ValueKey('shelf_${section.key}'),
+                    appState: app,
+                    row: section.row!,
+                    titleOverride: section.titleOverride,
+                    strings: strings,
+                    accentColor: palette.accent,
+                    activeVideoId: activeVideoId,
+                    isPlaying: isPlaying,
+                    onPlayItem: _playItem,
+                    onTogglePlayPause: app.playback.togglePlayPause,
+                  ),
+                  const SizedBox(height: 28),
+                ],
 
               if (feed != null &&
                   feed.continuation != null &&
@@ -594,7 +778,9 @@ final class _HomeScreenState extends State<HomeScreen> {
 
 final class _QuickAccessSection extends StatefulWidget {
   const _QuickAccessSection({
+    super.key,
     required this.greeting,
+    this.isHeroGreeting = true,
     required this.isCompact,
     required this.refreshEpoch,
     required this.maxPages,
@@ -608,6 +794,7 @@ final class _QuickAccessSection extends StatefulWidget {
   });
 
   final String greeting;
+  final bool isHeroGreeting;
   final bool isCompact;
   final int refreshEpoch;
   final int maxPages;
@@ -712,9 +899,11 @@ final class _QuickAccessSectionState extends State<_QuickAccessSection> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: widget.isCompact ? 24 : 30,
+                      fontSize: widget.isHeroGreeting
+                          ? (widget.isCompact ? 24 : 30)
+                          : (widget.isCompact ? 18 : 20),
                       fontWeight: FontWeight.w700,
-                      letterSpacing: -0.6,
+                      letterSpacing: widget.isHeroGreeting ? -0.6 : -0.35,
                       color: AppColors.textPrimary,
                     ),
                   ),
@@ -995,11 +1184,132 @@ final class _QuickAccessCardState extends State<_QuickAccessCard> {
   }
 }
 
+final class _HomeMoodChipsBar extends StatelessWidget {
+  const _HomeMoodChipsBar({
+    required this.chips,
+    required this.activeParams,
+    required this.loading,
+    required this.strings,
+    required this.accentColor,
+    required this.onTapChip,
+  });
+
+  final List<HomeMoodChip> chips;
+  final String? activeParams;
+  final bool loading;
+  final AppStrings strings;
+  final Color accentColor;
+  final ValueChanged<HomeMoodChip> onTapChip;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      key: const Key('home_mood_chips_bar'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (var i = 0; i < chips.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                _HomeMoodChipPill(
+                  chip: chips[i],
+                  label: strings.localizeMoodChip(chips[i].label),
+                  selected: activeParams == chips[i].params,
+                  onTap: () => onTapChip(chips[i]),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (loading)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: LinearProgressIndicator(
+              minHeight: 2,
+              color: accentColor,
+              backgroundColor: Colors.white.withValues(alpha: 0.08),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+final class _HomeMoodChipPill extends StatefulWidget {
+  const _HomeMoodChipPill({
+    required this.chip,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final HomeMoodChip chip;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_HomeMoodChipPill> createState() => _HomeMoodChipPillState();
+}
+
+final class _HomeMoodChipPillState extends State<_HomeMoodChipPill> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = widget.selected
+        ? AppColors.textPrimary
+        : (_hovered ? const Color(0xFF24242D) : const Color(0xFF17171E));
+    final fg = widget.selected ? AppColors.onOffWhite : AppColors.textPrimary;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: Key('home_mood_chip_${widget.chip.params}'),
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(10),
+          hoverColor: Colors.transparent,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 130),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: widget.selected
+                    ? AppColors.textPrimary
+                    : (_hovered ? AppColors.borderHover : AppColors.border),
+              ),
+            ),
+            child: Text(
+              widget.label,
+              maxLines: 1,
+              softWrap: false,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: fg,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 final class _HomeShelfSection extends StatefulWidget {
   const _HomeShelfSection({
     super.key,
     required this.appState,
     required this.row,
+    this.titleOverride,
     required this.strings,
     required this.accentColor,
     required this.activeVideoId,
@@ -1010,6 +1320,7 @@ final class _HomeShelfSection extends StatefulWidget {
 
   final AppState appState;
   final FeedRow row;
+  final String? titleOverride;
   final AppStrings strings;
   final Color accentColor;
   final String? activeVideoId;
@@ -1077,7 +1388,8 @@ final class _HomeShelfSectionState extends State<_HomeShelfSection> {
           children: [
             Expanded(
               child: Text(
-                widget.strings.localizeShelfTitle(widget.row.title),
+                widget.titleOverride ??
+                    widget.strings.localizeShelfTitle(widget.row.title),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -1106,7 +1418,7 @@ final class _HomeShelfSectionState extends State<_HomeShelfSection> {
         ),
         const SizedBox(height: 14),
         SizedBox(
-          height: 266,
+          height: 274,
           child: NotificationListener<ScrollMetricsNotification>(
             onNotification: (_) {
               _syncScrollExtents();

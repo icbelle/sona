@@ -1197,4 +1197,86 @@ base class AppStrings {
       'Sign in with YouTube Music first to import playlists.';
   String get linkPreviewNotFound => 'This link could not be found';
   String get linkPreviewLoading => 'Loading link preview...';
+
+  // Home layout editor & sidebar hover drawer
+  String get editHome => 'Edit Home';
+  String get editHomeSubtitle =>
+      'Show, hide, or drag shelves to reorder your Home screen.';
+  String get homeShelfQuickAccess => 'Quick Access';
+  String get done => 'Done';
+  String get resetDefaultOrder => 'Reset';
+  String get homeEditorEmpty => 'Loading Home shelves…';
+  String get homeMoodFiltersTitle => 'Mood filters';
+  String get homeMoodFiltersSubtitle =>
+      'A row of filter chips above the feed that narrows it to a single mood or genre.';
+  String get homeEditorShelvesSectionTitle => 'Home shelves';
+  String get homeShelfQuickAccessSubtitle =>
+      'Your quick picks and pinned favorites';
+  String get homeShelfHighlightsTitle => 'Highlights';
+  String get homeShelfHighlightsSubtitle =>
+      'Picks from each of the shelves below';
+  String get homeShelfRecentCollectionsTitle => 'Listen again';
+  String get homeShelfRecentCollectionsSubtitle =>
+      'Albums and playlists you recently played';
+  String get homeShelfWeeklyArtistsTitle => 'Your artists this week';
+  String get homeShelfWeeklyArtistsSubtitle => 'Your most listened artists';
+  String get homeShelfHeavyRotationTitle => 'Heavy rotation';
+  String get homeShelfHeavyRotationSubtitle => 'Albums you keep coming back to';
+  String get homeShelfNewFromArtistsTitle => 'New from your artists';
+  String get homeShelfNewFromArtistsSubtitle =>
+      'New music from artists you listen to or follow';
+  String get homeShelfTimeOfDayTitle => 'Around this time';
+  String get homeShelfTimeOfDaySubtitle =>
+      'What you listen to at this hour of the day';
+  String get homeShelfShortcutsTitle => 'Shortcuts';
+  String get homeShelfShortcutsSubtitle => 'Your pins, one click away';
+  String get homeShelfFillsAsYouListen => 'Fills as you listen';
+  String get homeShelfFromYouTubeMusic => 'From YouTube Music';
+  String get homeShelfNotInTodayFeed =>
+      'From YouTube Music · Not in today’s feed';
+
+  // Multi-select & track menu selection
+  String get actionSelect => 'Select';
+  String multiSelectCount(int count) => '$count selected';
+  String get actionRemoveFromList => 'Remove from list';
+  String multiSelectRemoveConfirmTitle(int count) => count == 1
+      ? 'Remove 1 track from list?'
+      : 'Remove $count tracks from list?';
+  String multiSelectRemoveConfirmBody(int count) => count == 1
+      ? 'The selected track will be removed from this playlist.'
+      : 'The $count selected tracks will be removed from this playlist.';
+  String toastAddedTracksToQueue(int count) =>
+      count == 1 ? 'Added 1 track to queue' : 'Added $count tracks to queue';
+  String toastAddedTracksToPlaylist(int count, String playlistName) =>
+      count == 1
+      ? 'Added to “$playlistName”'
+      : 'Added $count tracks to “$playlistName”';
+  String toastRemovedTracksFromList(int count) => count == 1
+      ? 'Removed 1 track from list'
+      : 'Removed $count tracks from list';
+  String toastRemovedTracksFromQueue(int count) => count == 1
+      ? 'Removed 1 track from queue'
+      : 'Removed $count tracks from queue';
+
+  // Sleep Timer
+  String get sleepTimerTitle => 'Sleep timer';
+  String get sleepTimerBadgeHourSuffix => 'h';
+  String sleepTimerTooltipRemaining(String clock) =>
+      'Sleep timer · $clock left';
+  String get sleepTimerTooltipEndOfTrack => 'Stops after this track';
+  String sleepTimerPresetMinutes(int minutes) => '$minutes min';
+  String get sleepTimerOneHour => '1 hour';
+  String get sleepTimerEndOfTrack => 'End of track';
+  String get sleepTimerCustomDuration => 'Custom duration';
+  String get sleepTimerStart => 'Start';
+  String get sleepTimerExtendFiveMin => '+5 min';
+  String get sleepTimerCancel => 'Cancel timer';
+  String get sleepTimerRemainingLabel => 'Remaining';
+  String sleepTimerFormatCustomMinutes(int minutes) {
+    if (minutes < 60) return sleepTimerPresetMinutes(minutes);
+    final h = minutes ~/ 60;
+    final m = minutes % 60;
+    if (m == 0) return '$h$sleepTimerBadgeHourSuffix';
+    return '$h$sleepTimerBadgeHourSuffix ${sleepTimerPresetMinutes(m)}';
+  }
 }
