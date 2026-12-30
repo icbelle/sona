@@ -4,6 +4,15 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-30
+
+### Added
+- **Instant search bar link preview card**: pasting a YouTube or YouTube Music song/video (`youtube.com/watch`, `youtu.be`, `music.youtube.com/watch`), YouTube playlist (`list=...`), or Spotify / Apple Music playlist link into the top search bar now shows a floating preview card immediately before pressing `Enter`—with a square-cropped cover (zero 16:9 letterbox bars), title, artist/duration or playlist track count, a quick **Add to queue** action for single tracks that never interrupts active playback, fixed-height loading and localized not-found states across all 7 languages, race-safe stale-request cancellation, and instant playback, playlist opening, or playlist import on click or `Enter` (`Esc`, outside click, or clearing the search bar dismisses it).
+- **Expanded Now Playing mouse-wheel volume control**: scrolling the mouse wheel over the left artwork/backdrop stage of the expanded desktop Now Playing screen now adjusts volume smoothly in controlled 5% steps (`0–100%`), unmutes automatically when scrolling up from `0%`, accumulates high-precision touchpad deltas without sudden spikes, displays a subtle auto-fading `%` indicator, and remains strictly isolated from the right `UP NEXT / LYRICS / RELATED` panel, bottom player bar, dropdowns, and dialogs.
+
+### Fixed
+- **Long-duration (1h+) player timestamp wrapping**: replaced the narrow fixed timestamp box in the player seekbar with a single-line, natural-width `tabularFigures()` layout across compact seekbars, expanded Now Playing, queue, track rows, artist pages, and search results so durations like `1:00:27` and `10:00:00` remain vertically centered on a single line without wrapping, jittering, or overlapping adjacent controls even at narrow window widths.
+
 ## [1.3.2] - 2026-12-30
 
 ### Improved
