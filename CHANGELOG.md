@@ -4,6 +4,23 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-31
+
+### Added
+- **Customizable Home layout editor (`Edit Home`)**: hovering or focusing **Settings** in the sidebar smoothly reveals a nested **Edit Home** drawer action (with a short hover delay to prevent accidental bounce) that opens a dark-island layout editor to toggle and drag-reorder Home shelves with preserved positions, reset to defaults, and exit cleanly via **Done** or `Esc`.
+- **Optional Home mood filters (off by default)**: added a dedicated **Mood filters** toggle at the top of **Edit Home** (disabled by default and persisted per profile) that displays YouTube Music mood and genre filter chips above your Home feed to narrow discovery on click and restore the normal feed on a second click.
+- **Smart local Home shelves & persistent YouTube Music shelf catalog**: added 7 smart local shelves powered by your listening history, likes, statistics, and pins (**Highlights**, **Listen again**, **Your artists this week**, **Heavy rotation**, **New from your artists**, **Around this time**, and **Shortcuts**), background Home continuation discovery that remembers previously seen YouTube Music shelves (keeping absent shelves editable with a *"Not in today's feed"* note), and visual 4-card stacked cover, circular artist avatar, icon, and music-note placeholder previews.
+- **Bottom player bar Sleep Timer**: added a crescent-moon sleep timer trigger to the left of the elapsed timestamp (mirroring `⋮`) with a high-contrast tabular corner badge (`15`, `<1`, `2h`/`2s`/`2ч`, or track-end glyph), live remaining-time tooltip, and an anchored obsidian popover offering `15 min`, `30 min`, `45 min`, `1 hour`, **End of track**, a custom `5–180 min` slider/stepper, `+5 min` quick extension, and **Cancel timer**. Timed countdowns stay active across track changes, smoothly fade volume out over the final 5 seconds before pausing, and immediately restore your original volume afterward (or on mid-fade cancel/extend); **End of track** clears gapless preloading and pauses cleanly when the current track ends.
+- **Redesigned track menu Like/Dislike bar & transient multi-select**: replaced text Like/Dislike rows in track menus with an equal-width top **Like / Dislike** icon strip with active highlights and hover tooltips, added a **Select** action directly above **Start mix** on playlist, album, and queue views, and added desktop `Ctrl+click` toggle and `Shift+click` range selection with a floating obsidian batch bar (`N selected`, **Save to playlist**, **Add to queue**, confirmation/Undo-protected **Remove from list**, and **Cancel** / `Esc` dismiss).
+
+### Improved
+- **Faster track switching and Song-to-Video switching**: skipped redundant sequential HTTP `403` adaptive format probes when HLS is available and remembered per-session HLS preference on working clients, removed a redundant HLS audio sub-playlist probe, extracted 720p H.264 video URLs directly from the already-downloaded audio HLS master manifest in `0 ms`, prioritized the session's winning client for counterpart video lookups, started `startRadio()` playback in parallel with `/next` radio loading (enriching track metadata and paired official music videos once `/next` arrives), widened lookahead stream warming, and accelerated `SyncedVideoViewport` with 4-thread decoding, HLS-aware start lead, tighter settle timers, and immediate soft rate catch-up instead of repeated blocking `hr-seek` loops.
+- **Sidebar `+ New playlist` hover polish**: added a smooth hover and keyboard-focus surface lift to the `+ New playlist` button matching primary sidebar navigation buttons while preserving its resting appearance.
+- **Full 7-language localization**: localized all new Home editor, smart shelf, multi-select, and Sleep Timer strings across English, Turkish, Spanish, German, Portuguese, French, and Russian.
+
+### Fixed
+- **Home shelf card overflow**: increased horizontal shelf row height slightly to prevent a 2 px vertical overflow on two-line shelf card subtitles.
+
 ## [1.4.0] - 2026-12-30
 
 ### Added
