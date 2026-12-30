@@ -4,6 +4,21 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.2] - 2026-12-30
+
+### Improved
+- **Consistent row playback via click, `Enter`, and `Space`**: unified single-click and keyboard (`Enter` / `Space`) activation across Search (`All` and `Songs`) and Playlist Detail rows while keeping focused track rows from clashing with the global `Space` play/pause shortcut.
+- **Safer playlist management & hotkey conflict suggestions**: separated the playlist **Delete** action from primary playlist controls (preserving the explicit confirmation dialog) and added suggested alternative shortcuts when a Global Hotkey conflicts with another app or binding.
+- **Smarter read-only drag-and-drop protection**: dragging tracks over curated, auto-generated, or other users' saved playlists (such as YouTube Music curated lists) now visibly marks them as invalid drop targets, caches resolved editability permissions, and blocks drops cleanly.
+
+### Fixed
+- **Missing artist credits (`Unknown artist`) and artist card accuracy from Search `All`**: fixed inline top-result songs (`musicCardShelfRenderer.contents`) in the Search `All` tab omitting artist names and `artistBrowseId` by inheriting verified card-owner and `"Go to artist"` menu credits (without ever borrowing conflicting artists), stripped duplicate localized type prefixes (e.g., `Şarkı · ...`) next to inline badges, and fixed Official Artist Channel (`browseId` vs. subscribe `channelId`) and `- Topic` matching in **About the artist** so valid artist cards open reliably and never fall back to an unrelated artist.
+- **Wrong artist on Back navigation**: preserved independent navigation history entries and scroll positions for each artist page when browsing from an artist into an album and navigating back.
+- **Misleading `0 tracks` count while loading playlists**: cleanly separated loading, error, and genuinely empty states in Playlist Detail, hiding `0 tracks` until loaded and disabling unavailable actions (**Play All**, **Shuffle**, **Download All**) while loading or in error.
+- **Stale artist cards & seek-bar carryover on rapid track switches**: immediately cleared previous artist metadata and seek progress on track changes with request-generation guards so delayed artist responses or old engine ticks never overwrite the active track.
+- **Irrelevant search results & stale autocomplete suggestions**: filtered recommendation shelves and empty-result notices out of unmatched searches, immediately invalidated in-flight autocomplete suggestions on new input, and distinguished between empty search history and no matching history items.
+- **TLS/network playback errors stalling at `0:00`**: surfaced persistent error states with a direct **Retry** button across both engine-stage and stream-resolution TLS/network failures (handling `TlsException`/`HandshakeException` directly during `/player` resolution and invalidating failed cached streams on retry).
+
 ## [1.3.1] - 2026-12-29
 
 ### Improved
