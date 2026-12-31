@@ -1270,6 +1270,8 @@ base class AppStrings {
   String get sleepTimerCustomDuration => 'Custom duration';
   String get sleepTimerStart => 'Start';
   String get sleepTimerExtendFiveMin => '+5 min';
+  String get sleepTimerExtendTenMin => '+10 min';
+  String sleepTimerStopsAt(String time) => 'Music stops at $time';
   String get sleepTimerCancel => 'Cancel timer';
   String get sleepTimerRemainingLabel => 'Remaining';
   String sleepTimerFormatCustomMinutes(int minutes) {

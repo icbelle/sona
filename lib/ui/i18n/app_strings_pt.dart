@@ -1681,6 +1681,10 @@ final class _PtStrings extends AppStrings {
   @override
   String get sleepTimerExtendFiveMin => '+5 min';
   @override
+  String get sleepTimerExtendTenMin => '+10 min';
+  @override
+  String sleepTimerStopsAt(String time) => 'A música para às $time';
+  @override
   String get sleepTimerCancel => 'Cancelar temporizador';
   @override
   String get sleepTimerRemainingLabel => 'Restante';

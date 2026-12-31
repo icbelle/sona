@@ -1702,6 +1702,10 @@ final class _TrStrings extends AppStrings {
   @override
   String get sleepTimerExtendFiveMin => '+5 dk';
   @override
+  String get sleepTimerExtendTenMin => '+10 dk';
+  @override
+  String sleepTimerStopsAt(String time) => 'Müzik $time saatinde duracak';
+  @override
   String get sleepTimerCancel => 'Zamanlayıcıyı iptal et';
   @override
   String get sleepTimerRemainingLabel => 'Kalan süre';

@@ -15,11 +15,13 @@ import 'package:ytmusic_client/ui/theme/sona_icons.dart';
 import 'package:ytmusic_client/ui/widgets/motion/notice_stack.dart';
 
 import 'package:ytmusic_client/ui/widgets/playlist_editor.dart';
+import 'package:ytmusic_client/ui/widgets/sleep_timer_button.dart';
 
 enum _TrackMenuAction {
   select,
   like,
   dislike,
+  sleepTimer,
   removeFromPlaylist,
   goToAlbum,
   copyLink,
@@ -352,6 +354,7 @@ Future<void> showTrackContextMenu({
   int? queueIndex,
   VoidCallback? onCloseQueue,
   VoidCallback? onSelect,
+  bool showSleepTimer = false,
 }) async {
   final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
   if (overlay == null) return;
@@ -362,6 +365,166 @@ Future<void> showTrackContextMenu({
   final disliked = appState.library.isDisliked(track.videoId);
   final pinned = appState.settings.isTrackPinned(track.videoId);
   final palette = AppPaletteColors.of(context, appState.palette.palette);
+  final activeTrackId = appState.playback.snapshot.track?.videoId;
+  final includeSleepTimer =
+      showSleepTimer ||
+      (activeTrackId != null && activeTrackId == track.videoId);
+  final sleepSnap = appState.sleepTimer.snapshot;
+
+  PopupMenuItem<_TrackMenuAction> buildSleepTimerMenuItem() {
+    final active = sleepSnap.isActive;
+    final String? subtitle;
+    final String? trailingClock;
+    if (sleepSnap.isCountdown && sleepSnap.endsAt != null) {
+      subtitle = strings.sleepTimerStopsAt(
+        SleepTimerSnapshot.formatStopClockTime(sleepSnap.endsAt!),
+      );
+      trailingClock = SleepTimerSnapshot.formatCountdownClock(
+        sleepSnap.remaining,
+      );
+    } else if (sleepSnap.isEndOfTrack) {
+      subtitle = strings.sleepTimerTooltipEndOfTrack;
+      trailingClock = null;
+    } else {
+      subtitle = null;
+      trailingClock = null;
+    }
+
+    return PopupMenuItem<_TrackMenuAction>(
+      key: const Key('track_menu_sleep_timer_item'),
+      value: _TrackMenuAction.sleepTimer,
+      height: subtitle != null ? 46 : 38,
+      child: Row(
+        children: [
+          Icon(
+            active ? SonaIcons.sleepTimerActive : SonaIcons.sleepTimer,
+            size: 17,
+            color: active ? palette.lightAccent : AppColors.iconMuted,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  strings.sleepTimerTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                    color: active ? palette.lightAccent : AppColors.textPrimary,
+                  ),
+                ),
+                if (subtitle != null)
+                  Text(
+                    subtitle,
+                    key: const Key('track_menu_sleep_timer_subtitle'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontFeatures: AppTheme.tabularNums,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (trailingClock != null) ...[
+            const SizedBox(width: 8),
+            Text(
+              trailingClock,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                fontFeatures: AppTheme.tabularNums,
+                color: palette.lightAccent,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  final actionItems = <PopupMenuEntry<_TrackMenuAction>>[
+    if (onSelect != null)
+      _menuItem(
+        _TrackMenuAction.select,
+        SonaIcons.selectCheck,
+        strings.actionSelect,
+      ),
+    _menuItem(
+      _TrackMenuAction.startMix,
+      SonaIcons.radio,
+      strings.actionStartMix,
+    ),
+    _menuItem(
+      _TrackMenuAction.playNext,
+      SonaIcons.playNext,
+      strings.actionPlayNext,
+    ),
+    _menuItem(
+      _TrackMenuAction.addToQueue,
+      SonaIcons.queue,
+      strings.actionAddToQueue,
+    ),
+    _menuItem(
+      _TrackMenuAction.download,
+      downloaded ? SonaIcons.downloaded : SonaIcons.download,
+      downloaded ? strings.tooltipDownloaded : strings.actionDownload,
+    ),
+    _menuItem(
+      _TrackMenuAction.saveToPlaylist,
+      SonaIcons.addToPlaylist,
+      strings.actionSaveToPlaylist,
+    ),
+    if (fromPlaylist != null &&
+        (fromPlaylist.isLikedMusic ||
+            (fromPlaylist.canManage && track.setVideoId != null)))
+      _menuItem(
+        _TrackMenuAction.removeFromPlaylist,
+        SonaIcons.removeCircle,
+        strings.removePlaylistItem,
+      ),
+    _menuItem(
+      _TrackMenuAction.removeFromQueue,
+      SonaIcons.removeCircle,
+      strings.actionRemoveFromQueue,
+    ),
+    _menuItem(
+      _TrackMenuAction.goToArtist,
+      SonaIcons.artist,
+      strings.actionGoToArtist,
+    ),
+    _menuItem(_TrackMenuAction.goToAlbum, SonaIcons.album, strings.openAlbum),
+    _menuItem(
+      _TrackMenuAction.copyLink,
+      SonaIcons.externalLink,
+      strings.actionCopyLink,
+    ),
+    _menuItem(
+      _TrackMenuAction.pinListenAgain,
+      pinned ? SonaIcons.pinActive : SonaIcons.pin,
+      pinned ? strings.actionUnpinListenAgain : strings.actionPinListenAgain,
+    ),
+    _menuItem(
+      _TrackMenuAction.dismissQueue,
+      SonaIcons.trash,
+      strings.actionDismissQueue,
+    ),
+  ];
+
+  if (includeSleepTimer) {
+    // Strictly 3rd row (0-based index 2) of the action list on the playing track.
+    actionItems.insert(
+      actionItems.length >= 2 ? 2 : actionItems.length,
+      buildSleepTimerMenuItem(),
+    );
+  }
 
   final selected = await showMenu<_TrackMenuAction>(
     context: context,
@@ -384,71 +547,7 @@ Future<void> showTrackContextMenu({
             : strings.actionDislike,
         accentColor: palette.lightAccent,
       ),
-      if (onSelect != null)
-        _menuItem(
-          _TrackMenuAction.select,
-          SonaIcons.selectCheck,
-          strings.actionSelect,
-        ),
-      _menuItem(
-        _TrackMenuAction.startMix,
-        SonaIcons.radio,
-        strings.actionStartMix,
-      ),
-      _menuItem(
-        _TrackMenuAction.playNext,
-        SonaIcons.playNext,
-        strings.actionPlayNext,
-      ),
-      _menuItem(
-        _TrackMenuAction.addToQueue,
-        SonaIcons.queue,
-        strings.actionAddToQueue,
-      ),
-      _menuItem(
-        _TrackMenuAction.download,
-        downloaded ? SonaIcons.downloaded : SonaIcons.download,
-        downloaded ? strings.tooltipDownloaded : strings.actionDownload,
-      ),
-      _menuItem(
-        _TrackMenuAction.saveToPlaylist,
-        SonaIcons.addToPlaylist,
-        strings.actionSaveToPlaylist,
-      ),
-      if (fromPlaylist != null &&
-          (fromPlaylist.isLikedMusic ||
-              (fromPlaylist.canManage && track.setVideoId != null)))
-        _menuItem(
-          _TrackMenuAction.removeFromPlaylist,
-          SonaIcons.removeCircle,
-          strings.removePlaylistItem,
-        ),
-      _menuItem(
-        _TrackMenuAction.removeFromQueue,
-        SonaIcons.removeCircle,
-        strings.actionRemoveFromQueue,
-      ),
-      _menuItem(
-        _TrackMenuAction.goToArtist,
-        SonaIcons.artist,
-        strings.actionGoToArtist,
-      ),
-      _menuItem(_TrackMenuAction.goToAlbum, SonaIcons.album, strings.openAlbum),
-      _menuItem(
-        _TrackMenuAction.copyLink,
-        SonaIcons.externalLink,
-        strings.actionCopyLink,
-      ),
-      _menuItem(
-        _TrackMenuAction.pinListenAgain,
-        pinned ? SonaIcons.pinActive : SonaIcons.pin,
-        pinned ? strings.actionUnpinListenAgain : strings.actionPinListenAgain,
-      ),
-      _menuItem(
-        _TrackMenuAction.dismissQueue,
-        SonaIcons.trash,
-        strings.actionDismissQueue,
-      ),
+      ...actionItems,
     ],
   );
 
@@ -464,6 +563,14 @@ Future<void> showTrackContextMenu({
       await appState.library.toggleLike(track);
     case _TrackMenuAction.dislike:
       await appState.library.toggleDislike(track);
+    case _TrackMenuAction.sleepTimer:
+      await showSleepTimerPopover(
+        context: context,
+        globalPosition: globalPosition,
+        appState: appState,
+        strings: strings,
+        accentColor: palette.accent,
+      );
     case _TrackMenuAction.removeFromPlaylist:
       if (fromPlaylist == null) return;
       final ok = await appState.library.removePlaylistTrack(

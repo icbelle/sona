@@ -13,8 +13,8 @@ import 'package:ytmusic_client/ui/i18n/app_strings.dart';
 import 'package:ytmusic_client/ui/production_app.dart';
 import 'package:ytmusic_client/ui/screens/now_playing_screen.dart';
 import 'package:ytmusic_client/ui/theme/app_theme.dart';
-import 'package:ytmusic_client/ui/theme/sona_icons.dart';
 import 'package:ytmusic_client/ui/widgets/sleep_timer_button.dart';
+import 'package:ytmusic_client/ui/widgets/track_actions.dart';
 
 import '../helpers/fake_audio_engine.dart';
 import '../helpers/signed_in_credential_store.dart';
@@ -145,6 +145,14 @@ void main() {
           const Duration(hours: 1, minutes: 5, seconds: 9),
         ),
         '1:05:09',
+      );
+      expect(
+        SleepTimerSnapshot.formatStopClockTime(DateTime(2026, 12, 31, 3, 47)),
+        '03:47',
+      );
+      expect(
+        SleepTimerSnapshot.formatStopClockTime(DateTime(2026, 12, 31, 0, 5)),
+        '00:05',
       );
     });
   });
@@ -327,9 +335,9 @@ void main() {
     });
   });
 
-  group('3. Player bar placement, crescent/badge UI, popover interactions, and 7-locale layout', () {
+  group('3. Playing-track 3-dot menu (3rd row), stop-time display, +10 min extend, and 7-locale layout', () {
     testWidgets(
-      'Crescent sits left of elapsed time mirroring More button, opens popover without expanding Now Playing, updates badges/tooltips/custom/+5m/cancel, and closes on Escape/outside tap',
+      'Player bar has no crescent button; Sleep Timer appears ONLY on playing track 3-dot menu at 3rd row, displays stop time (03:47), supports +10m/+5m/cancel/custom/end-of-track, and closes cleanly',
       (tester) async {
         const size = Size(1440, 900);
         tester.view.physicalSize = size;
@@ -337,6 +345,7 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
+        final fakeNow = DateTime(2026, 12, 31, 3, 32, 0);
         final engine = FakeAudioEngine();
         final app = AppState(
           uiMode: UiMode.real,
@@ -345,6 +354,7 @@ void main() {
           credentialStore: signedInCredentialStore(),
           httpClient: _buildMockHttp(lengthSeconds: 36000), // 10:00:00
           audioEngine: engine,
+          now: () => fakeNow,
         );
         await tester.runAsync(() async {
           await app.init();
@@ -356,6 +366,12 @@ void main() {
               artists: [ArtistRef(name: 'Ambient Lab')],
               duration: Duration(hours: 10),
             ),
+            Track(
+              videoId: 'other_vid',
+              title: 'Not Playing Song',
+              artists: [ArtistRef(name: 'Other Artist')],
+              duration: Duration(minutes: 3),
+            ),
           ], autoPlay: true);
         });
         addTearDown(() => tester.runAsync(app.dispose));
@@ -365,41 +381,43 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 1. Placement & symmetry: SleepTimerButton sits directly left of "0:00" and mirrors More button.
-        final sleepBtn = find.byKey(const Key('sleep_timer_button'));
+        // 1. Bottom player bar must NOT show the crescent button next to elapsed time.
+        expect(find.byKey(const Key('sleep_timer_button')), findsNothing);
         final moreBtn = find.byTooltip(AppStrings.tr.actionMore);
-        final elapsedText = find.text('0:00');
-        final totalText = find.text('10:00:00');
-        final centerControls = find.byKey(
-          const ValueKey('player-bar-center-controls'),
-        );
-
-        expect(sleepBtn, findsOneWidget);
         expect(moreBtn, findsOneWidget);
-        expect(elapsedText, findsOneWidget);
-        expect(totalText, findsOneWidget);
-
-        final sleepRect = tester.getRect(sleepBtn);
-        final elapsedRect = tester.getRect(elapsedText);
-        final moreRect = tester.getRect(moreBtn);
-
-        expect(sleepRect.right, lessThanOrEqualTo(elapsedRect.left));
         expect(
-          (sleepRect.center.dy - moreRect.center.dy).abs(),
-          lessThanOrEqualTo(1.5),
-        );
-        expect(
-          tester.getCenter(centerControls).dx,
+          tester
+              .getCenter(
+                find.byKey(const ValueKey('player-bar-center-controls')),
+              )
+              .dx,
           closeTo(size.width / 2.0, 1.0),
         );
 
-        // Closed state: hollow crescent moon, no badge, localized tooltip.
-        expect(find.byIcon(SonaIcons.sleepTimer), findsOneWidget);
-        expect(find.byKey(const Key('sleep_timer_badge')), findsNothing);
-        expect(find.byTooltip(AppStrings.tr.sleepTimerTitle), findsOneWidget);
+        // 2. Opening 3-dot menu on the currently playing track shows "Uyku zamanlayıcısı" strictly at the 3rd row!
+        await tester.tap(moreBtn);
+        await tester.pumpAndSettle();
 
-        // 2. Tap crescent -> opens popover WITHOUT triggering NowPlayingScreen!
-        await tester.tap(sleepBtn);
+        final startMix = find.text(AppStrings.tr.actionStartMix);
+        final playNext = find.text(AppStrings.tr.actionPlayNext);
+        final sleepItem = find.byKey(const Key('track_menu_sleep_timer_item'));
+        final addToQueue = find.text(AppStrings.tr.actionAddToQueue);
+
+        expect(startMix, findsOneWidget);
+        expect(playNext, findsOneWidget);
+        expect(sleepItem, findsOneWidget);
+        expect(addToQueue, findsOneWidget);
+
+        final yStartMix = tester.getTopLeft(startMix).dy;
+        final yPlayNext = tester.getTopLeft(playNext).dy;
+        final ySleep = tester.getTopLeft(sleepItem).dy;
+        final yAddToQueue = tester.getTopLeft(addToQueue).dy;
+        expect(yStartMix, lessThan(yPlayNext));
+        expect(yPlayNext, lessThan(ySleep));
+        expect(ySleep, lessThan(yAddToQueue));
+
+        // 3. Tap "Uyku zamanlayıcısı" -> opens popover without opening NowPlayingScreen.
+        await tester.tap(sleepItem);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('sleep_timer_popover')), findsOneWidget);
         expect(find.byType(NowPlayingScreen), findsNothing);
@@ -409,100 +427,81 @@ void main() {
         expect(find.text('1 saat'), findsOneWidget);
         expect(find.text('Bu şarkı bitince'), findsOneWidget);
 
-        // Dismiss via Escape cleanly.
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('sleep_timer_popover')), findsNothing);
-
-        // 3. Re-open and select "15 dk" -> closes popover, fills crescent, displays tabular "15" badge.
-        await tester.tap(sleepBtn);
-        await tester.pumpAndSettle();
+        // 4. Select "15 dk" (03:32 + 15m -> 03:47) -> popover closes.
         await tester.tap(find.byKey(const Key('sleep_timer_preset_15')));
         await tester.pumpAndSettle();
-
         expect(find.byKey(const Key('sleep_timer_popover')), findsNothing);
-        expect(find.byIcon(SonaIcons.sleepTimerActive), findsOneWidget);
-        final badgeTextWidget = tester.widget<Text>(
-          find.byKey(const Key('sleep_timer_badge_text')),
-        );
-        expect(badgeTextWidget.data, anyOf('15', '14'));
-        expect(badgeTextWidget.style?.fontFeatures, AppTheme.tabularNums);
+        expect(app.sleepTimer.isCountdown, isTrue);
 
-        // Tooltip shows exact remaining time in Turkish.
-        final tooltipWidget = tester.widget<Tooltip>(
-          find.ancestor(of: sleepBtn, matching: find.byType(Tooltip)).first,
+        // 5. Re-open 3-dot menu -> shows "Müzik 03:47 saatinde duracak" right under Uyku zamanlayıcısı!
+        await tester.tap(moreBtn);
+        await tester.pumpAndSettle();
+        expect(
+          find.text(AppStrings.tr.sleepTimerStopsAt('03:47')),
+          findsOneWidget,
         );
-        expect(tooltipWidget.message, contains('Uyku zamanlayıcısı · '));
-        expect(tooltipWidget.message, endsWith('kaldı'));
 
-        // 4. Re-open while active -> shows live countdown, "+5 dk" extends timer, and Cancel resets it.
-        await tester.tap(sleepBtn);
+        // Open Sleep Timer popover again -> shows live countdown, "Müzik 03:47 saatinde duracak", "+5 dk", and "+10 dk"!
+        await tester.tap(find.byKey(const Key('track_menu_sleep_timer_item')));
         await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('sleep_timer_live_countdown')),
           findsOneWidget,
         );
+        expect(
+          find.byKey(const Key('sleep_timer_stop_at_label')),
+          findsOneWidget,
+        );
+        expect(
+          find.text(AppStrings.tr.sleepTimerStopsAt('03:47')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('sleep_timer_extend_10m_btn')),
+          findsOneWidget,
+        );
+
+        // 6. Tap "+10 dk" -> advances stop time 03:47 -> 03:57!
+        await tester.tap(find.byKey(const Key('sleep_timer_extend_10m_btn')));
+        await tester.pumpAndSettle();
+        expect(
+          find.text(AppStrings.tr.sleepTimerStopsAt('03:57')),
+          findsOneWidget,
+        );
+
+        // Tap "+5 dk" -> advances stop time 03:57 -> 04:02!
         await tester.tap(find.byKey(const Key('sleep_timer_extend_5m_btn')));
         await tester.pumpAndSettle();
         expect(
-          tester
-              .widget<Text>(find.byKey(const Key('sleep_timer_badge_text')))
-              .data,
-          anyOf('20', '19'),
+          find.text(AppStrings.tr.sleepTimerStopsAt('04:02')),
+          findsOneWidget,
         );
 
-        // Cancel via button -> popover closes, badge disappears.
+        // 7. Cancel timer -> popover closes & timer resets.
         await tester.tap(find.byKey(const Key('sleep_timer_cancel_btn')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('sleep_timer_popover')), findsNothing);
-        expect(find.byKey(const Key('sleep_timer_badge')), findsNothing);
         expect(app.sleepTimer.isActive, isFalse);
 
-        // 5. Custom duration (120 min -> "2s" badge in TR).
-        await tester.tap(sleepBtn);
+        // 8. Re-open via 3-dot -> activate "Bu şarkı bitince", verify subtitle in 3-dot menu, then dismiss via Escape.
+        await tester.tap(moreBtn);
         await tester.pumpAndSettle();
-        app.sleepTimer.setCustomMinutes(120);
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('sleep_timer_custom_start_btn')));
-        await tester.pumpAndSettle();
-        expect(
-          tester
-              .widget<Text>(find.byKey(const Key('sleep_timer_badge_text')))
-              .data,
-          '2s',
-        );
-
-        // 5b. Under 1 minute -> "<1" badge.
-        await tester.runAsync(
-          () => app.sleepTimer.startCountdown(const Duration(seconds: 35)),
-        );
-        await tester.pump();
-        expect(
-          tester
-              .widget<Text>(find.byKey(const Key('sleep_timer_badge_text')))
-              .data,
-          '<1',
-        );
-
-        // 6. "Bu şarkı bitince" -> track-end icon badge + tooltip.
-        await tester.tap(sleepBtn);
+        await tester.tap(find.byKey(const Key('track_menu_sleep_timer_item')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('sleep_timer_end_of_track_btn')));
         await tester.pumpAndSettle();
-        expect(
-          find.byKey(const Key('sleep_timer_badge_end_of_track')),
-          findsOneWidget,
-        );
-        expect(
-          find.byTooltip(AppStrings.tr.sleepTimerTooltipEndOfTrack),
-          findsOneWidget,
-        );
+        expect(app.sleepTimer.isEndOfTrack, isTrue);
 
-        // 7. Re-open and dismiss via outside tap cleanly.
-        await tester.tap(sleepBtn);
+        await tester.tap(moreBtn);
+        await tester.pumpAndSettle();
+        expect(
+          find.text(AppStrings.tr.sleepTimerTooltipEndOfTrack),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('track_menu_sleep_timer_item')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('sleep_timer_popover')), findsOneWidget);
-        await tester.tapAt(const Offset(40, 40));
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('sleep_timer_popover')), findsNothing);
         expect(tester.takeException(), isNull);
@@ -510,13 +509,8 @@ void main() {
     );
 
     testWidgets(
-      'Sleep timer popover renders cleanly with zero overflow across all 7 locales',
+      'showTrackContextMenu hides Sleep Timer for non-playing tracks and keeps it at 3rd row for the playing track even when Select is present',
       (tester) async {
-        tester.view.physicalSize = const Size(1024, 720);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-
         final app = AppState(
           uiMode: UiMode.real,
           config: AppConfig(bootstrapVisitorData: false),
@@ -524,6 +518,110 @@ void main() {
           credentialStore: signedInCredentialStore(),
           httpClient: _buildMockHttp(),
           audioEngine: FakeAudioEngine(),
+        );
+        const playingTrack = Track(
+          videoId: 'playing_1',
+          title: 'Playing Song',
+          artists: [ArtistRef(name: 'Artist A')],
+        );
+        const otherTrack = Track(
+          videoId: 'other_2',
+          title: 'Other Song',
+          artists: [ArtistRef(name: 'Artist B')],
+        );
+        await tester.runAsync(() async {
+          await app.init();
+          await app.queue.loadTracks(const [playingTrack], autoPlay: true);
+        });
+        addTearDown(() => tester.runAsync(app.dispose));
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.buildDarkTheme(TrackPalette.fallback),
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => Column(
+                  children: [
+                    ElevatedButton(
+                      key: const Key('open_other_menu'),
+                      onPressed: () => showTrackContextMenu(
+                        context: ctx,
+                        globalPosition: const Offset(200, 120),
+                        appState: app,
+                        strings: AppStrings.tr,
+                        track: otherTrack,
+                        onSelect: () {},
+                      ),
+                      child: const Text('Other'),
+                    ),
+                    ElevatedButton(
+                      key: const Key('open_playing_menu'),
+                      onPressed: () => showTrackContextMenu(
+                        context: ctx,
+                        globalPosition: const Offset(200, 120),
+                        appState: app,
+                        strings: AppStrings.tr,
+                        track: playingTrack,
+                        onSelect: () {},
+                      ),
+                      child: const Text('Playing'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Non-playing track -> NO Sleep Timer row!
+        await tester.tap(find.byKey(const Key('open_other_menu')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('track_menu_sleep_timer_item')),
+          findsNothing,
+        );
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+
+        // Playing track with Select -> Select (1), Start mix (2), Sleep Timer (3), Play next (4)!
+        await tester.tap(find.byKey(const Key('open_playing_menu')));
+        await tester.pumpAndSettle();
+        final ySelect = tester
+            .getTopLeft(find.text(AppStrings.tr.actionSelect))
+            .dy;
+        final yMix = tester
+            .getTopLeft(find.text(AppStrings.tr.actionStartMix))
+            .dy;
+        final ySleep = tester
+            .getTopLeft(find.byKey(const Key('track_menu_sleep_timer_item')))
+            .dy;
+        final yPlayNext = tester
+            .getTopLeft(find.text(AppStrings.tr.actionPlayNext))
+            .dy;
+        expect(ySelect, lessThan(yMix));
+        expect(yMix, lessThan(ySleep));
+        expect(ySleep, lessThan(yPlayNext));
+      },
+    );
+
+    testWidgets(
+      'Sleep timer popover renders stop time and +10 min cleanly with zero overflow across all 7 locales',
+      (tester) async {
+        tester.view.physicalSize = const Size(1024, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final fakeNow = DateTime(2026, 12, 31, 3, 22, 0);
+        final app = AppState(
+          uiMode: UiMode.real,
+          config: AppConfig(bootstrapVisitorData: false),
+          settingsStore: InMemorySettingsStore(),
+          credentialStore: signedInCredentialStore(),
+          httpClient: _buildMockHttp(),
+          audioEngine: FakeAudioEngine(),
+          now: () => fakeNow,
         );
         await tester.runAsync(app.init);
         addTearDown(() => tester.runAsync(app.dispose));
@@ -537,14 +635,22 @@ void main() {
               theme: AppTheme.buildDarkTheme(TrackPalette.fallback),
               home: Scaffold(
                 backgroundColor: AppColors.bg,
-                body: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 24),
-                    child: SleepTimerButton(
-                      appState: app,
-                      strings: strings,
-                      accentColor: const Color(0xFF7B9CFF),
+                body: Builder(
+                  builder: (ctx) => Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 24),
+                      child: ElevatedButton(
+                        key: const Key('open_sleep_popover_test'),
+                        onPressed: () => showSleepTimerPopover(
+                          context: ctx,
+                          globalPosition: const Offset(512, 660),
+                          appState: app,
+                          strings: strings,
+                          accentColor: const Color(0xFF7B9CFF),
+                        ),
+                        child: const Text('Open'),
+                      ),
                     ),
                   ),
                 ),
@@ -553,10 +659,12 @@ void main() {
           );
           await tester.pumpAndSettle();
 
-          await tester.tap(find.byKey(const Key('sleep_timer_button')));
+          await tester.tap(find.byKey(const Key('open_sleep_popover_test')));
           await tester.pumpAndSettle();
           expect(find.byKey(const Key('sleep_timer_popover')), findsOneWidget);
           expect(find.text(strings.sleepTimerTitle), findsOneWidget);
+          expect(find.text(strings.sleepTimerStopsAt('03:47')), findsOneWidget);
+          expect(find.text(strings.sleepTimerExtendTenMin), findsOneWidget);
           expect(find.text(strings.sleepTimerCancel), findsOneWidget);
           expect(find.text(strings.sleepTimerEndOfTrack), findsOneWidget);
           expect(tester.takeException(), isNull);

@@ -75,16 +75,30 @@ final class _HomeScreenState extends State<HomeScreen> {
   static const int _quickAccessMaxItems =
       SettingsState.quickAccessLimit * _quickAccessMaxPages;
 
-  HomeFeed? _lastObservedFeed;
-  bool _lastFeedWasCached = false;
-  int _refreshEpoch = 0;
+  static const Set<String> _primaryPersonalQuickAccessShelves = {
+    'shelf:listen_again',
+    'shelf:quick_picks',
+    'shelf:replay',
+    'shelf:keep_listening',
+    'shelf:jump_back_in',
+    'shelf:on_repeat',
+    'shelf:recently_played',
+    'shelf:your_top_songs',
+    'shelf:favorites',
+    'shelf:forgotten_favorites',
+    'shelf:from_your_library',
+  };
+
+  static const Set<String> _secondaryPersonalQuickAccessShelves = {
+    'shelf:mixed_for_you',
+    'shelf:your_mixes',
+    'shelf:mixes_for_you',
+    'shelf:song_mixes',
+  };
 
   @override
   void initState() {
     super.initState();
-    _lastObservedFeed = widget.appState.home.snapshot.feed;
-    _lastFeedWasCached = widget.appState.home.isShowingCachedFeed;
-    widget.appState.home.addListener(_onHomeStateChanged);
     final snap = widget.appState.home.snapshot;
     if (snap.feed == null && !snap.loading && snap.error == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -95,30 +109,12 @@ final class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  @override
-  void dispose() {
-    widget.appState.home.removeListener(_onHomeStateChanged);
-    super.dispose();
-  }
-
-  void _onHomeStateChanged() {
-    final nextFeed = widget.appState.home.snapshot.feed;
-    final nextCached = widget.appState.home.isShowingCachedFeed;
-    if (nextFeed != null && !identical(nextFeed, _lastObservedFeed)) {
-      final hadPreviousLiveFeed =
-          _lastObservedFeed != null && !_lastFeedWasCached;
-      _lastObservedFeed = nextFeed;
-      _lastFeedWasCached = nextCached;
-      if (hadPreviousLiveFeed && !nextCached) {
-        _refreshEpoch++;
-      }
-    }
-  }
-
   List<_QuickAccessEntry> _collectQuickAccessEntries(
     HomeFeed? feed,
-    AppStrings strings,
-  ) {
+    AppStrings strings, {
+    bool isMoodFiltered = false,
+    int initialPageRowCount = 0,
+  }) {
     final query = widget.filterQuery.trim().toLowerCase();
     bool matches(String title, String artist) {
       if (query.isEmpty) return true;
@@ -155,103 +151,113 @@ final class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
-    // 1. Pull fresh candidates from the live HomeFeed (tracks, mixes/playlists, albums)
-    //    so Refresh visibly rotates/updates unpinned cards and every card has real artwork.
-    final candidates = <_QuickAccessEntry>[];
-
-    if (feed != null) {
-      for (final row in feed.rows) {
-        for (final item in row.items) {
-          switch (item) {
-            case FeedTrack(:final track):
-              if (seen.contains(track.videoId)) continue;
-              final title = strings.localizeItemTitle(track.title);
-              if (!matches(title, track.artistLabel)) continue;
-              seen.add(track.videoId);
-              candidates.add(
-                _QuickAccessEntry(
-                  id: track.videoId,
-                  title: title,
-                  subtitle: [
-                    strings.localizeArtist(
-                      track.artistLabel,
-                      fallback: strings.itemTrack,
-                    ),
-                    if (track.album != null && track.album!.name.isNotEmpty)
-                      track.album!.name,
-                  ].join(' · '),
-                  thumbnailUrl: pickBestThumbnailUrl(
-                    track.thumbnails,
-                    videoId: track.videoId,
+    void addFeedRowItems(FeedRow row) {
+      for (final item in row.items) {
+        if (result.length >= _quickAccessMaxItems) return;
+        switch (item) {
+          case FeedTrack(:final track):
+            if (seen.contains(track.videoId)) continue;
+            final title = strings.localizeItemTitle(track.title);
+            if (!matches(title, track.artistLabel)) continue;
+            seen.add(track.videoId);
+            result.add(
+              _QuickAccessEntry(
+                id: track.videoId,
+                title: title,
+                subtitle: [
+                  strings.localizeArtist(
+                    track.artistLabel,
+                    fallback: strings.itemTrack,
                   ),
-                  item: item,
+                  if (track.album != null && track.album!.name.isNotEmpty)
+                    track.album!.name,
+                ].join(' · '),
+                thumbnailUrl: pickBestThumbnailUrl(
+                  track.thumbnails,
                   videoId: track.videoId,
                 ),
-              );
-            case FeedPlaylist(
-              :final browseId,
-              :final title,
-              :final thumbnails,
-              :final seedVideoId,
-            ):
-              final thumb =
-                  widget.appState.settings.playlistCover(
-                    browseId.replaceFirst(RegExp('^VL'), ''),
-                  ) ??
-                  pickBestThumbnailUrl(thumbnails, videoId: seedVideoId);
-              if (thumb == null || seen.contains(browseId)) continue;
-              final localizedTitle = strings.localizeItemTitle(title);
-              if (!matches(localizedTitle, '')) continue;
-              seen.add(browseId);
-              candidates.add(
-                _QuickAccessEntry(
-                  id: browseId,
-                  title: localizedTitle,
-                  subtitle: strings.itemPlaylist,
-                  thumbnailUrl: thumb,
-                  item: item,
-                  videoId: seedVideoId,
-                ),
-              );
-            case FeedAlbum(:final browseId, :final album, :final thumbnails):
-              final thumb = pickBestThumbnailUrl(thumbnails);
-              if (thumb == null || seen.contains(browseId)) continue;
-              final localizedTitle = strings.localizeItemTitle(album.name);
-              if (!matches(localizedTitle, '')) continue;
-              seen.add(browseId);
-              candidates.add(
-                _QuickAccessEntry(
-                  id: browseId,
-                  title: localizedTitle,
-                  subtitle: strings.itemAlbum,
-                  thumbnailUrl: thumb,
-                  item: item,
-                ),
-              );
-            case FeedArtist():
-              break;
-          }
+                item: item,
+                videoId: track.videoId,
+              ),
+            );
+          case FeedPlaylist(
+            :final browseId,
+            :final title,
+            :final thumbnails,
+            :final seedVideoId,
+          ):
+            final thumb =
+                widget.appState.settings.playlistCover(
+                  browseId.replaceFirst(RegExp('^VL'), ''),
+                ) ??
+                pickBestThumbnailUrl(thumbnails, videoId: seedVideoId);
+            if (thumb == null || seen.contains(browseId)) continue;
+            final localizedTitle = strings.localizeItemTitle(title);
+            if (!matches(localizedTitle, '')) continue;
+            seen.add(browseId);
+            result.add(
+              _QuickAccessEntry(
+                id: browseId,
+                title: localizedTitle,
+                subtitle: strings.itemPlaylist,
+                thumbnailUrl: thumb,
+                item: item,
+                videoId: seedVideoId,
+              ),
+            );
+          case FeedAlbum(:final browseId, :final album, :final thumbnails):
+            final thumb = pickBestThumbnailUrl(thumbnails);
+            if (thumb == null || seen.contains(browseId)) continue;
+            final localizedTitle = strings.localizeItemTitle(album.name);
+            if (!matches(localizedTitle, '')) continue;
+            seen.add(browseId);
+            result.add(
+              _QuickAccessEntry(
+                id: browseId,
+                title: localizedTitle,
+                subtitle: strings.itemAlbum,
+                thumbnailUrl: thumb,
+                item: item,
+              ),
+            );
+          case FeedArtist():
+            break;
         }
       }
     }
 
-    final remainingSlots = _quickAccessMaxItems - result.length;
-    if (candidates.isNotEmpty && remainingSlots > 0) {
-      final stride = SettingsState.quickAccessLimit;
-      final start = candidates.length > remainingSlots
-          ? (_refreshEpoch * stride) % candidates.length
-          : 0;
-      for (
-        var k = 0;
-        k < candidates.length && result.length < _quickAccessMaxItems;
-        k++
-      ) {
-        result.add(candidates[(start + k) % candidates.length]);
+    if (isMoodFiltered && feed != null) {
+      // Active mood/genre chip: populate directly from the mood-narrowed rows.
+      for (final row in feed.rows) {
+        if (result.length >= _quickAccessMaxItems) break;
+        addFeedRowItems(row);
+      }
+      return result;
+    }
+
+    // Restrict personal shelf lookups to Page 1 rows so background continuation
+    // pages (Pages 2..6) can never mutate or reshuffle Quick Access after Page 1
+    // has rendered.
+    final page1Rows = feed == null
+        ? const <FeedRow>[]
+        : (initialPageRowCount > 0 && initialPageRowCount <= feed.rows.length
+              ? feed.rows.take(initialPageRowCount).toList(growable: false)
+              : feed.rows);
+
+    // 1. Pull strictly from personal Page-1 YouTube Music shelves (Listen again,
+    //    Quick picks, Replay, Favorites, etc.) in their stable relevance order —
+    //    never rotating away on background continuation pages and never pulling
+    //    unrelated Trending/Community/Show continuation shelves into Quick Access.
+    for (final row in page1Rows) {
+      if (result.length >= _quickAccessMaxItems) break;
+      final canonical = HomeShelfKey.canonicalKeyForTitle(row.title);
+      if (_primaryPersonalQuickAccessShelves.contains(canonical)) {
+        addFeedRowItems(row);
       }
     }
 
-    // 2. Fallback to recent SQLite sessions (with real YouTube hqdefault cover art)
-    //    when HomeFeed does not fill all 3 Quick Access pages (e.g., offline mode).
+    // 2. Supplement with local recent SQLite sessions (offline-capable & 100%
+    //    personal) when personal YouTube shelves haven't filled all 3 pages.
     if (result.length < _quickAccessMaxItems) {
       for (final session in widget.appState.analytics.homeSessions) {
         if (result.length >= _quickAccessMaxItems) break;
@@ -289,8 +295,7 @@ final class _HomeScreenState extends State<HomeScreen> {
       }
     }
 
-    // 3. Fallback to remote YouTube Music listening history so signed-in users
-    //    consistently have up to 3 rich 3x3 pages.
+    // 3. Supplement with remote YouTube Music listening history.
     if (result.length < _quickAccessMaxItems) {
       final historyRows =
           widget.appState.library.listeningHistory?.rows ?? const <FeedRow>[];
@@ -321,6 +326,52 @@ final class _HomeScreenState extends State<HomeScreen> {
             ),
           );
         }
+      }
+    }
+
+    // 4. Supplement with personal mix shelves (from Page 1) and Liked Music.
+    if (result.length < _quickAccessMaxItems) {
+      for (final row in page1Rows) {
+        if (result.length >= _quickAccessMaxItems) break;
+        final canonical = HomeShelfKey.canonicalKeyForTitle(row.title);
+        if (_secondaryPersonalQuickAccessShelves.contains(canonical)) {
+          addFeedRowItems(row);
+        }
+      }
+    }
+    if (result.length < _quickAccessMaxItems) {
+      for (final track in widget.appState.library.likedTracks) {
+        if (result.length >= _quickAccessMaxItems) break;
+        if (seen.contains(track.videoId)) continue;
+        final title = strings.localizeItemTitle(track.title);
+        if (!matches(title, track.artistLabel)) continue;
+        seen.add(track.videoId);
+        result.add(
+          _QuickAccessEntry(
+            id: track.videoId,
+            title: title,
+            subtitle: strings.localizeArtist(
+              track.artistLabel,
+              fallback: strings.itemTrack,
+            ),
+            thumbnailUrl: pickBestThumbnailUrl(
+              track.thumbnails,
+              videoId: track.videoId,
+            ),
+            item: FeedTrack(track: track),
+            videoId: track.videoId,
+          ),
+        );
+      }
+    }
+
+    // 5. Last-resort fallback (e.g. brand-new / signed-out account with zero
+    //    personal shelves or history): fill only from the top 2 Page-1 rows.
+    if (result.length < SettingsState.quickAccessLimit &&
+        page1Rows.isNotEmpty) {
+      for (final row in page1Rows.take(2)) {
+        if (result.length >= _quickAccessMaxItems) break;
+        addFeedRowItems(row);
       }
     }
 
@@ -487,7 +538,12 @@ final class _HomeScreenState extends State<HomeScreen> {
           );
         }
 
-        final quickAccess = _collectQuickAccessEntries(feed, strings);
+        final quickAccess = _collectQuickAccessEntries(
+          feed,
+          strings,
+          isMoodFiltered: homeSnap.activeMoodChipParams != null,
+          initialPageRowCount: app.home.initialPageRowCount,
+        );
         final visibleRows = feed != null ? _filterRows(feed.rows) : <FeedRow>[];
 
         if (quickAccess.isEmpty && visibleRows.isEmpty) {
@@ -717,7 +773,7 @@ final class _HomeScreenState extends State<HomeScreen> {
                         : strings.homeShelfQuickAccess,
                     isHeroGreeting: quickAccessLeadsWithGreeting,
                     isCompact: isCompact,
-                    refreshEpoch: _refreshEpoch,
+                    refreshEpoch: app.home.refreshEpoch,
                     maxPages: _quickAccessMaxPages,
                     appState: app,
                     strings: strings,

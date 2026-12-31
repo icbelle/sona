@@ -1683,6 +1683,10 @@ final class _DeStrings extends AppStrings {
   @override
   String get sleepTimerExtendFiveMin => '+5 Min.';
   @override
+  String get sleepTimerExtendTenMin => '+10 Min.';
+  @override
+  String sleepTimerStopsAt(String time) => 'Musik stoppt um $time';
+  @override
   String get sleepTimerCancel => 'Timer abbrechen';
   @override
   String get sleepTimerRemainingLabel => 'Verbleibend';

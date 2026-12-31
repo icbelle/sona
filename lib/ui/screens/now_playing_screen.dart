@@ -17,6 +17,7 @@ import 'package:ytmusic_client/ui/theme/app_theme.dart';
 import 'package:ytmusic_client/ui/theme/sona_icons.dart';
 import 'package:ytmusic_client/ui/theme/formatters.dart';
 import 'package:ytmusic_client/ui/widgets/lyrics_translate_button.dart';
+import 'package:ytmusic_client/ui/widgets/player_buttons.dart';
 import 'package:ytmusic_client/ui/widgets/resonance_backdrop.dart';
 import 'package:ytmusic_client/ui/widgets/beat_indicator.dart';
 import 'package:ytmusic_client/ui/widgets/performance_backdrop.dart';
@@ -1611,24 +1612,15 @@ final class _NowPlayingScreenState extends State<NowPlayingScreen> {
               ),
             ),
             const SizedBox(width: 16),
-            InkWell(
+            PlayPauseHoverButton(
+              tooltip: strings.tooltipPlayPause,
+              isPlaying: isPlaying,
+              isBusy: isBusy,
+              size: 56,
+              iconSize: 28,
+              iconColor: AppColors.bg,
+              reducedMotion: widget.appState.settings.performanceMode,
               onTap: widget.appState.playback.togglePlayPause,
-              borderRadius: BorderRadius.circular(999),
-              child: Container(
-                width: 56,
-                height: 56,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: AppColors.textPrimary,
-                ),
-                child: isBusy
-                    ? const Center(child: BeatIndicator(color: AppColors.bg))
-                    : Icon(
-                        isPlaying ? SonaIcons.pause : SonaIcons.play,
-                        size: 28,
-                        color: AppColors.bg,
-                      ),
-              ),
             ),
             const SizedBox(width: 16),
             IconButton(

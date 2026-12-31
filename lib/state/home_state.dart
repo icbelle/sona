@@ -35,6 +35,8 @@ final class HomeState extends ChangeNotifier {
   CommandResult? _lastResult;
   int _generation = 0;
   int _moodGeneration = 0;
+  int _refreshEpoch = 0;
+  int _initialPageRowCount = 0;
   String? _cacheAccountId;
   bool _isShowingCachedFeed = false;
   bool _disposed = false;
@@ -48,9 +50,19 @@ final class HomeState extends ChangeNotifier {
   /// has not yet been replaced by a live network fetch in this session.
   bool get isShowingCachedFeed => _isShowingCachedFeed;
 
+  /// Monotonic counter incremented only when a fresh top-level Home feed or
+  /// mood filter finishes loading — never on background continuation appends.
+  int get refreshEpoch => _refreshEpoch;
+
+  /// Row count returned by Page 1 of the current Home feed, before background
+  /// continuation shelves are appended.
+  int get initialPageRowCount => _initialPageRowCount;
+
   void clearAccountFeed() {
     _generation++;
     _moodGeneration++;
+    _refreshEpoch++;
+    _initialPageRowCount = 0;
     _unfilteredFeed = null;
     _snapshot = HomeSnapshot.initial;
     _lastResult = null;
@@ -85,6 +97,7 @@ final class HomeState extends ChangeNotifier {
       final restored = _decodeCachedFeed(raw);
       if (restored == null || restored.rows.isEmpty) return false;
       _unfilteredFeed = restored;
+      _initialPageRowCount = restored.rows.length;
       _snapshot = HomeSnapshot(
         loading: false,
         feed: restored,
@@ -140,6 +153,8 @@ final class HomeState extends ChangeNotifier {
         return const CommandSuccess<void>();
       }
       _unfilteredFeed = feed;
+      _initialPageRowCount = feed.rows.length;
+      _refreshEpoch++;
       _snapshot = HomeSnapshot(
         loading: false,
         feed: feed,
@@ -261,6 +276,7 @@ final class HomeState extends ChangeNotifier {
                 c.copyWith(isSelected: c.params == chip.params || c.isSelected),
             ]
           : updatedChips;
+      _refreshEpoch++;
       _snapshot = HomeSnapshot(
         loading: false,
         loadingMore: false,
@@ -299,6 +315,7 @@ final class HomeState extends ChangeNotifier {
         c.copyWith(isSelected: false),
     ];
     if (restored != null) {
+      _refreshEpoch++;
       _snapshot = HomeSnapshot(
         loading: false,
         loadingMore: false,

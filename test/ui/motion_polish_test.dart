@@ -5,10 +5,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ytmusic_client/state/models/models.dart' show TrackPalette;
+import 'package:ytmusic_client/ui/theme/sona_icons.dart';
 import 'package:ytmusic_client/ui/widgets/dawn_intro.dart';
 import 'package:ytmusic_client/ui/widgets/motion/notice_stack.dart';
 import 'package:ytmusic_client/ui/widgets/motion/sliding_tabs.dart';
 import 'package:ytmusic_client/ui/widgets/motion/remove_gesture.dart';
+import 'package:ytmusic_client/ui/widgets/player_buttons.dart';
 import 'package:ytmusic_client/ui/widgets/resonance_backdrop.dart';
 import 'package:ytmusic_client/ui/widgets/queue_motion.dart';
 import 'package:ytmusic_client/ui/widgets/shore_backdrop.dart';
@@ -940,6 +942,73 @@ void main() {
       });
 
       await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'PlayPauseHoverButton morphs smoothly from circle (paused) to rounded square (playing) and respects reducedMotion',
+    (tester) async {
+      double currentRadius() {
+        final box = tester.widget<AnimatedContainer>(
+          find.byKey(const Key('play_pause_morph_surface')),
+        );
+        final dec = box.decoration! as BoxDecoration;
+        return (dec.borderRadius! as BorderRadius).topLeft.x;
+      }
+
+      Widget harness({required bool isPlaying, bool reducedMotion = false}) {
+        return MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: PlayPauseHoverButton(
+                tooltip: 'Play/Pause',
+                isPlaying: isPlaying,
+                isBusy: false,
+                size: 44,
+                reducedMotion: reducedMotion,
+                onTap: () {},
+              ),
+            ),
+          ),
+        );
+      }
+
+      // 1. Paused -> full circle (radius == 22.0) with Play icon.
+      await tester.pumpWidget(harness(isPlaying: false));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(SonaIcons.play), findsOneWidget);
+      expect(currentRadius(), closeTo(22.0, 0.05));
+
+      // 2. Toggle to Playing -> intermediate frame morphs smoothly toward rounded square, settles at 44 * 0.29 (~12.76).
+      await tester.pumpWidget(harness(isPlaying: true));
+      await tester.pump(const Duration(milliseconds: 90));
+      final midRadius = currentRadius();
+      expect(midRadius, lessThan(22.0));
+      expect(midRadius, greaterThan(9.5));
+
+      await tester.pumpAndSettle();
+      expect(find.byIcon(SonaIcons.pause), findsOneWidget);
+      expect(
+        currentRadius(),
+        closeTo(44.0 * PlayPauseHoverButton.playingRadiusFactor, 0.05),
+      );
+
+      // 3. Toggle back to Paused -> morphs smoothly back to full circle (22.0).
+      await tester.pumpWidget(harness(isPlaying: false));
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(currentRadius(), greaterThan(13.0));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(SonaIcons.play), findsOneWidget);
+      expect(currentRadius(), closeTo(22.0, 0.05));
+
+      // 4. Reduced motion -> snaps immediately in a single frame.
+      await tester.pumpWidget(harness(isPlaying: true, reducedMotion: true));
+      await tester.pump();
+      expect(
+        currentRadius(),
+        closeTo(44.0 * PlayPauseHoverButton.playingRadiusFactor, 0.05),
+      );
       expect(tester.takeException(), isNull);
     },
   );

@@ -1686,6 +1686,10 @@ final class _EsStrings extends AppStrings {
   @override
   String get sleepTimerExtendFiveMin => '+5 min';
   @override
+  String get sleepTimerExtendTenMin => '+10 min';
+  @override
+  String sleepTimerStopsAt(String time) => 'La música se detendrá a las $time';
+  @override
   String get sleepTimerCancel => 'Cancelar temporizador';
   @override
   String get sleepTimerRemainingLabel => 'Restante';

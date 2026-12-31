@@ -852,5 +852,197 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'Quick Access stays stable across multi-page background continuations and refreshes without rotating into unrelated discovery shelves',
+      (tester) async {
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(1440, 900);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        Map<String, dynamic> page1() => {
+          'contents': {
+            'singleColumnBrowseResultsRenderer': {
+              'tabs': [
+                {
+                  'tabRenderer': {
+                    'content': {
+                      'sectionListRenderer': {
+                        'contents': [
+                          _shelfJson('Listen again', [
+                            for (var i = 1; i <= 9; i++)
+                              _trackCard(
+                                'pers_$i',
+                                'Personal Track $i',
+                                'My Artist $i',
+                              ),
+                          ]),
+                          _shelfJson('Quick picks', [
+                            for (var i = 10; i <= 18; i++)
+                              _trackCard(
+                                'pers_$i',
+                                'Personal Track $i',
+                                'My Artist $i',
+                              ),
+                          ]),
+                          {
+                            'continuationItemRenderer': {
+                              'continuationEndpoint': {
+                                'continuationCommand': {'token': 'cont_p2'},
+                              },
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        };
+
+        Map<String, dynamic> contPage(
+          String shelfTitle,
+          String prefix,
+          String? nextToken,
+        ) => {
+          'continuationContents': {
+            'sectionListContinuation': {
+              'contents': [
+                _shelfJson(shelfTitle, [
+                  for (var i = 1; i <= 9; i++)
+                    _trackCard(
+                      '${prefix}_$i',
+                      'Unrelated $prefix $i',
+                      'Random Artist $i',
+                    ),
+                ]),
+                if (nextToken != null)
+                  {
+                    'continuationItemRenderer': {
+                      'continuationEndpoint': {
+                        'continuationCommand': {'token': nextToken},
+                      },
+                    },
+                  },
+              ],
+            },
+          },
+        };
+
+        final mockHttp = MockClient((req) async {
+          if (req.url.path.endsWith('/browse')) {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            final cont = body['continuation'] as String?;
+            if (cont == 'cont_p2') {
+              return http.Response(
+                jsonEncode(contPage('Trending songs', 'trend', 'cont_p3')),
+                200,
+                headers: _jsonHeaders,
+              );
+            }
+            if (cont == 'cont_p3') {
+              return http.Response(
+                jsonEncode(contPage('From the community', 'comm', 'cont_p4')),
+                200,
+                headers: _jsonHeaders,
+              );
+            }
+            if (cont == 'cont_p4') {
+              return http.Response(
+                jsonEncode(contPage('Shows for you', 'show', null)),
+                200,
+                headers: _jsonHeaders,
+              );
+            }
+            if (body['browseId'] == 'FEmusic_home') {
+              return http.Response(
+                jsonEncode(page1()),
+                200,
+                headers: _jsonHeaders,
+              );
+            }
+          }
+          return http.Response(jsonEncode({}), 200, headers: _jsonHeaders);
+        });
+
+        final app = AppState(
+          uiMode: UiMode.real,
+          config: AppConfig(bootstrapVisitorData: false),
+          settingsStore: InMemorySettingsStore(),
+          credentialStore: signedInCredentialStore(),
+          httpClient: mockHttp,
+          audioEngine: FakeAudioEngine(),
+        );
+        await tester.runAsync(() async {
+          await app.init();
+          await app.settings.setPerformanceMode(true);
+          await app.home.refresh();
+          await Future<void>.delayed(const Duration(milliseconds: 80));
+        });
+        addTearDown(() => tester.runAsync(app.dispose));
+
+        await tester.pumpWidget(
+          ProductionApp(appState: app, enableStartupSplash: false),
+        );
+        await tester.pumpAndSettle();
+
+        // All 4 pages (5 shelves) loaded in background, yet Quick Access Page 1
+        // strictly shows Personal Track 1..9 — zero unrelated continuation songs!
+        expect(app.home.snapshot.feed!.rows, hasLength(5));
+        expect(app.home.initialPageRowCount, 2);
+        final epochAfterInitialLoad = app.home.refreshEpoch;
+        final pageView = find.byKey(const ValueKey('quick-access-page-view'));
+        expect(
+          find.descendant(
+            of: pageView,
+            matching: find.text('Personal Track 1'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: pageView,
+            matching: find.text('Personal Track 9'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: pageView,
+            matching: find.textContaining('Unrelated'),
+          ),
+          findsNothing,
+        );
+
+        // Trigger a manual refresh -> refreshEpoch advances by exactly 1 (never
+        // incremented by the 3 background continuation pages) and Quick Access
+        // stays strictly on Personal Track 1..9 without 3x reshuffle!
+        await tester.runAsync(() async {
+          await app.home.refresh();
+          await Future<void>.delayed(const Duration(milliseconds: 80));
+        });
+        await tester.pumpAndSettle();
+        expect(app.home.snapshot.feed!.rows, hasLength(5));
+        expect(app.home.refreshEpoch, epochAfterInitialLoad + 1);
+        expect(app.home.initialPageRowCount, 2);
+        expect(
+          find.descendant(
+            of: pageView,
+            matching: find.text('Personal Track 1'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: pageView,
+            matching: find.textContaining('Unrelated'),
+          ),
+          findsNothing,
+        );
+      },
+    );
   });
 }

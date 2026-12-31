@@ -1714,6 +1714,10 @@ final class _RuStrings extends AppStrings {
   @override
   String get sleepTimerExtendFiveMin => '+5 мин';
   @override
+  String get sleepTimerExtendTenMin => '+10 мин';
+  @override
+  String sleepTimerStopsAt(String time) => 'Музыка остановится в $time';
+  @override
   String get sleepTimerCancel => 'Отменить таймер';
   @override
   String get sleepTimerRemainingLabel => 'Осталось';

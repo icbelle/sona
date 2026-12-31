@@ -1689,6 +1689,10 @@ final class _FrStrings extends AppStrings {
   @override
   String get sleepTimerExtendFiveMin => '+5 min';
   @override
+  String get sleepTimerExtendTenMin => '+10 min';
+  @override
+  String sleepTimerStopsAt(String time) => 'La musique s’arrête à $time';
+  @override
   String get sleepTimerCancel => 'Annuler le minuteur';
   @override
   String get sleepTimerRemainingLabel => 'Restant';

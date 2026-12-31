@@ -45,6 +45,15 @@ final class SleepTimerSnapshot {
     return '$minutes:$ss';
   }
 
+  /// Formats the local wall-clock time at which playback will pause (24-hour
+  /// `HH:mm`, e.g. `03:47`).
+  static String formatStopClockTime(DateTime endsAt) {
+    final local = endsAt.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
+  }
+
   /// Compact badge text shown in the crescent moon's upper-right nook:
   /// - `< 1 min` -> `'<1'`
   /// - `1–99 min` -> `'1'`..`'99'` (e.g. `'15'`, `'45'`, `'60'`)

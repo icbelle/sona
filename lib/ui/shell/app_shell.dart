@@ -58,7 +58,6 @@ import 'package:ytmusic_client/ui/widgets/performance_backdrop.dart';
 import 'package:ytmusic_client/ui/widgets/shore_backdrop.dart';
 import 'package:ytmusic_client/ui/widgets/sona_logo_mark.dart';
 import 'package:ytmusic_client/ui/widgets/player_buttons.dart';
-import 'package:ytmusic_client/ui/widgets/sleep_timer_button.dart';
 import 'package:ytmusic_client/ui/widgets/status_pill.dart';
 import 'package:ytmusic_client/ui/widgets/track_actions.dart';
 import 'package:ytmusic_client/ui/widgets/track_artwork.dart';
@@ -4182,6 +4181,7 @@ final class _DesktopPlayerBar extends StatelessWidget {
             tooltip: strings.tooltipPlayPause,
             isPlaying: isPlaying,
             isBusy: isBusy,
+            reducedMotion: appState.settings.performanceMode,
             onTap: appState.togglePlayPauseOrResumeLast,
           ),
           SizedBox(width: mainGap),
@@ -4229,6 +4229,7 @@ final class _DesktopPlayerBar extends StatelessWidget {
                       track: track,
                       queueIndex: curIdx >= 0 ? curIdx : null,
                       onCloseQueue: onCloseQueue,
+                      showSleepTimer: true,
                     );
                   },
           );
@@ -4325,6 +4326,7 @@ final class _DesktopPlayerBar extends StatelessWidget {
           final minWingWidth = isWideBar ? 344.0 : 300.0;
           final availableCenter = innerW - (minWingWidth * 2);
           final centerWidth = availableCenter.clamp(240.0, 650.0);
+          final balanceMoreInset = centerWidth >= 340.0;
 
           return Row(
             children: [
@@ -4350,13 +4352,7 @@ final class _DesktopPlayerBar extends StatelessWidget {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        SleepTimerButton(
-                          appState: appState,
-                          strings: strings,
-                          accentColor: palette.accent,
-                          surfaceColor: AppColors.bg,
-                        ),
-                        const SizedBox(width: 4),
+                        if (balanceMoreInset) const SizedBox(width: 38),
                         Expanded(
                           child: LivePlaybackProgressBuilder(
                             playback: appState.playback,

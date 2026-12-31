@@ -10,6 +10,34 @@ import 'package:ytmusic_client/ui/i18n/app_strings.dart';
 import 'package:ytmusic_client/ui/theme/app_theme.dart';
 import 'package:ytmusic_client/ui/theme/sona_icons.dart';
 
+/// Opens the anchored obsidian Sleep Timer control popover near [globalPosition]
+/// (or above [anchor] when provided). Dismisses cleanly on `Esc` or outside tap.
+Future<void> showSleepTimerPopover({
+  required BuildContext context,
+  required AppState appState,
+  required AppStrings strings,
+  required Color accentColor,
+  Offset? globalPosition,
+  RenderBox? anchor,
+}) async {
+  if (!context.mounted) return;
+  final navigator = Navigator.of(context);
+  final reduced =
+      appState.settings.performanceMode ||
+      MediaQuery.disableAnimationsOf(context);
+  await navigator.push<void>(
+    _SleepTimerPopoverRoute(
+      anchor: anchor,
+      globalPosition: globalPosition,
+      appState: appState,
+      strings: strings,
+      accentColor: accentColor,
+      reduced: reduced,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    ),
+  );
+}
+
 /// Compact crescent-moon sleep timer trigger with a high-contrast miniature
 /// corner badge (`15`, `<1`, `2s`/`2h`, or track-end glyph) and an anchored
 /// obsidian control popover.
@@ -218,7 +246,8 @@ final class _SleepTimerButtonState extends State<SleepTimerButton> {
 
 final class _SleepTimerPopoverRoute extends PopupRoute<void> {
   _SleepTimerPopoverRoute({
-    required this.anchor,
+    this.anchor,
+    this.globalPosition,
     required this.appState,
     required this.strings,
     required this.accentColor,
@@ -226,7 +255,8 @@ final class _SleepTimerPopoverRoute extends PopupRoute<void> {
     required this.barrierLabel,
   });
 
-  final RenderBox anchor;
+  final RenderBox? anchor;
+  final Offset? globalPosition;
   final AppState appState;
   final AppStrings strings;
   final Color accentColor;
@@ -257,21 +287,40 @@ final class _SleepTimerPopoverRoute extends PopupRoute<void> {
   ) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (!anchor.attached || !anchor.hasSize) {
-          return const SizedBox.shrink();
+        final overlay = navigator?.overlay?.context.findRenderObject();
+        Rect rect;
+        final box = anchor;
+        if (box != null && box.attached && box.hasSize) {
+          rect = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+        } else if (globalPosition != null) {
+          final overlayBox = overlay is RenderBox ? overlay : null;
+          final local = overlayBox != null
+              ? overlayBox.globalToLocal(globalPosition!)
+              : globalPosition!;
+          rect = Rect.fromLTWH(local.dx, local.dy, 1, 1);
+        } else {
+          rect = Rect.fromLTWH(
+            constraints.maxWidth / 2,
+            constraints.maxHeight - 84,
+            1,
+            1,
+          );
         }
-        final overlay = navigator!.overlay!.context.findRenderObject();
-        final rect =
-            anchor.localToGlobal(Offset.zero, ancestor: overlay) & anchor.size;
-        const desiredWidth = 268.0;
+        const desiredWidth = 276.0;
         final width = math.min(desiredWidth, constraints.maxWidth - 16.0);
         final left = (rect.center.dx - width / 2.0)
             .clamp(8.0, math.max(8.0, constraints.maxWidth - width - 8.0))
             .toDouble();
+        final openAbove = rect.top > constraints.maxHeight * 0.45;
         final bottom = (constraints.maxHeight - rect.top + 10.0)
             .clamp(8.0, math.max(8.0, constraints.maxHeight - 80.0))
             .toDouble();
-        final maxHeight = math.max(120.0, rect.top - 18.0);
+        final top = (rect.bottom + 8.0)
+            .clamp(8.0, math.max(8.0, constraints.maxHeight - 160.0))
+            .toDouble();
+        final maxHeight = openAbove
+            ? math.max(120.0, rect.top - 18.0)
+            : math.max(120.0, constraints.maxHeight - top - 16.0);
         final motion = animation.drive(CurveTween(curve: Curves.easeOutCubic));
 
         return CallbackShortcuts(
@@ -285,7 +334,8 @@ final class _SleepTimerPopoverRoute extends PopupRoute<void> {
               children: [
                 Positioned(
                   left: left,
-                  bottom: bottom,
+                  top: openAbove ? null : top,
+                  bottom: openAbove ? bottom : null,
                   width: width,
                   child: ConstrainedBox(
                     constraints: BoxConstraints(maxHeight: maxHeight),
@@ -296,7 +346,9 @@ final class _SleepTimerPopoverRoute extends PopupRoute<void> {
                           begin: 0.96,
                           end: 1.0,
                         ).animate(motion),
-                        alignment: Alignment.bottomCenter,
+                        alignment: openAbove
+                            ? Alignment.bottomCenter
+                            : Alignment.topCenter,
                         child: _SleepTimerPopoverCard(
                           appState: appState,
                           strings: strings,
@@ -412,63 +464,122 @@ final class _SleepTimerPopoverCard extends StatelessWidget {
                         ),
                       ),
                       child: snap.isCountdown
-                          ? Row(
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        strings.sleepTimerRemainingLabel,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w500,
-                                          color: AppColors.textMuted,
-                                        ),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            strings.sleepTimerRemainingLabel,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w500,
+                                              color: AppColors.textMuted,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            SleepTimerSnapshot.formatCountdownClock(
+                                              snap.remaining,
+                                            ),
+                                            key: const Key(
+                                              'sleep_timer_live_countdown',
+                                            ),
+                                            maxLines: 1,
+                                            softWrap: false,
+                                            style: TextStyle(
+                                              fontSize: 18,
+                                              fontWeight: FontWeight.w700,
+                                              fontFeatures:
+                                                  AppTheme.tabularNums,
+                                              color: accentColor,
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        SleepTimerSnapshot.formatCountdownClock(
-                                          snap.remaining,
-                                        ),
-                                        key: const Key(
-                                          'sleep_timer_live_countdown',
-                                        ),
-                                        maxLines: 1,
-                                        softWrap: false,
-                                        style: TextStyle(
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.w700,
-                                          fontFeatures: AppTheme.tabularNums,
-                                          color: accentColor,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(width: 8),
-                                _CompactPillButton(
-                                  key: const Key('sleep_timer_extend_5m_btn'),
-                                  label: strings.sleepTimerExtendFiveMin,
-                                  backgroundColor: accentColor.withValues(
-                                    alpha: 0.16,
-                                  ),
-                                  hoverColor: accentColor.withValues(
-                                    alpha: 0.26,
-                                  ),
-                                  borderColor: accentColor.withValues(
-                                    alpha: 0.32,
-                                  ),
-                                  textColor: accentColor,
-                                  onTap: () => unawaited(
-                                    sleepTimer.extendBy(
-                                      const Duration(minutes: 5),
+                                if (snap.endsAt != null) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    strings.sleepTimerStopsAt(
+                                      SleepTimerSnapshot.formatStopClockTime(
+                                        snap.endsAt!,
+                                      ),
+                                    ),
+                                    key: const Key('sleep_timer_stop_at_label'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w500,
+                                      fontFeatures: AppTheme.tabularNums,
+                                      color: AppColors.textMuted,
                                     ),
                                   ),
+                                ],
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: _CompactPillButton(
+                                        key: const Key(
+                                          'sleep_timer_extend_5m_btn',
+                                        ),
+                                        label: strings.sleepTimerExtendFiveMin,
+                                        backgroundColor: accentColor.withValues(
+                                          alpha: 0.14,
+                                        ),
+                                        hoverColor: accentColor.withValues(
+                                          alpha: 0.24,
+                                        ),
+                                        borderColor: accentColor.withValues(
+                                          alpha: 0.30,
+                                        ),
+                                        textColor: accentColor,
+                                        onTap: () => unawaited(
+                                          sleepTimer.extendBy(
+                                            const Duration(minutes: 5),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: _CompactPillButton(
+                                        key: const Key(
+                                          'sleep_timer_extend_10m_btn',
+                                        ),
+                                        label: strings.sleepTimerExtendTenMin,
+                                        backgroundColor: accentColor.withValues(
+                                          alpha: 0.14,
+                                        ),
+                                        hoverColor: accentColor.withValues(
+                                          alpha: 0.24,
+                                        ),
+                                        borderColor: accentColor.withValues(
+                                          alpha: 0.30,
+                                        ),
+                                        textColor: accentColor,
+                                        onTap: () => unawaited(
+                                          sleepTimer.extendBy(
+                                            const Duration(minutes: 10),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             )
