@@ -4,6 +4,15 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2026-12-31
+
+### Improved
+- **Sleep Timer in the playing track menu with stop time & `+10 min` extension**: moved the Sleep Timer out of the bottom player bar and placed it cleanly at the 3rd row of the currently playing track's three-dot (`⋮`) menu, added the exact wall-clock stop time (for example, *"Music stops at 03:47"*) while a timer is active, and added a `+10 min` quick extension button alongside `+5 min` across all 7 languages.
+- **Expressive morphing Play/Pause button**: upgraded the Play/Pause button in the bottom player bar and compact Now Playing screen to smoothly morph between a full circle while paused and a soft rounded square while playing, with tactile press feedback and automatic respect for Performance Mode and reduced-motion preferences.
+
+### Fixed
+- **Quick Access rapid reshuffling & irrelevant recommendations on startup and refresh**: prevented background Home continuation pages from triggering repeated Quick Access rotations on app launch and manual refresh, and restricted Quick Access to personal Page-1 shelves (`Listen again`, `Quick picks`, etc.), local listening history, YouTube Music history, and liked tracks so unrelated discovery shelves (Trending, Community, Shows) no longer leak into Quick Access.
+
 ## [1.5.0] - 2026-12-31
 
 ### Added
