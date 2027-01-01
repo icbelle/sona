@@ -4,6 +4,29 @@ All notable changes to **Sona** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2027-01-01
+
+### Added
+- **Comprehensive Listening Statistics redesign**:
+  - **Dynamic hero summary & Shore backdrop**: highlights total listening duration with animated counter transitions, unique track and artist counts, and a calm Shore wave header colored from the selected period's top album (respecting fixed color themes, live GPU backdrop preferences, and pausing GPU work when scrolled off-screen).
+  - **Flexible date & account filtering with period comparisons**: filter by **Today**, **7 Days**, **30 Days**, **3 Months**, **12 Months**, **All Time**, or a **Custom Date Range** calendar combined with per-account or All Accounts views, with period-specific comparison descriptions, directional indicators, detail tooltips, and readable duration/play deltas for `>500%` jumps.
+  - **Interactive analytics visualizations & insights**: four summary KPI cards (**Total plays**, **Daily average**, **Longest streak**, **Completion rate**), daily/weekly/monthly activity charts with clickable drill-down modals, top tracks/artists/albums rankings with **NEW**, **RETURNING**, and rank-movement badges plus expandable Top 50+ full lists, **Listening Habits** (24-hour chart & 7×24 interactive heatmap with hover glow and tap animations), **Listening Discoveries**, **Listening Memories** & **Musical Time Machine** calendar, **Colors of Your Music** monthly palettes, searchable/filterable **Recent Sessions**, and one-click **Create playlist from top tracks** / **Replay period**.
+- **Local Music support & Windows drag-and-drop (`Library → Local`)**: scan local folders for `.mp3`, `.flac`, `.wav`, `.m4a`, `.aac`, `.ogg`, `.opus`, `.wma`, and `.webm` files, read embedded audio tags and cover art, browse by **Songs**, **Artists**, or **Albums**, play directly alongside your YouTube Music library, and drag audio files or entire folders straight from File Explorer onto **Library → Local** to import them automatically.
+- **Paginated YouTube Music Listening History in Library**: restored the YouTube Music listening history section with automatic scroll-to-load pagination, duplicate-request prevention, stale-response protection across account switches, and connection-error retry.
+- **Full 7-language localization**: localized all new Statistics, Local Music, Library, comparison, and error strings across English, Turkish, Spanish, German, Portuguese, French, and Russian.
+
+### Improved
+- **Faster Statistics switching & lower main-thread latency**: moved heavy analytics aggregation into background workers, reduced redundant SQLite queries, cached heatmaps/tooltips and monthly color palettes, and prevented unnecessary simultaneous cell animations.
+- **Cleaner, focused Library interface**: streamlined the Library **All** tab, removed the redundant **Pinned** sub-filter across Playlists/Albums/Artists, and simplified layout controls to **Large cards** and **List view** (cleanly migrating legacy layout preferences).
+- **Accurate artist, track, and provenance-based album matching**: unified artist identity resolution (preventing duplicate splits for the same artist while preserving real artist names containing commas or punctuation), unified track metadata resolution so a single bad play never overwrites a song's real title, and implemented source-aware album resolution supporting multi-artist/soundtrack/compilation albums, multi-disc releases, and local albums sharing a name with a playlist while preventing playlist names from leaking into album stats.
+- **Consistent local-timezone statistics boundaries**: unified daily, weekly, monthly, hourly, heatmap, calendar, and custom-range calculations around local-timezone `[start, end)` boundaries with midnight-spanning session splitting and strict bucket clamping so every chart bar, tooltip, and drill-down shows identical totals.
+
+### Fixed
+- **Home "Listen again" (`Yeniden dinleyin`) 3× self-refresh and unrelated ambient albums**: preloaded local recent sessions on Frame 0, resolved verified album metadata directly from meaningful local sessions (filtering out playback errors and short skips), batched background Home continuations into a single notification, and restricted remote YouTube history fallback to fresh installs.
+- **Quick Access momentary flash/swap on startup**: anchored cached Page-1 Quick Access items across silent post-splash background refreshes (updating immediately on manual Refresh, account switch, or mood filters), prioritized personal replay shelves (`Listen again`, `Replay`, etc.) ahead of `Quick picks`, preserved SQLite cover artwork for local session fallbacks, keyed Quick Access cards with `keepPreviousOnChange`, and prevented compact `TrackArtwork` tiles from flashing blank when YouTube refreshes signed `?sqp=` thumbnail query tokens.
+- **Stale account and timeframe leakage on Statistics query failures**: separated requested vs. committed account/timeframe state so failed queries display a clean localized error state with working **Retry** and never fall back to displaying a previous account's or period's statistics.
+- **Playlist editor out-of-order cover drop race**: guarded asynchronous cover image drops with a request sequence counter so a slower earlier drop can never overwrite a newer cover selection.
+
 ## [1.5.1] - 2026-12-31
 
 ### Improved

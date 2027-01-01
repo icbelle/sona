@@ -18,9 +18,9 @@ import 'package:ytmusic_client/state/update_state.dart';
 import '../../helpers/fake_update_service.dart';
 
 void main() {
-  test('Default updater config targets icbelle/sona at 1.5.1', () {
+  test('Default updater config targets icbelle/sona at 1.6.0', () {
     expect(kUpdateRepo, 'icbelle/sona');
-    expect(kAppVersion, '1.5.1');
+    expect(kAppVersion, '1.6.0');
   });
 
   test('SemVer precedence supports tags, build metadata, and prereleases', () {
