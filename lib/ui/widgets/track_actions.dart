@@ -857,6 +857,7 @@ final class SquareCoverHoverOverlay extends StatelessWidget {
     required this.isPlaying,
     required this.moreTooltip,
     required this.onMoreTap,
+    this.onPlayTap,
     this.style = CoverOverlayStyle.centeredTrack,
     this.borderRadius = 6,
   });
@@ -865,6 +866,7 @@ final class SquareCoverHoverOverlay extends StatelessWidget {
   final bool isPlaying;
   final String moreTooltip;
   final void Function(Offset globalPos) onMoreTap;
+  final VoidCallback? onPlayTap;
   final CoverOverlayStyle style;
   final double borderRadius;
 
@@ -902,25 +904,29 @@ final class SquareCoverHoverOverlay extends StatelessWidget {
                 Positioned(
                   right: 10,
                   bottom: 10,
-                  child: Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.black.withValues(alpha: 0.72),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.45),
-                          blurRadius: 12,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    alignment: Alignment.center,
-                    child: Icon(
-                      isPlaying ? SonaIcons.pause : SonaIcons.play,
-                      size: 20,
-                      color: AppColors.textPrimary,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onPlayTap,
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.black.withValues(alpha: 0.72),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            blurRadius: 12,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        isPlaying ? SonaIcons.pause : SonaIcons.play,
+                        size: 20,
+                        color: AppColors.textPrimary,
+                      ),
                     ),
                   ),
                 )

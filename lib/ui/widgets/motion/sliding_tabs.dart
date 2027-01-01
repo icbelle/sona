@@ -33,6 +33,8 @@ final class SlidingTabs<T> extends StatefulWidget {
     this.equalSlots = true,
     this.expand = false,
     this.compact = false,
+    this.allowReselect = false,
+    this.canSelectOptimistically,
     this.trackColor = const Color(0xFF18181C),
     this.trackBorderColor = const Color(0xFF30303C),
     this.thumbColor = const Color(0xFFF4F2FB),
@@ -48,6 +50,16 @@ final class SlidingTabs<T> extends StatefulWidget {
   final bool equalSlots;
   final bool expand;
   final bool compact;
+
+  /// When `true`, tapping the already-selected tab still fires [onSelected]
+  /// (useful e.g. to re-open a Custom Date Range picker).
+  final bool allowReselect;
+
+  /// Optional predicate deciding whether tapping/scrubbing to `value` should
+  /// animate the highlight optimistically before the parent updates [selected].
+  /// Returning `false` waits for the parent to commit [selected] (preventing
+  /// stuck highlight when a modal confirmation dialog is canceled).
+  final bool Function(T value)? canSelectOptimistically;
   final Color trackColor;
   final Color trackBorderColor;
   final Color thumbColor;
@@ -195,9 +207,16 @@ final class _SlidingTabsState<T> extends State<SlidingTabs<T>>
 
   void _selectIndex(int index, {double velocity = 0.0}) {
     if (index < 0 || index >= widget.options.length) return;
-    _animateTo(index.toDouble(), velocity: velocity);
     final chosen = widget.options[index].value;
-    if (chosen != widget.selected) {
+    final optimistic = widget.canSelectOptimistically?.call(chosen) ?? true;
+    if (optimistic) {
+      _animateTo(index.toDouble(), velocity: velocity);
+    } else {
+      // Keep the thumb anchored to the currently committed selection until the
+      // parent actually confirms and updates `widget.selected`.
+      _animateTo(_selectedIndex.toDouble(), velocity: velocity);
+    }
+    if (chosen != widget.selected || widget.allowReselect) {
       widget.onSelected(chosen);
     }
   }

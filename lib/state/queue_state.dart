@@ -250,12 +250,13 @@ final class QueueState extends ChangeNotifier {
   }
 
   /// Replaces the queue with an explicit track list (e.g. resolved playlist or link)
-  /// and optionally starts playback from index 0 at [startPosition].
+  /// and optionally starts playback from [initialIndex] (default 0) at [startPosition].
   Future<CommandResult> loadTracks(
     List<Track> tracks, {
     QueueOrigin origin = QueueOrigin.link,
     String? continuation,
     bool autoPlay = true,
+    int initialIndex = 0,
     Duration? startPosition,
     String? sourceLabel,
   }) async {
@@ -267,13 +268,16 @@ final class QueueState extends ChangeNotifier {
     _unshuffledAutoplay = null;
 
     final effective = _effectiveItems();
+    final startIdx = effective.isEmpty
+        ? -1
+        : initialIndex.clamp(0, effective.length - 1);
     _snapshot = QueueSnapshot(
       items: effective,
-      currentIndex: effective.isEmpty ? -1 : 0,
+      currentIndex: startIdx,
       primaryCount: _primaryItems.length,
       autoplayEnabled: _snapshot.autoplayEnabled,
       autoExtending: false,
-      seedTrack: tracks.isNotEmpty ? tracks.first : null,
+      seedTrack: startIdx >= 0 ? effective[startIdx].track : null,
       hasMore: continuation != null && continuation.isNotEmpty,
       lyricsBrowseId: null,
       lyricsBrowseVideoId: null,
@@ -294,9 +298,9 @@ final class QueueState extends ChangeNotifier {
     }
 
     CommandResult result = CommandSuccess<int>(effective.length);
-    if (autoPlay && effective.isNotEmpty && _onPlayQueueItem != null) {
+    if (autoPlay && startIdx >= 0 && _onPlayQueueItem != null) {
       final playRes = await _onPlayQueueItem!(
-        effective.first,
+        effective[startIdx],
         explicitSkip: false,
         startPosition: startPosition,
       );

@@ -12,20 +12,68 @@ import 'package:ytmusic_client/core/links/link_resolver.dart' show LinkPreview;
 import 'package:ytmusic_client/core/playback/equalizer.dart';
 import 'package:ytmusic_client/state/commands.dart';
 
+export 'package:ytmusic_client/core/analytics/analytics_engine.dart'
+    show LocalMusicAlbumGroup;
 export 'package:ytmusic_client/core/analytics/analytics_models.dart'
     show
         AccountListeningBreakdown,
+        ActivityGranularity,
+        AnalyticsErrorScope,
+        AnalyticsHabitsViewMode,
+        AnalyticsLoadStatus,
+        AnalyticsSortMetric,
         AnalyticsSource,
         AnalyticsSummary,
         AnalyticsTimeframe,
+        ArtistAnalyticsDetail,
+        ArtistPeriodStatus,
+        CalendarDayActivity,
         DailyListeningBucket,
+        ForgottenTrack,
+        HeatmapCell,
+        ListenerType,
+        ListeningInsight,
+        ListeningInsightKind,
         ListeningSessionRecord,
+        MemoryOffsetKind,
+        MemoryOnThisDay,
         PeriodBucket,
+        PeriodComparison,
+        PeriodDrillDown,
         PeriodMonth,
         PlayEventOutcome,
+        SessionOutcomeFilter,
+        SessionPlaybackOriginFilter,
         SourceBreakdown,
+        TimeOfDayBlock,
+        TimeOfDaySlice,
+        TopAlbum,
         TopArtist,
-        TopTrack;
+        TopTrack,
+        TrackAnalyticsDetail;
+export 'package:ytmusic_client/core/local_music/local_music_models.dart'
+    show
+        LocalMusicScanResult,
+        LocalMusicTrack,
+        isLocalTrackVideoId,
+        kLocalTrackVideoIdPrefix,
+        kSupportedLocalAudioExtensions;
+export 'package:ytmusic_client/core/palette/analytics_color_palette.dart'
+    show ListeningColorSwatch, MonthlyColorPalette;
+export 'package:ytmusic_client/core/util/text_normalize.dart'
+    show foldSearchText, matchesFoldedSearch;
+export 'package:ytmusic_client/state/models/library_prefs.dart'
+    show
+        LibraryAlbumSubFilter,
+        LibraryArtistSubFilter,
+        LibraryCategory,
+        LibraryCategoryViewPrefs,
+        LibraryDownloadsSubFilter,
+        LibraryLayoutPreferences,
+        LibraryLocalGrouping,
+        LibraryPlaylistSubFilter,
+        LibrarySortMode,
+        LibraryViewMode;
 export 'package:ytmusic_client/core/discord/discord_rpc_models.dart'
     show DiscordRpcSettings;
 export 'package:ytmusic_client/core/downloads/download_models.dart'
@@ -63,6 +111,7 @@ export 'package:ytmusic_client/core/innertube/auth.dart'
 export 'package:ytmusic_client/core/innertube/models/models.dart'
     show
         AccountProfile,
+        AlbumMetadataSource,
         AlbumRef,
         ArtistPage,
         ArtistProfileCacheEntry,
@@ -76,7 +125,12 @@ export 'package:ytmusic_client/core/innertube/models/models.dart'
         FeedTrack,
         HomeFeed,
         HomeMoodChip,
+        LibraryAlbum,
+        LibraryAlbumType,
+        LibraryArtist,
         LibraryPlaylist,
+        LibrarySectionPage,
+        LibrarySong,
         LoudnessInfo,
         PinnedSidebarPlaylist,
         PlaybackTrackingInfo,

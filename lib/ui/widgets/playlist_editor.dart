@@ -43,6 +43,7 @@ Future<PlaylistEdit?> showPlaylistEditor(
     _ => null,
   };
   var cover = initialCover;
+  var coverReqSeq = 0;
   var loadingDroppedCover = false;
   var privacy = normalizedInitialPrivacy ?? 'PRIVATE';
   var privacyChanged = false;
@@ -81,6 +82,7 @@ Future<PlaylistEdit?> showPlaylistEditor(
       ) async {
         final trimmed = rawInput.trim();
         if (trimmed.isEmpty) return;
+        final reqSeq = ++coverReqSeq;
         final uri = Uri.tryParse(trimmed);
         final isWebUrl =
             uri != null &&
@@ -91,6 +93,7 @@ Future<PlaylistEdit?> showPlaylistEditor(
         }
         try {
           final file = await resolveDroppedImageToLocalFile(trimmed);
+          if (reqSeq != coverReqSeq) return;
           if (dialog.mounted) {
             refresh(() {
               cover = file.uri.toString();
@@ -98,11 +101,13 @@ Future<PlaylistEdit?> showPlaylistEditor(
             });
           }
         } on FormatException {
+          if (reqSeq != coverReqSeq) return;
           if (dialog.mounted) {
             refresh(() => loadingDroppedCover = false);
           }
           showNotice(strings.unsupportedCoverFormat);
         } catch (_) {
+          if (reqSeq != coverReqSeq) return;
           if (dialog.mounted) {
             refresh(() => loadingDroppedCover = false);
           }

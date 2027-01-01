@@ -1613,6 +1613,7 @@ final class _AppShellState extends State<AppShell>
       _NavTab.analytics => AnalyticsScreen(
         appState: widget.appState,
         strings: strings,
+        onOpenPlaylist: _openPlaylist,
       ),
       _NavTab.settings => SettingsScreen(
         key: ValueKey(widget.appState.settings.profilePrefix),

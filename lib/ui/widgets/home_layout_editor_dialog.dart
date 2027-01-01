@@ -160,6 +160,7 @@ final class _HomeLayoutEditorDialog extends StatelessWidget {
   ) {
     final smartShelves = HomeSmartShelvesBuilder.build(
       feed: feed,
+      initialPageRowCount: appState.home.initialPageRowCount,
       exploreFeed: appState.library.exploreFeed,
       homeSessions: appState.analytics.homeSessions,
       analyticsSummary: appState.analytics.current,

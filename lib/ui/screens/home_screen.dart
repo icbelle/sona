@@ -17,6 +17,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:ytmusic_client/ui/widgets/motion/feed_entrance.dart';
 import 'package:ytmusic_client/state/app_state.dart';
+import 'package:ytmusic_client/state/home_state.dart';
 import 'package:ytmusic_client/state/settings_state.dart';
 import 'package:ytmusic_client/state/models/models.dart';
 import 'package:ytmusic_client/ui/i18n/app_strings.dart';
@@ -75,20 +76,6 @@ final class _HomeScreenState extends State<HomeScreen> {
   static const int _quickAccessMaxItems =
       SettingsState.quickAccessLimit * _quickAccessMaxPages;
 
-  static const Set<String> _primaryPersonalQuickAccessShelves = {
-    'shelf:listen_again',
-    'shelf:quick_picks',
-    'shelf:replay',
-    'shelf:keep_listening',
-    'shelf:jump_back_in',
-    'shelf:on_repeat',
-    'shelf:recently_played',
-    'shelf:your_top_songs',
-    'shelf:favorites',
-    'shelf:forgotten_favorites',
-    'shelf:from_your_library',
-  };
-
   static const Set<String> _secondaryPersonalQuickAccessShelves = {
     'shelf:mixed_for_you',
     'shelf:your_mixes',
@@ -113,6 +100,7 @@ final class _HomeScreenState extends State<HomeScreen> {
     HomeFeed? feed,
     AppStrings strings, {
     bool isMoodFiltered = false,
+    List<FeedRow>? quickAccessPage1Rows,
     int initialPageRowCount = 0,
   }) {
     final query = widget.filterQuery.trim().toLowerCase();
@@ -235,24 +223,40 @@ final class _HomeScreenState extends State<HomeScreen> {
       return result;
     }
 
-    // Restrict personal shelf lookups to Page 1 rows so background continuation
-    // pages (Pages 2..6) can never mutate or reshuffle Quick Access after Page 1
-    // has rendered.
-    final page1Rows = feed == null
-        ? const <FeedRow>[]
-        : (initialPageRowCount > 0 && initialPageRowCount <= feed.rows.length
-              ? feed.rows.take(initialPageRowCount).toList(growable: false)
-              : feed.rows);
+    // Restrict personal shelf lookups to anchored Page-1 rows so neither
+    // background continuation pages (Pages 2..6) nor the silent post-splash
+    // Home refresh can abruptly reshuffle Quick Access right after launch.
+    final page1Rows =
+        quickAccessPage1Rows != null && quickAccessPage1Rows.isNotEmpty
+        ? quickAccessPage1Rows
+        : (feed == null
+              ? const <FeedRow>[]
+              : (initialPageRowCount > 0 &&
+                        initialPageRowCount <= feed.rows.length
+                    ? feed.rows
+                          .take(initialPageRowCount)
+                          .toList(growable: false)
+                    : feed.rows));
 
-    // 1. Pull strictly from personal Page-1 YouTube Music shelves (Listen again,
-    //    Quick picks, Replay, Favorites, etc.) in their stable relevance order —
-    //    never rotating away on background continuation pages and never pulling
-    //    unrelated Trending/Community/Show continuation shelves into Quick Access.
+    // 1a. Prioritize true personal replay shelves (Listen again, Replay,
+    //     Keep listening, etc.) FIRST regardless of YouTube's server-side row
+    //     order so Quick picks never hijacks Page 1 ahead of Listen again.
     for (final row in page1Rows) {
       if (result.length >= _quickAccessMaxItems) break;
       final canonical = HomeShelfKey.canonicalKeyForTitle(row.title);
-      if (_primaryPersonalQuickAccessShelves.contains(canonical)) {
+      if (HomeState.replayQuickAccessShelfKeys.contains(canonical)) {
         addFeedRowItems(row);
+      }
+    }
+
+    // 1b. Supplement with secondary personal picks/favorites Page-1 shelves.
+    if (result.length < _quickAccessMaxItems) {
+      for (final row in page1Rows) {
+        if (result.length >= _quickAccessMaxItems) break;
+        final canonical = HomeShelfKey.canonicalKeyForTitle(row.title);
+        if (HomeState.secondaryQuickAccessShelfKeys.contains(canonical)) {
+          addFeedRowItems(row);
+        }
       }
     }
 
@@ -261,6 +265,11 @@ final class _HomeScreenState extends State<HomeScreen> {
     if (result.length < _quickAccessMaxItems) {
       for (final session in widget.appState.analytics.homeSessions) {
         if (result.length >= _quickAccessMaxItems) break;
+        if (session.outcome == PlayEventOutcome.error) continue;
+        if (session.outcome != PlayEventOutcome.completed &&
+            session.activeMs < 15000) {
+          continue;
+        }
         if (seen.contains(session.videoId)) {
           continue;
         }
@@ -270,10 +279,19 @@ final class _HomeScreenState extends State<HomeScreen> {
             : session.videoId;
         if (!matches(title, artist)) continue;
         seen.add(session.videoId);
+        final sessionThumb = session.thumbnailUrl?.trim() ?? '';
+        final sessionThumbs = sessionThumb.isNotEmpty
+            ? [Thumbnail(url: sessionThumb, width: 226, height: 226)]
+            : const <Thumbnail>[];
+        final sessionAlbumName = session.albumName?.trim() ?? '';
         final track = Track(
           videoId: session.videoId,
           title: title,
           artists: artist.isNotEmpty ? [ArtistRef(name: artist)] : const [],
+          album: sessionAlbumName.isNotEmpty
+              ? AlbumRef(id: session.albumId, name: sessionAlbumName)
+              : null,
+          thumbnails: sessionThumbs,
           duration: Duration(milliseconds: session.trackDurationMs),
         );
         result.add(
@@ -285,7 +303,7 @@ final class _HomeScreenState extends State<HomeScreen> {
               fallback: strings.itemTrack,
             ),
             thumbnailUrl: pickBestThumbnailUrl(
-              const [],
+              sessionThumbs,
               videoId: session.videoId,
             ),
             item: FeedTrack(track: track),
@@ -542,6 +560,7 @@ final class _HomeScreenState extends State<HomeScreen> {
           feed,
           strings,
           isMoodFiltered: homeSnap.activeMoodChipParams != null,
+          quickAccessPage1Rows: app.home.quickAccessPage1Rows,
           initialPageRowCount: app.home.initialPageRowCount,
         );
         final visibleRows = feed != null ? _filterRows(feed.rows) : <FeedRow>[];
@@ -661,6 +680,7 @@ final class _HomeScreenState extends State<HomeScreen> {
 
         final smartShelves = HomeSmartShelvesBuilder.build(
           feed: feed,
+          initialPageRowCount: app.home.initialPageRowCount,
           exploreFeed: app.library.exploreFeed,
           homeSessions: app.analytics.homeSessions,
           analyticsSummary: app.analytics.current,
@@ -1015,6 +1035,7 @@ final class _QuickAccessSectionState extends State<_QuickAccessSection> {
                         children: [
                           for (final entry in pageEntries)
                             SizedBox(
+                              key: ValueKey('qa_${entry.id}'),
                               width: itemWidth.floorToDouble(),
                               height: cardHeight,
                               child: _QuickAccessCard(
@@ -1114,6 +1135,7 @@ final class _QuickAccessCardState extends State<_QuickAccessCard> {
                       url: widget.entry.thumbnailUrl,
                       size: 60,
                       borderRadius: 0,
+                      keepPreviousOnChange: true,
                     ),
                     if (_hovered || widget.isActive)
                       Container(

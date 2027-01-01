@@ -7,6 +7,7 @@ library;
 
 import 'dart:async';
 
+import 'package:ytmusic_client/core/analytics/analytics_engine.dart';
 import 'package:ytmusic_client/core/analytics/analytics_models.dart';
 import 'package:ytmusic_client/core/innertube/models/models.dart';
 import 'package:ytmusic_client/core/storage/listening_session_dao.dart';
@@ -70,6 +71,7 @@ final class AnalyticsTracker {
     this.skipMaxActiveMs = 30000,
     this.checkpointIntervalMs = 15000,
     this.activeAccountId,
+    this.activePlaylistContext,
     this.onAccountListeningRecorded,
     this.onSessionCommitted,
   }) : _now = now ?? DateTime.now;
@@ -84,6 +86,8 @@ final class AnalyticsTracker {
   final int skipMaxActiveMs;
   final int checkpointIntervalMs;
   final String? Function()? activeAccountId;
+  final ({String? playlistId, String? playlistTitle})? Function()?
+  activePlaylistContext;
   final void Function(String accountId, int deltaMs)?
   onAccountListeningRecorded;
   final void Function()? onSessionCommitted;
@@ -395,6 +399,44 @@ final class AnalyticsTracker {
     }
   }
 
+  static ({String? albumId, String? albumName}) _sanitizeSessionAlbum(
+    AlbumRef? album, {
+    required String videoId,
+    required AnalyticsSource source,
+    required String? playlistTitle,
+  }) {
+    if (album == null) return (albumId: null, albumName: null);
+    final cleanName = ArtistIdentityResolver.cleanDisplayName(album.name);
+    if (ArtistIdentityResolver.isUnknownLabel(cleanName)) {
+      return (albumId: null, albumName: null);
+    }
+    final validId = TrackMetadataResolver.sanitizeVerifiedAlbumId(album.id);
+    if (validId != null) {
+      return (albumId: validId, albumName: cleanName);
+    }
+    // Trusted sources (local audio file tags, verified album pages, structured
+    // track metadata, MusicBrainz IDs, or albums corroborated by album artist /
+    // year / compilation flags) are NEVER dropped just because a playlist shares
+    // the same name.
+    final isTrusted =
+        album.hasTrustedSource ||
+        videoId.startsWith('local_') ||
+        (album.albumArtist != null && album.albumArtist!.trim().isNotEmpty) ||
+        album.isCompilation ||
+        album.year != null;
+    if (isTrusted) {
+      return (albumId: null, albumName: cleanName);
+    }
+    // Without a trusted source or verified album ID, never record a playlist
+    // source title as the track's album.
+    final plNorm = ArtistIdentityResolver.normalizeName(playlistTitle ?? '');
+    if (plNorm.isNotEmpty &&
+        ArtistIdentityResolver.normalizeName(cleanName) == plNorm) {
+      return (albumId: null, albumName: null);
+    }
+    return (albumId: null, albumName: cleanName);
+  }
+
   Future<void> _maybeEnqueueCheckpoint(_ActiveSession session, int nowMs) {
     final liveTotalMs = session.currentActiveMs(nowMs);
     if (liveTotalMs < minSessionThresholdMs) {
@@ -414,6 +456,13 @@ final class AnalyticsTracker {
     final isFirstInsert = !session.openRowInserted;
     session.openRowInserted = true;
     final durationSnapshot = session.trackDurationMs;
+    final plCtx = activePlaylistContext?.call();
+    final sanitizedAlbum = _sanitizeSessionAlbum(
+      session.track.album,
+      videoId: session.track.videoId,
+      source: session.source,
+      playlistTitle: plCtx?.playlistTitle,
+    );
 
     return _enqueueWrite(() async {
       if (isFirstInsert) {
@@ -425,6 +474,10 @@ final class AnalyticsTracker {
             videoId: session.track.videoId,
             title: session.track.title,
             artistLabel: session.track.artistLabel,
+            albumId: sanitizedAlbum.albumId,
+            albumName: sanitizedAlbum.albumName,
+            playlistId: plCtx?.playlistId,
+            playlistTitle: plCtx?.playlistTitle,
             startedAtMs: session.startedAtMs,
             endedAtMs: null,
             activeMs: liveTotalMs,
@@ -497,6 +550,13 @@ final class AnalyticsTracker {
       isShutdown: isShutdown,
     );
 
+    final plCtx = activePlaylistContext?.call();
+    final sanitizedAlbum = _sanitizeSessionAlbum(
+      session.track.album,
+      videoId: session.track.videoId,
+      source: session.source,
+      playlistTitle: plCtx?.playlistTitle,
+    );
     final record = ListeningSessionRecord(
       id: session.id,
       accountId: session.accountId,
@@ -504,6 +564,10 @@ final class AnalyticsTracker {
       videoId: session.track.videoId,
       title: session.track.title,
       artistLabel: session.track.artistLabel,
+      albumId: sanitizedAlbum.albumId,
+      albumName: sanitizedAlbum.albumName,
+      playlistId: plCtx?.playlistId,
+      playlistTitle: plCtx?.playlistTitle,
       startedAtMs: session.startedAtMs,
       endedAtMs: nowMs >= session.startedAtMs ? nowMs : session.startedAtMs,
       activeMs: totalActiveMs,

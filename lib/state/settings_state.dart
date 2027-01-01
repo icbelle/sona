@@ -480,8 +480,10 @@ final class SettingsState extends ChangeNotifier {
   bool _startupAnimationEnabled = true;
   ThemeColorMode _themeColorMode = ThemeColorMode.dynamicAlbumArt;
   String _staticThemeColorId = kDefaultStaticThemeColorId;
+  int? _customStaticThemeArgb;
   String _localeCode = defaultLocaleCode;
   HomeLayoutPreferences _homeLayout = HomeLayoutPreferences.defaults;
+  LibraryLayoutPreferences _libraryLayout = LibraryLayoutPreferences.defaults;
   List<Track> _pinnedTracks = const [];
   Track? _lastPlayedTrack;
   CommandResult? _lastResult;
@@ -553,10 +555,65 @@ final class SettingsState extends ChangeNotifier {
   ThemeColorMode get themeColorMode => _themeColorMode;
   bool get isStaticThemeColor => _themeColorMode == ThemeColorMode.staticColor;
   String get staticThemeColorId => _staticThemeColorId;
+  int? get customStaticThemeArgb => _customStaticThemeArgb;
   StaticThemeColor get staticThemeColor =>
       staticThemeColorById(_staticThemeColorId);
-  TrackPalette? get activeStaticThemePalette =>
-      isStaticThemeColor ? buildStaticThemePalette(staticThemeColor) : null;
+  TrackPalette? get activeStaticThemePalette {
+    if (!isStaticThemeColor) return null;
+    if (_customStaticThemeArgb != null) {
+      return buildPaletteFromSeedArgb(
+        _customStaticThemeArgb!,
+        sourceUrl: 'custom:${_customStaticThemeArgb!.toRadixString(16)}',
+      );
+    }
+    return buildStaticThemePalette(staticThemeColor);
+  }
+
+  /// Persisted per-account Library category order, visibility, view mode, card
+  /// size, sorting, custom orders, pinned albums/artists, and local folders.
+  LibraryLayoutPreferences get libraryLayout => _libraryLayout;
+
+  Future<void> updateLibraryLayout(
+    LibraryLayoutPreferences Function(LibraryLayoutPreferences current) update,
+  ) async {
+    final next = update(_libraryLayout);
+    if (next == _libraryLayout) return;
+    _libraryLayout = next;
+    notifyListeners();
+    await _persistChangedKeys(profileChanges: {'libraryLayout': next.toJson()});
+  }
+
+  Future<void> resetLibraryLayout() async {
+    final next = LibraryLayoutPreferences.defaults.copyWith(
+      pinnedAlbumIds: _libraryLayout.pinnedAlbumIds,
+      pinnedArtistIds: _libraryLayout.pinnedArtistIds,
+      localMusicFolders: _libraryLayout.localMusicFolders,
+      localMusicFiles: _libraryLayout.localMusicFiles,
+    );
+    _libraryLayout = next;
+    notifyListeners();
+    await _persistChangedKeys(profileChanges: {'libraryLayout': next.toJson()});
+  }
+
+  Future<void> togglePinAlbum(String browseId) async {
+    final id = browseId.trim();
+    if (id.isEmpty) return;
+    final list = List<String>.of(_libraryLayout.pinnedAlbumIds);
+    if (!list.remove(id)) {
+      list.insert(0, id);
+    }
+    await updateLibraryLayout((c) => c.copyWith(pinnedAlbumIds: list));
+  }
+
+  Future<void> togglePinArtist(String browseIdOrName) async {
+    final key = browseIdOrName.trim().toLowerCase();
+    if (key.isEmpty) return;
+    final list = List<String>.of(_libraryLayout.pinnedArtistIds);
+    if (!list.remove(key)) {
+      list.insert(0, key);
+    }
+    await updateLibraryLayout((c) => c.copyWith(pinnedArtistIds: list));
+  }
 
   /// The bundled locale overrides legacy account preferences.
   String get localeCode => _localeCode;
@@ -789,11 +846,13 @@ final class SettingsState extends ChangeNotifier {
     'startupAnimationEnabled': true,
     'themeColorMode': ThemeColorMode.dynamicAlbumArt.storageValue,
     'staticThemeColorId': kDefaultStaticThemeColorId,
+    'customStaticThemeArgb': null,
     'cacheBudgetBytes': defaultCacheBudgetBytes,
     'localeCode': defaultLocaleCode,
     'customDisplayName': '',
     'customAvatarPath': '',
     'homeLayout': HomeLayoutPreferences.defaults.toJson(),
+    'libraryLayout': LibraryLayoutPreferences.defaults.toJson(),
     'pinnedTracks': const [],
   };
 
@@ -844,6 +903,10 @@ final class SettingsState extends ChangeNotifier {
               defaults['staticThemeColorId'])
           ?.toString(),
     ).id;
+    final rawCustomArgb = _records['${prefix}customStaticThemeArgb'];
+    _customStaticThemeArgb = rawCustomArgb is num
+        ? rawCustomArgb.toInt()
+        : null;
     final budget = value<int>('cacheBudgetBytes');
     _cacheBudgetBytes = budget > 0 ? budget : defaultCacheBudgetBytes;
     final rawLocale =
@@ -854,6 +917,9 @@ final class SettingsState extends ChangeNotifier {
     _customAvatarPath = optionalText('customAvatarPath');
     _homeLayout = HomeLayoutPreferences.fromJson(
       _records['${prefix}homeLayout'],
+    );
+    _libraryLayout = LibraryLayoutPreferences.fromJson(
+      _records['${prefix}libraryLayout'],
     );
     localVolume = value<num>('localVolume').clamp(0, 1).toDouble();
     localAutoplay = value<bool>('localAutoplay');
@@ -1630,6 +1696,7 @@ final class SettingsState extends ChangeNotifier {
     final resolved = staticThemeColorById(colorId);
     _themeColorMode = ThemeColorMode.staticColor;
     _staticThemeColorId = resolved.id;
+    _customStaticThemeArgb = null;
     final result = CommandSuccess<String>(_staticThemeColorId);
     _lastResult = result;
     _onThemeColorChanged?.call(activeStaticThemePalette);
@@ -1638,6 +1705,26 @@ final class SettingsState extends ChangeNotifier {
       profileChanges: {
         'themeColorMode': _themeColorMode.storageValue,
         'staticThemeColorId': _staticThemeColorId,
+        'customStaticThemeArgb': null,
+      },
+    );
+    return result;
+  }
+
+  /// Sets an arbitrary custom ARGB color (e.g., from Statistics "Your Colors")
+  /// as the persistent static app theme color (`§10`).
+  Future<CommandResult> setCustomStaticThemeColor(int argb) async {
+    final opaque = 0xFF000000 | (argb & 0x00FFFFFF);
+    _themeColorMode = ThemeColorMode.staticColor;
+    _customStaticThemeArgb = opaque;
+    final result = CommandSuccess<int>(opaque);
+    _lastResult = result;
+    _onThemeColorChanged?.call(activeStaticThemePalette);
+    notifyListeners();
+    await _persistChangedKeys(
+      profileChanges: {
+        'themeColorMode': _themeColorMode.storageValue,
+        'customStaticThemeArgb': opaque,
       },
     );
     return result;

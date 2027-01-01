@@ -14,6 +14,12 @@ final class BrowseAdapter {
   static const String exploreBrowseId = 'FEmusic_explore';
   static const String libraryLandingBrowseId = 'FEmusic_library_landing';
   static const String likedPlaylistsBrowseId = 'FEmusic_liked_playlists';
+  static const String likedAlbumsBrowseId = 'FEmusic_liked_albums';
+  static const String libraryArtistsBrowseId =
+      'FEmusic_library_corpus_track_artists';
+  static const String subscribedArtistsBrowseId =
+      'FEmusic_library_corpus_artists';
+  static const String librarySongsBrowseId = 'FEmusic_liked_videos';
 
   final InnerTubeClient _client;
 
@@ -29,9 +35,19 @@ final class BrowseAdapter {
     return HomeAdapter.parseHomeResponse(json);
   }
 
-  Future<HomeFeed> fetchListeningHistory() async {
-    final json = await _client.post('browse', {'browseId': 'FEmusic_history'});
-    return HomeAdapter.parseHomeResponse(json);
+  Future<HomeFeed> fetchListeningHistory({String? continuation}) async {
+    final json = continuation == null
+        ? await _client.post('browse', {'browseId': 'FEmusic_history'})
+        : await _client.post(
+            'browse',
+            {'continuation': continuation},
+            queryParams: {
+              'ctoken': continuation,
+              'continuation': continuation,
+              'type': 'next',
+            },
+          );
+    return HomeAdapter.parseHistoryResponse(json);
   }
 
   /// Fetches the "Related" (`RELATED`, `MPTR...`) shelves for a playing track.
@@ -70,6 +86,75 @@ final class BrowseAdapter {
       'browseId': libraryLandingBrowseId,
     });
     return parseLibraryPlaylistsResponse(landingJson);
+  }
+
+  /// Fetches saved albums (`FEmusic_liked_albums`) or continuation page.
+  Future<LibrarySectionPage<LibraryAlbum>> fetchLibraryAlbums({
+    String? continuation,
+  }) async {
+    final json = continuation != null && continuation.isNotEmpty
+        ? await _client.post(
+            'browse',
+            {'continuation': continuation},
+            queryParams: {
+              'ctoken': continuation,
+              'continuation': continuation,
+              'type': 'next',
+            },
+          )
+        : await _client.post('browse', {'browseId': likedAlbumsBrowseId});
+    return parseLibraryAlbumsResponse(json);
+  }
+
+  /// Fetches followed (`subscribed == true`) or library track artists.
+  Future<LibrarySectionPage<LibraryArtist>> fetchLibraryArtists({
+    bool subscribedOnly = false,
+    String? continuation,
+  }) async {
+    final json = continuation != null && continuation.isNotEmpty
+        ? await _client.post(
+            'browse',
+            {'continuation': continuation},
+            queryParams: {
+              'ctoken': continuation,
+              'continuation': continuation,
+              'type': 'next',
+            },
+          )
+        : await _client.post('browse', {
+            'browseId': subscribedOnly
+                ? subscribedArtistsBrowseId
+                : libraryArtistsBrowseId,
+          });
+    return parseLibraryArtistsResponse(json, defaultFollowed: subscribedOnly);
+  }
+
+  /// Fetches saved library songs (`FEmusic_liked_videos`) or continuation page.
+  Future<LibrarySectionPage<LibrarySong>> fetchLibrarySongs({
+    String? continuation,
+  }) async {
+    final json = continuation != null && continuation.isNotEmpty
+        ? await _client.post(
+            'browse',
+            {'continuation': continuation},
+            queryParams: {
+              'ctoken': continuation,
+              'continuation': continuation,
+              'type': 'next',
+            },
+          )
+        : await _client.post('browse', {'browseId': librarySongsBrowseId});
+    return parseLibrarySongsResponse(json);
+  }
+
+  /// Sends a YouTube Music `feedback` token (e.g., Remove from library).
+  Future<bool> sendFeedbackToken(String feedbackToken) async {
+    final clean = feedbackToken.trim();
+    if (clean.isEmpty) return false;
+    final json = await _client.post('feedback', {
+      'feedbackTokens': [clean],
+    });
+    return json['error'] == null;
   }
 
   /// Creates a new YouTube Music playlist via InnerTube `playlist/create`.
@@ -1070,6 +1155,443 @@ final class BrowseAdapter {
     return List<LibraryPlaylist>.unmodifiable(out);
   }
 
+  static String? _extractLibraryContinuation(Map<String, dynamic> json) {
+    String? found;
+    void scan(dynamic node) {
+      if (found != null) return;
+      if (node is Map) {
+        final contData = asJsonMap(node['nextContinuationData']);
+        final token = asNonEmptyString(contData?['continuation']);
+        if (token != null) {
+          found = token;
+          return;
+        }
+        final contCmd = asJsonMap(
+          asJsonMap(node['continuationEndpoint'])?['continuationCommand'],
+        );
+        final cmdToken = asNonEmptyString(contCmd?['token']);
+        if (cmdToken != null) {
+          found = cmdToken;
+          return;
+        }
+        for (final v in node.values) {
+          scan(v);
+          if (found != null) return;
+        }
+      } else if (node is List) {
+        for (final item in node) {
+          scan(item);
+          if (found != null) return;
+        }
+      }
+    }
+
+    scan(json);
+    return found;
+  }
+
+  static String? _extractRemoveFromLibraryToken(Map<String, dynamic> renderer) {
+    final menu = asJsonMap(asJsonMap(renderer['menu'])?['menuRenderer']);
+    for (final rawItem in asJsonList(menu?['items'])) {
+      final item = asJsonMap(rawItem);
+      if (item == null) continue;
+      final toggle = asJsonMap(item['toggleMenuServiceItemRenderer']);
+      if (toggle != null) {
+        final defaultIcon = asNonEmptyString(
+          asJsonMap(toggle['defaultIcon'])?['iconType'],
+        );
+        if (defaultIcon == 'LIBRARY_SAVED' || defaultIcon == 'DELETE') {
+          final tok = asNonEmptyString(
+            asJsonMap(
+              asJsonMap(toggle['defaultServiceEndpoint'])?['feedbackEndpoint'],
+            )?['feedbackToken'],
+          );
+          if (tok != null) return tok;
+        }
+      }
+      final svc = asJsonMap(item['menuServiceItemRenderer']);
+      if (svc != null) {
+        final icon = asNonEmptyString(asJsonMap(svc['icon'])?['iconType']);
+        if (icon == 'LIBRARY_REMOVE' || icon == 'DELETE') {
+          final tok = asNonEmptyString(
+            asJsonMap(
+              asJsonMap(svc['serviceEndpoint'])?['feedbackEndpoint'],
+            )?['feedbackToken'],
+          );
+          if (tok != null) return tok;
+        }
+      }
+    }
+    return null;
+  }
+
+  static LibraryAlbumType _parseAlbumType(String subtitle) {
+    final lower = subtitle.toLowerCase();
+    if (RegExp(r'\bsingle\b|\btekli\b').hasMatch(lower)) {
+      return LibraryAlbumType.single;
+    }
+    if (RegExp(r'\bep\b').hasMatch(lower)) {
+      return LibraryAlbumType.ep;
+    }
+    if (RegExp(r'\balbum\b|\balbüm\b|\bálbum\b|\bальбом\b').hasMatch(lower)) {
+      return LibraryAlbumType.album;
+    }
+    return LibraryAlbumType.album;
+  }
+
+  static int? _parseYearFromText(String text) {
+    final match = RegExp(r'\b(19\d{2}|20\d{2})\b').firstMatch(text);
+    return match != null ? int.tryParse(match.group(1)!) : null;
+  }
+
+  static int? _parseTrackCountFromText(String text) {
+    final match = RegExp(
+      r'(\d+)\s*(?:songs?|tracks?|şarkı|canciones?|titel|músicas?|titres?|трек)',
+      caseSensitive: false,
+    ).firstMatch(text);
+    return match != null ? int.tryParse(match.group(1)!) : null;
+  }
+
+  /// Pure parser for `FEmusic_liked_albums` and its continuations.
+  static LibrarySectionPage<LibraryAlbum> parseLibraryAlbumsResponse(
+    Map<String, dynamic> json,
+  ) {
+    final out = <LibraryAlbum>[];
+    final seen = <String>{};
+    var order = 0;
+
+    void inspectTwoRow(Map<String, dynamic> renderer) {
+      final title = extractRunsText(renderer['title']);
+      if (title == null) return;
+      final browse = asJsonMap(
+        asJsonMap(renderer['navigationEndpoint'])?['browseEndpoint'],
+      );
+      final browseId = asNonEmptyString(browse?['browseId']);
+      if (browseId == null || !seen.add(browseId)) return;
+      final pageType = extractMusicPageType(browse);
+      if (pageType != null &&
+          pageType != 'MUSIC_PAGE_TYPE_ALBUM' &&
+          !browseId.startsWith('MPREb_')) {
+        return;
+      }
+      final subtitle = extractRunsText(renderer['subtitle']) ?? '';
+      String artistName = '';
+      String? artistBrowseId;
+      for (final rawRun in asJsonList(
+        asJsonMap(renderer['subtitle'])?['runs'],
+      )) {
+        final run = asJsonMap(rawRun);
+        final text = asNonEmptyString(run?['text']);
+        if (text == null || text == ' • ' || text == ' · ') continue;
+        final runBrowse = asJsonMap(
+          asJsonMap(run?['navigationEndpoint'])?['browseEndpoint'],
+        );
+        final runId = asNonEmptyString(runBrowse?['browseId']);
+        if (runId != null &&
+            (runId.startsWith('UC') ||
+                extractMusicPageType(runBrowse) == 'MUSIC_PAGE_TYPE_ARTIST')) {
+          artistName = text;
+          artistBrowseId = runId;
+          break;
+        }
+      }
+      if (artistName.isEmpty) {
+        final parts = subtitle
+            .split(RegExp(r'\s*[•·]\s*'))
+            .map((p) => p.trim())
+            .where((p) => p.isNotEmpty)
+            .toList();
+        for (final p in parts) {
+          if (_parseYearFromText(p) != null) continue;
+          if (RegExp(
+            r'^(album|albüm|single|tekli|ep|álbum|альбом)$',
+            caseSensitive: false,
+          ).hasMatch(p)) {
+            continue;
+          }
+          artistName = p;
+          break;
+        }
+      }
+      out.add(
+        LibraryAlbum(
+          browseId: browseId,
+          title: title,
+          artistName: artistName,
+          artistBrowseId: artistBrowseId,
+          year: _parseYearFromText(subtitle),
+          albumType: _parseAlbumType(subtitle),
+          trackCount: _parseTrackCountFromText(subtitle),
+          subtitle: subtitle,
+          thumbnails: extractThumbnails(renderer['thumbnailRenderer']),
+          removeFeedbackToken: _extractRemoveFromLibraryToken(renderer),
+          addedOrder: order++,
+        ),
+      );
+    }
+
+    void walk(dynamic node) {
+      if (node is Map<String, dynamic>) {
+        final twoRow = asJsonMap(node['musicTwoRowItemRenderer']);
+        if (twoRow != null) {
+          inspectTwoRow(twoRow);
+          return;
+        }
+        for (final v in node.values) {
+          walk(v);
+        }
+      } else if (node is List) {
+        for (final item in node) {
+          walk(item);
+        }
+      }
+    }
+
+    walk(json);
+    return LibrarySectionPage<LibraryAlbum>(
+      items: List<LibraryAlbum>.unmodifiable(out),
+      continuation: _extractLibraryContinuation(json),
+    );
+  }
+
+  /// Pure parser for `FEmusic_library_corpus_artists` & `FEmusic_library_corpus_track_artists`.
+  static LibrarySectionPage<LibraryArtist> parseLibraryArtistsResponse(
+    Map<String, dynamic> json, {
+    bool defaultFollowed = false,
+  }) {
+    final out = <LibraryArtist>[];
+    final seen = <String>{};
+    var order = 0;
+
+    void inspectResponsive(Map<String, dynamic> renderer) {
+      final browse = asJsonMap(
+        asJsonMap(renderer['navigationEndpoint'])?['browseEndpoint'],
+      );
+      final browseId = asNonEmptyString(browse?['browseId']);
+      if (browseId == null || !seen.add(browseId)) return;
+      final flexCols = asJsonList(renderer['flexColumns']);
+      if (flexCols.isEmpty) return;
+      final col0 = asJsonMap(
+        asJsonMap(flexCols[0])?['musicResponsiveListItemFlexColumnRenderer'],
+      );
+      final name = extractRunsText(col0?['text']);
+      if (name == null) return;
+      String subtitle = '';
+      if (flexCols.length > 1) {
+        final col1 = asJsonMap(
+          asJsonMap(flexCols[1])?['musicResponsiveListItemFlexColumnRenderer'],
+        );
+        subtitle = extractRunsText(col1?['text']) ?? '';
+      }
+      out.add(
+        LibraryArtist(
+          browseId: browseId,
+          name: name,
+          subtitle: subtitle,
+          thumbnails: extractThumbnails(renderer['thumbnail']),
+          isFollowed:
+              defaultFollowed ||
+              RegExp(
+                r'subscrib|abone|takip',
+                caseSensitive: false,
+              ).hasMatch(subtitle),
+          libraryTrackCount: _parseTrackCountFromText(subtitle),
+          addedOrder: order++,
+        ),
+      );
+    }
+
+    void inspectTwoRow(Map<String, dynamic> renderer) {
+      final name = extractRunsText(renderer['title']);
+      if (name == null) return;
+      final browse = asJsonMap(
+        asJsonMap(renderer['navigationEndpoint'])?['browseEndpoint'],
+      );
+      final browseId = asNonEmptyString(browse?['browseId']);
+      if (browseId == null || !seen.add(browseId)) return;
+      final pageType = extractMusicPageType(browse);
+      if (pageType != null &&
+          pageType != 'MUSIC_PAGE_TYPE_ARTIST' &&
+          pageType != 'MUSIC_PAGE_TYPE_LIBRARY_ARTIST') {
+        return;
+      }
+      final subtitle = extractRunsText(renderer['subtitle']) ?? '';
+      out.add(
+        LibraryArtist(
+          browseId: browseId,
+          name: name,
+          subtitle: subtitle,
+          thumbnails: extractThumbnails(renderer['thumbnailRenderer']),
+          isFollowed: defaultFollowed,
+          libraryTrackCount: _parseTrackCountFromText(subtitle),
+          addedOrder: order++,
+        ),
+      );
+    }
+
+    void walk(dynamic node) {
+      if (node is Map<String, dynamic>) {
+        final resp = asJsonMap(node['musicResponsiveListItemRenderer']);
+        if (resp != null) {
+          inspectResponsive(resp);
+          return;
+        }
+        final twoRow = asJsonMap(node['musicTwoRowItemRenderer']);
+        if (twoRow != null) {
+          inspectTwoRow(twoRow);
+          return;
+        }
+        for (final v in node.values) {
+          walk(v);
+        }
+      } else if (node is List) {
+        for (final item in node) {
+          walk(item);
+        }
+      }
+    }
+
+    walk(json);
+    return LibrarySectionPage<LibraryArtist>(
+      items: List<LibraryArtist>.unmodifiable(out),
+      continuation: _extractLibraryContinuation(json),
+    );
+  }
+
+  /// Pure parser for `FEmusic_liked_videos` (Library Songs) and its continuations.
+  static LibrarySectionPage<LibrarySong> parseLibrarySongsResponse(
+    Map<String, dynamic> json,
+  ) {
+    final out = <LibrarySong>[];
+    final seen = <String>{};
+    var order = 0;
+
+    void inspectResponsive(Map<String, dynamic> renderer) {
+      final videoId = asNonEmptyString(
+        asJsonMap(renderer['playlistItemData'])?['videoId'],
+      );
+      if (videoId == null || !seen.add(videoId)) return;
+
+      final flexCols = asJsonList(renderer['flexColumns']);
+      if (flexCols.isEmpty) return;
+      final col0 = asJsonMap(
+        asJsonMap(flexCols[0])?['musicResponsiveListItemFlexColumnRenderer'],
+      );
+      final title = extractRunsText(col0?['text']) ?? videoId;
+
+      final artists = <ArtistRef>[];
+      AlbumRef? album;
+      for (var ci = 1; ci < flexCols.length; ci++) {
+        final col = asJsonMap(
+          asJsonMap(flexCols[ci])?['musicResponsiveListItemFlexColumnRenderer'],
+        );
+        for (final rawRun in asJsonList(asJsonMap(col?['text'])?['runs'])) {
+          final run = asJsonMap(rawRun);
+          final text = asNonEmptyString(run?['text']);
+          if (text == null || text == ' • ' || text == ' · ' || text == ', ') {
+            continue;
+          }
+          final browse = asJsonMap(
+            asJsonMap(run?['navigationEndpoint'])?['browseEndpoint'],
+          );
+          final bId = asNonEmptyString(browse?['browseId']);
+          final pageType = extractMusicPageType(browse);
+          if (pageType == 'MUSIC_PAGE_TYPE_ALBUM' ||
+              (bId != null && bId.startsWith('MPREb_'))) {
+            album ??= AlbumRef(
+              id: bId,
+              name: text,
+              source: (bId != null && bId.isNotEmpty)
+                  ? AlbumMetadataSource.verifiedYoutubeId
+                  : AlbumMetadataSource.structuredTrackMeta,
+            );
+          } else if (pageType == 'MUSIC_PAGE_TYPE_ARTIST' ||
+              (bId != null && bId.startsWith('UC'))) {
+            artists.add(ArtistRef(id: bId, name: text));
+          } else if (ci == 1 && artists.isEmpty) {
+            artists.add(ArtistRef(name: text));
+          } else if (ci == 2 && album == null) {
+            album = AlbumRef(
+              name: text,
+              source: AlbumMetadataSource.structuredTrackMeta,
+            );
+          }
+        }
+      }
+
+      Duration duration = Duration.zero;
+      for (final rawFixed in asJsonList(renderer['fixedColumns'])) {
+        final col = asJsonMap(
+          asJsonMap(rawFixed)?['musicResponsiveListItemFixedColumnRenderer'],
+        );
+        final text = extractRunsText(col?['text']);
+        if (text != null) {
+          final parsed = _parseDurationText(text);
+          if (parsed != null && parsed > Duration.zero) {
+            duration = parsed;
+            break;
+          }
+        }
+      }
+
+      final track = Track(
+        videoId: videoId,
+        title: title,
+        artists: List<ArtistRef>.unmodifiable(artists),
+        album: album,
+        duration: duration,
+        thumbnails: extractThumbnails(renderer['thumbnail']),
+      );
+      out.add(
+        LibrarySong(
+          track: track,
+          addedOrder: order++,
+          removeFeedbackToken: _extractRemoveFromLibraryToken(renderer),
+        ),
+      );
+    }
+
+    void walk(dynamic node) {
+      if (node is Map<String, dynamic>) {
+        final resp = asJsonMap(node['musicResponsiveListItemRenderer']);
+        if (resp != null) {
+          inspectResponsive(resp);
+          return;
+        }
+        for (final v in node.values) {
+          walk(v);
+        }
+      } else if (node is List) {
+        for (final item in node) {
+          walk(item);
+        }
+      }
+    }
+
+    walk(json);
+    return LibrarySectionPage<LibrarySong>(
+      items: List<LibrarySong>.unmodifiable(out),
+      continuation: _extractLibraryContinuation(json),
+    );
+  }
+
+  static Duration? _parseDurationText(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final parts = trimmed.split(':');
+    if (parts.length < 2 || parts.length > 3) return null;
+    final nums = <int>[];
+    for (final part in parts) {
+      final value = int.tryParse(part.trim());
+      if (value == null || value < 0) return null;
+      nums.add(value);
+    }
+    if (nums.length == 2) {
+      return Duration(minutes: nums[0], seconds: nums[1]);
+    }
+    return Duration(hours: nums[0], minutes: nums[1], seconds: nums[2]);
+  }
+
   /// Resolves a YouTube / YouTube Music playlist ID (`PL...`, `OLAK...`, `RD...`, `LM`, or `VL...`).
   Future<bool?> fetchPlaylistEditability(String browseId) async {
     final id = browseId.startsWith('VL') ? browseId : 'VL$browseId';
@@ -1078,7 +1600,10 @@ final class BrowseAdapter {
   }
 
   Future<RadioPage> fetchPlaylist(String playlistId) async {
-    RadioPage parseFirstPage(Map<String, dynamic> json) {
+    RadioPage parseFirstPage(
+      Map<String, dynamic> json, {
+      String? sourceBrowseId,
+    }) {
       final failed = asJsonList(json['alerts']).any(
         (raw) =>
             asJsonMap(asJsonMap(raw)?['alertRenderer'])?['type'] == 'ERROR',
@@ -1092,7 +1617,7 @@ final class BrowseAdapter {
           'The playlist could not be loaded.',
         );
       }
-      return parsePlaylistBrowseResponse(json);
+      return parsePlaylistBrowseResponse(json, sourceBrowseId: sourceBrowseId);
     }
 
     final clean = playlistId.trim();
@@ -1102,7 +1627,7 @@ final class BrowseAdapter {
 
     if (clean.startsWith('MP') || clean.startsWith('FE')) {
       final browseJson = await _client.post('browse', {'browseId': clean});
-      return parseFirstPage(browseJson);
+      return parseFirstPage(browseJson, sourceBrowseId: clean);
     }
     final isBrowsePreferred =
         clean == 'VLLM' || clean == 'LM' || clean.startsWith('VL');
@@ -1110,7 +1635,7 @@ final class BrowseAdapter {
       final browseId = clean.startsWith('VL') ? clean : 'VL$clean';
       try {
         final browseJson = await _client.post('browse', {'browseId': browseId});
-        final browsePage = parseFirstPage(browseJson);
+        final browsePage = parseFirstPage(browseJson, sourceBrowseId: browseId);
         if (browsePage.tracks.isNotEmpty ||
             browsePage.playlistDescription != null ||
             browsePage.playlistPrivacy != null ||
@@ -1137,7 +1662,7 @@ final class BrowseAdapter {
 
     final browseId = clean.startsWith('VL') ? clean : 'VL$clean';
     final browseJson = await _client.post('browse', {'browseId': browseId});
-    return parseFirstPage(browseJson);
+    return parseFirstPage(browseJson, sourceBrowseId: browseId);
   }
 
   /// Maximum safety cap on continuation pages for a single playlist (~10,000 tracks).
@@ -1324,9 +1849,21 @@ final class BrowseAdapter {
   /// and `browse` playlist continuation responses (both modern `continuationItemRenderer`
   /// + `onResponseReceivedActions`/`onResponseReceivedCommands` and legacy
   /// `continuations` / `continuationContents`).
-  static RadioPage parsePlaylistBrowseResponse(Map<String, dynamic> json) {
+  ///
+  /// Strictly separates verified Album/Single/EP browse pages from user, auto,
+  /// mix, or radio playlists so playlist titles, playlist IDs, playlist owners,
+  /// and playlist covers are NEVER written onto tracks as album metadata.
+  static RadioPage parsePlaylistBrowseResponse(
+    Map<String, dynamic> json, {
+    String? sourceBrowseId,
+  }) {
     final tracks = <Track>[];
     var sawPlaylistShelf = false;
+    var sawEditableHeader = false;
+    var sawExplicitAlbumSignal = false;
+    var sawExplicitPlaylistSignal = false;
+    String? headerAlbumBrowseId;
+    int? headerAlbumYear;
     String? playlistShelfContinuation;
     String? fallbackContinuation;
     List<Thumbnail> headerThumbnails = const [];
@@ -1336,6 +1873,88 @@ final class BrowseAdapter {
     String? playlistDescription;
     String? playlistPrivacy;
     bool? isEditablePlaylist;
+
+    final cleanSourceId = sourceBrowseId?.trim();
+    if (cleanSourceId != null && cleanSourceId.isNotEmpty) {
+      if (cleanSourceId.startsWith('MPREb')) {
+        sawExplicitAlbumSignal = true;
+        headerAlbumBrowseId = cleanSourceId;
+      } else if (cleanSourceId.startsWith('VL') ||
+          cleanSourceId.startsWith('PL') ||
+          cleanSourceId.startsWith('RD') ||
+          cleanSourceId.startsWith('FE') ||
+          cleanSourceId == 'LM' ||
+          cleanSourceId.startsWith('UU') ||
+          cleanSourceId.startsWith('LL') ||
+          cleanSourceId.startsWith('WL')) {
+        sawExplicitPlaylistSignal = true;
+      }
+    }
+
+    final microformat = asJsonMap(
+      asJsonMap(json['microformat'])?['microformatDataRenderer'],
+    );
+    final canonicalUrl = asNonEmptyString(microformat?['urlCanonical']);
+    if (canonicalUrl != null) {
+      final albumMatch = RegExp(r'/browse/(MPREb[A-Za-z0-9_-]+)')
+          .firstMatch(canonicalUrl);
+      if (albumMatch != null) {
+        sawExplicitAlbumSignal = true;
+        headerAlbumBrowseId ??= albumMatch.group(1);
+      } else if (canonicalUrl.contains('list=OLAK5uy_')) {
+        sawExplicitAlbumSignal = true;
+      } else if (RegExp(r'list=(?:PL|RD|LM|UU|LL|WL)').hasMatch(canonicalUrl)) {
+        sawExplicitPlaylistSignal = true;
+      }
+    }
+
+    final albumTypeSubtitleRegex = RegExp(
+      r'^(?:album|single|ep|albüm|tekli|álbum|sencillo|альбом|сингл)$',
+      caseSensitive: false,
+    );
+    final playlistTypeSubtitleRegex = RegExp(
+      r'\b(?:playlist|mix|radio|recap|auto\s+playlist|çalma\s+listesi|oynatma\s+listesi|radyo|miks|lista\s+de\s+reproducción|wiedergabeliste|плейлист)\b',
+      caseSensitive: false,
+    );
+
+    void scanNodeForPageType(Object? node, [int depth = 0]) {
+      if (depth > 8 || node == null) return;
+      if (node is Map) {
+        final browse = asJsonMap(node['browseEndpoint']);
+        if (browse != null) {
+          final bid = asNonEmptyString(browse['browseId']);
+          final pType = extractMusicPageType(browse);
+          if (pType == 'MUSIC_PAGE_TYPE_ALBUM' ||
+              (bid != null && bid.startsWith('MPREb'))) {
+            sawExplicitAlbumSignal = true;
+            if (bid != null && bid.startsWith('MPREb')) {
+              headerAlbumBrowseId ??= bid;
+            }
+          }
+        }
+        final watchPlaylist = asJsonMap(node['watchPlaylistEndpoint']);
+        if (watchPlaylist != null) {
+          final pid = asNonEmptyString(watchPlaylist['playlistId']);
+          if (pid != null) {
+            if (pid.startsWith('OLAK5uy_')) {
+              sawExplicitAlbumSignal = true;
+            } else if (pid.startsWith('PL') ||
+                pid.startsWith('RD') ||
+                pid == 'LM') {
+              sawExplicitPlaylistSignal = true;
+            }
+          }
+        }
+        for (final entry in node.entries) {
+          if (entry.key == 'contents' || entry.key == 'items') continue;
+          scanNodeForPageType(entry.value, depth + 1);
+        }
+      } else if (node is List) {
+        for (final item in node) {
+          scanNodeForPageType(item, depth + 1);
+        }
+      }
+    }
 
     int? parseHeaderTrackCount(Object? textObj) {
       final raw = extractRunsText(textObj);
@@ -1355,6 +1974,25 @@ final class BrowseAdapter {
       playlistTrackCount ??=
           parseHeaderTrackCount(header['secondSubtitle']) ??
           parseHeaderTrackCount(header['subtitle']);
+      final subText = extractRunsText(header['subtitle']) ?? '';
+      if (subText.isNotEmpty) {
+        if (playlistTypeSubtitleRegex.hasMatch(subText)) {
+          sawExplicitPlaylistSignal = true;
+        }
+        final parts = subText
+            .split(RegExp(r'\s*[•·]\s*'))
+            .map((p) => p.trim())
+            .where((p) => p.isNotEmpty);
+        for (final part in parts) {
+          if (albumTypeSubtitleRegex.hasMatch(part)) {
+            sawExplicitAlbumSignal = true;
+          } else if (RegExp(r'^\d{4}$').hasMatch(part)) {
+            headerAlbumYear ??= int.tryParse(part);
+          }
+        }
+      }
+      scanNodeForPageType(header['buttons']);
+      scanNodeForPageType(header['menu']);
       final description = asJsonMap(header['description']);
       final shelf = asJsonMap(description?['musicDescriptionShelfRenderer']);
       playlistDescription ??= extractRunsText(
@@ -1364,6 +2002,10 @@ final class BrowseAdapter {
       final editRenderer = asJsonMap(
         editHeader?['musicPlaylistEditHeaderRenderer'],
       );
+      if (editRenderer != null) {
+        sawEditableHeader = true;
+        sawExplicitPlaylistSignal = true;
+      }
       playlistPrivacy ??=
           _normalizePrivacyStatus(editRenderer?['privacy']) ??
           _normalizePrivacyStatus(header['privacy']) ??
@@ -1386,21 +2028,75 @@ final class BrowseAdapter {
       }
     }
 
+    bool isVerifiedAlbumPage() {
+      if (sawEditableHeader ||
+          sawPlaylistShelf ||
+          sawExplicitPlaylistSignal ||
+          isEditablePlaylist == true) {
+        return false;
+      }
+      return sawExplicitAlbumSignal;
+    }
+
     Track enrichTrack(Track track) {
+      // ONLY verified Album / Single / EP pages may inherit page-level album,
+      // primary artist, or album cover onto tracks missing row-level fields.
+      // User playlists, auto-playlists, mixes, and radios must NEVER pollute
+      // Track.album, Track.artists, or Track.thumbnails.
+      final verifiedAlbum = isVerifiedAlbumPage();
       final needsThumb =
-          track.thumbnails.isEmpty && headerThumbnails.isNotEmpty;
-      final needsArtists = track.artists.isEmpty && headerArtists.isNotEmpty;
+          verifiedAlbum &&
+          track.thumbnails.isEmpty &&
+          headerThumbnails.isNotEmpty;
+      final needsArtists =
+          verifiedAlbum && track.artists.isEmpty && headerArtists.isNotEmpty;
       final needsAlbum =
-          track.album == null && headerTitle != null && headerTitle!.isNotEmpty;
-      if (!needsThumb && !needsArtists && !needsAlbum) {
+          verifiedAlbum &&
+          track.album == null &&
+          headerTitle != null &&
+          headerTitle!.isNotEmpty;
+      final needsAlbumId =
+          verifiedAlbum &&
+          track.album != null &&
+          (track.album!.id == null || track.album!.id!.isEmpty) &&
+          headerAlbumBrowseId != null &&
+          track.album!.name.trim().toLowerCase() ==
+              (headerTitle?.trim().toLowerCase() ?? '');
+      if (!needsThumb && !needsArtists && !needsAlbum && !needsAlbumId) {
         return track;
       }
+      final headerAlbumArtist = headerArtists.isNotEmpty
+          ? headerArtists.map((a) => a.name).join(', ')
+          : null;
+      final pageSource =
+          (headerAlbumBrowseId != null && headerAlbumBrowseId!.isNotEmpty)
+          ? AlbumMetadataSource.verifiedYoutubeId
+          : AlbumMetadataSource.verifiedAlbumPage;
+      final resolvedAlbum = needsAlbum
+          ? AlbumRef(
+              id: headerAlbumBrowseId,
+              name: headerTitle!,
+              year: headerAlbumYear,
+              albumArtist: headerAlbumArtist,
+              source: pageSource,
+            )
+          : (needsAlbumId
+                ? AlbumRef(
+                    id: headerAlbumBrowseId,
+                    name: track.album!.name,
+                    year: track.album!.year ?? headerAlbumYear,
+                    albumArtist: track.album!.albumArtist ?? headerAlbumArtist,
+                    isCompilation: track.album!.isCompilation,
+                    musicBrainzAlbumId: track.album!.musicBrainzAlbumId,
+                    source: pageSource,
+                  )
+                : track.album);
       return Track(
         videoId: track.videoId,
         setVideoId: track.setVideoId,
         title: track.title,
         artists: needsArtists ? headerArtists : track.artists,
-        album: needsAlbum ? AlbumRef(name: headerTitle!) : track.album,
+        album: resolvedAlbum,
         duration: track.duration,
         thumbnails: needsThumb ? headerThumbnails : track.thumbnails,
         explicit: track.explicit,
@@ -1421,6 +2117,8 @@ final class BrowseAdapter {
     if (topHeader?['musicEditablePlaylistDetailHeaderRenderer'] != null ||
         (detailHeader != null &&
             _nodeIndicatesEditablePlaylist(detailHeader))) {
+      sawEditableHeader = true;
+      sawExplicitPlaylistSignal = true;
       isEditablePlaylist = true;
     } else if (topHeader?['musicDetailHeaderRenderer'] != null ||
         topHeader?['musicResponsiveHeaderRenderer'] != null) {
@@ -1475,6 +2173,8 @@ final class BrowseAdapter {
           map['musicEditablePlaylistDetailHeaderRenderer'],
         );
         if (editableHeader != null) {
+          sawEditableHeader = true;
+          sawExplicitPlaylistSignal = true;
           isEditablePlaylist = true;
           inspectHeader(editableHeader);
           final inner = asJsonMap(editableHeader['header']);
@@ -1759,6 +2459,59 @@ Track? extractTrackFromResponsiveListItem(Map<String, dynamic> renderer) {
       : null;
   final byline = parseBylineRuns(secondCol?['text']);
 
+  // On YouTube Music playlist rows, the verified album link lives in
+  // `flexColumns[2]` (e.g. `MPREb_...` / `MUSIC_PAGE_TYPE_ALBUM`). Extract it
+  // explicitly without mistaking trailing play-count columns for artists.
+  var resolvedAlbum = byline.album;
+  if (resolvedAlbum == null && flexColumns.length > 2) {
+    for (final col in flexColumns.skip(2)) {
+      final colRenderer = asJsonMap(
+        asJsonMap(col)?['musicResponsiveListItemFlexColumnRenderer'],
+      );
+      final parsedCol = parseBylineRuns(colRenderer?['text']);
+      if (parsedCol.album != null) {
+        resolvedAlbum = parsedCol.album;
+        break;
+      }
+    }
+  }
+  if (resolvedAlbum == null) {
+    final menuItems = asJsonList(
+      asJsonMap(asJsonMap(renderer['menu'])?['menuRenderer'])?['items'],
+    );
+    for (final rawItem in menuItems) {
+      final navItem = asJsonMap(
+        asJsonMap(rawItem)?['menuNavigationItemRenderer'],
+      );
+      final browse = asJsonMap(
+        asJsonMap(navItem?['navigationEndpoint'])?['browseEndpoint'],
+      );
+      final browseId = asNonEmptyString(browse?['browseId']);
+      final pageType = extractMusicPageType(browse);
+      if (browseId != null &&
+          (pageType == 'MUSIC_PAGE_TYPE_ALBUM' ||
+              browseId.startsWith('MPREb'))) {
+        final colText = flexColumns.length > 2
+            ? extractRunsText(
+                asJsonMap(
+                  asJsonMap(
+                    flexColumns[2],
+                  )?['musicResponsiveListItemFlexColumnRenderer'],
+                )?['text'],
+              )
+            : null;
+        if (colText != null && colText.isNotEmpty) {
+          resolvedAlbum = AlbumRef(
+            id: browseId,
+            name: colText,
+            source: AlbumMetadataSource.verifiedYoutubeId,
+          );
+        }
+        break;
+      }
+    }
+  }
+
   var duration = byline.duration;
   if (duration == Duration.zero) {
     for (final fixed in asJsonList(renderer['fixedColumns'])) {
@@ -1782,7 +2535,7 @@ Track? extractTrackFromResponsiveListItem(Map<String, dynamic> renderer) {
     ),
     title: title,
     artists: byline.artists,
-    album: byline.album,
+    album: resolvedAlbum,
     duration: duration,
     thumbnails: thumbnails,
     explicit: hasExplicitBadge(renderer['badges']),
@@ -2164,7 +2917,14 @@ BylineMetadata parseBylineRuns(Object? textObject) {
   }
 
   final album = albumName != null
-      ? AlbumRef(id: albumId, name: albumName, year: year)
+      ? AlbumRef(
+          id: albumId,
+          name: albumName,
+          year: year,
+          source: (albumId != null && albumId.isNotEmpty)
+              ? AlbumMetadataSource.verifiedYoutubeId
+              : AlbumMetadataSource.structuredTrackMeta,
+        )
       : null;
 
   return BylineMetadata(

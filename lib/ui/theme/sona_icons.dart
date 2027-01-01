@@ -142,4 +142,23 @@ abstract final class SonaIcons {
   static const IconData video = PhosphorIconsRegular.video;
   static const IconData feedback = PhosphorIconsRegular.chatTeardropText;
   static const IconData palette = PhosphorIconsRegular.palette;
+  static const IconData calendar = PhosphorIconsRegular.calendarBlank;
+  static const IconData trendUp = PhosphorIconsBold.arrowUp;
+  static const IconData trendDown = PhosphorIconsBold.arrowDown;
+  static const IconData gridFour = PhosphorIconsRegular.squaresFour;
+  static const IconData gridNine = PhosphorIconsRegular.gridFour;
+  static const IconData listBullets = PhosphorIconsRegular.listBullets;
+  static const IconData listDashes = PhosphorIconsRegular.listDashes;
+  static const IconData sortAscending = PhosphorIconsRegular.sortAscending;
+  static const IconData filter = PhosphorIconsRegular.funnelSimple;
+  static const IconData folderOpen = PhosphorIconsRegular.folderOpen;
+  static const IconData folderPlus = PhosphorIconsRegular.folderPlus;
+  static const IconData hardDrive = PhosphorIconsRegular.hardDrive;
+  static const IconData info = PhosphorIconsRegular.info;
+  static const IconData sun = PhosphorIconsRegular.sun;
+  static const IconData sunHorizon = PhosphorIconsRegular.sunHorizon;
+  static const IconData cloudSun = PhosphorIconsRegular.cloudSun;
+  static const IconData trophy = PhosphorIconsFill.trophy;
+  static const IconData fire = PhosphorIconsFill.flame;
+  static const IconData chartLine = PhosphorIconsRegular.chartLine;
 }

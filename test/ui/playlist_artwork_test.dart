@@ -248,7 +248,7 @@ void main() {
 
       await tester.runAsync(() async {
         NativeFileDropDispatcher.debugDispatchDrop(cornerPoint, [dataUri]);
-        await Future<void>.delayed(const Duration(milliseconds: 80));
+        await Future<void>.delayed(const Duration(milliseconds: 120));
       });
       await tester.pumpAndSettle();
       expect(find.text(AppStrings.en.dropCoverHint), findsNothing);
@@ -258,7 +258,7 @@ void main() {
         NativeFileDropDispatcher.debugDispatchDrop(cornerPoint, [
           jfifFile.path,
         ]);
-        await Future<void>.delayed(const Duration(milliseconds: 60));
+        await Future<void>.delayed(const Duration(milliseconds: 120));
       });
       await tester.pumpAndSettle();
 

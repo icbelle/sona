@@ -37,6 +37,10 @@ class ShoreBackdrop extends SoundCanvas {
     super.hasTrack,
     super.isTransitioning,
     super.reducedMotion,
+    super.pausedByVisibility,
+    super.calmMode,
+    super.useSceneMemory,
+    super.colorLerpDuration,
   });
   @override
   SoundScene get scene => SoundScene.shore;

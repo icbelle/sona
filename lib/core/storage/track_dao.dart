@@ -5,6 +5,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:ytmusic_client/core/analytics/analytics_engine.dart';
 import 'package:ytmusic_client/core/innertube/models/models.dart';
 import 'package:ytmusic_client/core/storage/app_database.dart';
 
@@ -37,19 +38,31 @@ final class TrackDao {
     DateTime? now,
   }) async {
     final nowMs = (now ?? _now()).toUtc().millisecondsSinceEpoch;
+    final sanitized = _sanitizeIncoming(track);
+
     final artistsJson = jsonEncode([
-      for (final artist in track.artists)
+      for (final artist in sanitized.track.artists)
         {'id': artist.id, 'name': artist.name},
     ]);
-    final albumJson = track.album == null
+    final albumJson = sanitized.track.album == null
         ? null
         : jsonEncode({
-            'id': track.album!.id,
-            'name': track.album!.name,
-            'year': track.album!.year,
+            'id': sanitized.track.album!.id,
+            'name': sanitized.track.album!.name,
+            'year': sanitized.track.album!.year,
+            if (sanitized.track.album!.albumArtist != null &&
+                sanitized.track.album!.albumArtist!.isNotEmpty)
+              'albumArtist': sanitized.track.album!.albumArtist,
+            if (sanitized.track.album!.isCompilation) 'compilation': true,
+            if (sanitized.track.album!.musicBrainzAlbumId != null &&
+                sanitized.track.album!.musicBrainzAlbumId!.isNotEmpty)
+              'mbid': sanitized.track.album!.musicBrainzAlbumId,
+            if (sanitized.track.album!.source !=
+                AlbumMetadataSource.legacyUnknown)
+              'src': sanitized.track.album!.source.storageKey,
           });
     final thumbnailsJson = jsonEncode([
-      for (final thumb in track.thumbnails)
+      for (final thumb in sanitized.track.thumbnails)
         if (!thumb.url.startsWith('file:'))
           {'url': thumb.url, 'w': thumb.width, 'h': thumb.height},
     ]);
@@ -62,9 +75,29 @@ final class TrackDao {
         first_seen_ms, updated_at_ms, deleted, device_id
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
       ON CONFLICT(video_id) DO UPDATE SET
-        title = excluded.title,
-        artists_json = excluded.artists_json,
-        album_json = COALESCE(excluded.album_json, tracks.album_json),
+        title = CASE
+          WHEN ? = 1 AND length(trim(tracks.title)) > 0 THEN tracks.title
+          ELSE excluded.title
+        END,
+        artists_json = CASE
+          WHEN excluded.artists_json = '[]' AND tracks.artists_json != '[]' THEN tracks.artists_json
+          WHEN ? = 0 AND tracks.artists_json LIKE '%"id":"UC%' THEN tracks.artists_json
+          ELSE excluded.artists_json
+        END,
+        album_json = CASE
+          WHEN excluded.album_json IS NULL THEN tracks.album_json
+          WHEN ? = 0
+               AND json_valid(tracks.album_json)
+               AND (
+                 (json_extract(tracks.album_json, '\$.id') IS NOT NULL
+                  AND length(trim(CAST(json_extract(tracks.album_json, '\$.id') AS TEXT))) > 0)
+                 OR json_extract(tracks.album_json, '\$.src') IN ('yt_id', 'yt_album_page', 'local_tag', 'structured_track')
+                 OR (json_extract(tracks.album_json, '\$.mbid') IS NOT NULL
+                     AND length(trim(CAST(json_extract(tracks.album_json, '\$.mbid') AS TEXT))) > 0)
+               )
+            THEN tracks.album_json
+          ELSE excluded.album_json
+        END,
         duration_ms = CASE
           WHEN excluded.duration_ms > 0 THEN excluded.duration_ms
           ELSE tracks.duration_ms
@@ -85,20 +118,125 @@ final class TrackDao {
         device_id = excluded.device_id
       ''',
       [
-        track.videoId,
-        track.title,
+        sanitized.track.videoId,
+        sanitized.track.title,
         artistsJson,
         albumJson,
-        track.duration.inMilliseconds,
+        sanitized.track.duration.inMilliseconds,
         thumbnailsJson,
-        track.explicit ? 1 : 0,
-        track.videoType,
+        sanitized.track.explicit ? 1 : 0,
+        sanitized.track.videoType,
         loudnessDb,
         loudnessPerFormat ? 1 : 0,
         nowMs,
         nowMs,
         _db.deviceId,
+        sanitized.titleLowConfidence ? 1 : 0,
+        sanitized.hasVerifiedArtistId ? 1 : 0,
+        sanitized.hasVerifiedAlbumId ? 1 : 0,
       ],
+    );
+  }
+
+  /// Sanitizes incoming track metadata before an atomic SQLite upsert:
+  /// - Strips playlist/mix/radio IDs from `AlbumRef.id` and drops unknown album labels.
+  /// - Strips invalid/placeholder artist IDs.
+  /// - Flags low-confidence titles (empty, placeholder, videoId, or unverified
+  ///   `title == artist` stub) so `ON CONFLICT DO UPDATE` preserves an existing
+  ///   established title atomically without an extra SELECT round-trip.
+  static ({
+    Track track,
+    bool titleLowConfidence,
+    bool hasVerifiedArtistId,
+    bool hasVerifiedAlbumId,
+  })
+  _sanitizeIncoming(Track incoming) {
+    final cleanedArtists = [
+      for (final a in incoming.artists)
+        ArtistRef(
+          id: ArtistIdentityResolver.sanitizeVerifiedArtistId(a.id),
+          name: a.name,
+        ),
+    ];
+    final hasVerifiedArtistId = cleanedArtists.any((a) => a.id != null);
+
+    AlbumRef? cleanedAlbum;
+    if (incoming.album != null) {
+      final cleanName = ArtistIdentityResolver.cleanDisplayName(
+        incoming.album!.name,
+      );
+      if (!ArtistIdentityResolver.isUnknownLabel(cleanName)) {
+        final validId = TrackMetadataResolver.sanitizeVerifiedAlbumId(
+          incoming.album!.id,
+        );
+        final cleanAlbumArtist = ArtistIdentityResolver.cleanDisplayName(
+          incoming.album!.albumArtist ?? '',
+        );
+        final cleanMbid = incoming.album!.musicBrainzAlbumId?.trim();
+        final effectiveSource = validId != null
+            ? AlbumMetadataSource.verifiedYoutubeId
+            : (incoming.album!.source != AlbumMetadataSource.legacyUnknown
+                  ? incoming.album!.source
+                  : (incoming.videoId.startsWith('local_')
+                        ? AlbumMetadataSource.localAudioTag
+                        : AlbumMetadataSource.legacyUnknown));
+        cleanedAlbum = AlbumRef(
+          id: validId,
+          name: cleanName,
+          year: incoming.album!.year,
+          albumArtist: ArtistIdentityResolver.isUnknownLabel(cleanAlbumArtist)
+              ? null
+              : cleanAlbumArtist,
+          isCompilation: incoming.album!.isCompilation,
+          musicBrainzAlbumId: (cleanMbid != null && cleanMbid.isNotEmpty)
+              ? cleanMbid
+              : null,
+          source: effectiveSource,
+        );
+      }
+    }
+    final hasVerifiedAlbumId =
+        cleanedAlbum != null &&
+        (cleanedAlbum.id != null || cleanedAlbum.hasTrustedSource);
+
+    final cleanTitle = ArtistIdentityResolver.cleanDisplayName(incoming.title);
+    final incomingIsInvalid = TrackMetadataResolver.isInvalidTrackTitle(
+      cleanTitle,
+      videoId: incoming.videoId,
+    );
+    final titleNorm = ArtistIdentityResolver.normalizeName(cleanTitle);
+    final artistNorms = <String>{
+      for (final a in cleanedArtists)
+        ArtistIdentityResolver.normalizeName(a.name),
+      if (incoming.artistLabel.isNotEmpty)
+        ArtistIdentityResolver.normalizeName(incoming.artistLabel),
+    };
+    final matchesArtist =
+        titleNorm.isNotEmpty && artistNorms.contains(titleNorm);
+    final hasVerifiedMeta = hasVerifiedArtistId || hasVerifiedAlbumId;
+    final titleLowConfidence =
+        incomingIsInvalid || (matchesArtist && !hasVerifiedMeta);
+
+    return (
+      track: Track(
+        videoId: incoming.videoId,
+        setVideoId: incoming.setVideoId,
+        title: cleanTitle.isNotEmpty ? cleanTitle : incoming.title,
+        artists: List<ArtistRef>.unmodifiable(cleanedArtists),
+        album: cleanedAlbum,
+        duration: incoming.duration,
+        thumbnails: incoming.thumbnails,
+        explicit: incoming.explicit,
+        videoType: incoming.videoType,
+        itagHint: incoming.itagHint,
+        likeStatus: incoming.likeStatus,
+        pairedVideoId: incoming.pairedVideoId,
+        isVideo: incoming.isVideo,
+        subtitle: incoming.subtitle,
+      ),
+      titleLowConfidence: titleLowConfidence,
+      hasVerifiedArtistId: hasVerifiedArtistId,
+      hasVerifiedAlbumId: hasVerifiedAlbumId,
     );
   }
 
@@ -173,12 +311,25 @@ final class TrackDao {
       try {
         final decoded = jsonDecode(rawAlbum);
         if (decoded is Map && decoded['name'] is String) {
+          final rawArtist = decoded['albumArtist']?.toString().trim();
+          final rawMbid = decoded['mbid']?.toString().trim();
           album = AlbumRef(
             id: decoded['id'] is String ? decoded['id'] as String : null,
             name: decoded['name'] as String,
             year: decoded['year'] is int
                 ? decoded['year'] as int
                 : (decoded['year'] as num?)?.toInt(),
+            albumArtist: (rawArtist != null && rawArtist.isNotEmpty)
+                ? rawArtist
+                : null,
+            isCompilation:
+                decoded['compilation'] == true || decoded['compilation'] == 1,
+            musicBrainzAlbumId: (rawMbid != null && rawMbid.isNotEmpty)
+                ? rawMbid
+                : null,
+            source: AlbumMetadataSource.fromStorageKey(
+              decoded['src']?.toString(),
+            ),
           );
         }
       } catch (_) {}

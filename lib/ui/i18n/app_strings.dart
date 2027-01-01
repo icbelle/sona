@@ -432,7 +432,8 @@ base class AppStrings {
   String get noTracksPlayed => 'No tracks played yet.';
   String get noArtistsRecorded => 'No artists recorded yet.';
   String get noSessionsYet => 'No sessions recorded in this timeframe.';
-  String playsCount(int count) => count == 1 ? '1 play' : '$count plays';
+  String playsCount(int count) =>
+      count == 1 ? '1 play' : '${formatInt(count)} plays';
   String minutesUnit(int mins) => '$mins min';
 
   String formatDurationLocalized(Duration duration) {
@@ -452,7 +453,7 @@ base class AppStrings {
     final minutes = (totalSeconds % 3600) ~/ 60;
     final seconds = totalSeconds % 60;
 
-    if (hours > 0) return '${hours}h ${minutes}m';
+    if (hours > 0) return '${formatInt(hours)}h ${minutes}m';
     if (minutes > 0 && seconds > 0) return '${minutes}m ${seconds}s';
     if (minutes > 0) return '${minutes}m';
     return '${seconds}s';
@@ -1281,4 +1282,454 @@ base class AppStrings {
     if (m == 0) return '$h$sleepTimerBadgeHourSuffix';
     return '$h$sleepTimerBadgeHourSuffix ${sleepTimerPresetMinutes(m)}';
   }
+
+  // ── Enhanced Statistics (§1–§11) ──────────────────────────────────────────
+  String get statsUnitHour => 'h';
+  String get statsUnitMinute => 'm';
+  String get statsUnitSecond => 's';
+  String get rangeToday => 'Today';
+  String get range3m => '3 Months';
+  String get range12m => '12 Months';
+  String get rangeCustom => 'Custom';
+  String get customDateRangeTitle => 'Custom date range';
+  String get customDateStart => 'Start date';
+  String get customDateEnd => 'End date';
+  String get customDateApply => 'Apply';
+  String get customDateClear => 'Clear';
+  String get customDateInvalid => 'End date cannot be before start date.';
+
+  String statsHeroRangeCaption(String rangeLabel) =>
+      'Total listening time in $rangeLabel.';
+  String get statsHeroRangeAllTime => 'Total listening time across all time.';
+  String get statsHeroRangeToday => 'Total listening time today.';
+  String get statsHeroRange7d => 'Total listening time over the last 7 days.';
+  String get statsHeroRange30d => 'Total listening time over the last 30 days.';
+  String get statsHeroRange3m => 'Total listening time over the last 3 months.';
+  String get statsHeroRange12m =>
+      'Total listening time over the last 12 months.';
+  String statsSingleDayCaption(DateTime day) =>
+      'Total listening time on ${formatDayMonth(day)}.';
+  String get statsYesterdaySoFar => 'yesterday by this time';
+  String statsPreviousDays(int days) => 'the previous $days days';
+  String statsHeroDeltaMore(String amount, String reference) =>
+      'You listened to $amount more music than $reference.';
+  String statsHeroDeltaLess(String amount, String reference) =>
+      'You listened to $amount less music than $reference.';
+  String statsHeroDeltaSame(String reference) =>
+      'You listened for about as long as $reference.';
+  String statsPercent(int pct) => '$pct%';
+  String statsDateReference(String dates) => dates;
+  String statsDeltaMoreCompact(int pct) => '↑ $pct% more';
+  String statsDeltaLessCompact(int pct) => '↓ $pct% less';
+  String statsDeltaNewArtists(int count) => '↑ $count new artists';
+  String statsDeltaFewerArtists(int count) => '↓ $count fewer artists';
+
+  // KPI cards (§2)
+  String get kpiTotalPlays => 'Total plays';
+  String get kpiDailyAverage => 'Daily average';
+  String get kpiListeningStreak => 'Listening streak';
+  String get kpiCompletionRate => 'Completion rate';
+  String statsDailyAvgPlays(String playsPerDay) => '$playsPerDay plays / day';
+  String statsActiveDaysSummary(int active, int total) =>
+      '$active of $total active days';
+  String statsPeakDayLabel(String dateLabel) => 'Peak day: $dateLabel';
+  String statsLongestStreakLabel(int days) =>
+      days == 1 ? 'Best: 1 day' : 'Best: $days days';
+  String statsPeriodBestStreak(int days) =>
+      days == 1 ? 'Period best: 1 day' : 'Period best: $days days';
+  String statsStreakStarted(String dateLabel) => 'Since $dateLabel';
+  String get statsNewRecordBadge => 'New record!';
+  String statsSessionBreakdownTooltip(
+    int completed,
+    int skipped,
+    int interrupted,
+  ) => 'Completed: $completed · Skipped: $skipped · Interrupted: $interrupted';
+  String statsCompletionDetail(int skipped, int offline, int interrupted) =>
+      '$skipped skipped · $offline offline · $interrupted interrupted';
+
+  // Listening Insights (§3)
+  String get statsInsightsTitle => 'Listening insights';
+  String get statsInsightsSubtitle =>
+      'Personal patterns computed locally from your history';
+  String insightTrackFixation(String artist, int pct, String track) =>
+      'You spent $pct% of your $artist listening time with “$track”.';
+  String insightFavoriteHour(String startHour, String endHour) =>
+      'You listen to music most between $startHour and $endHour.';
+  String insightNewDiscoveries(int artists, int tracks) =>
+      'You discovered $artists new artists and $tracks new songs in this period.';
+  String insightConsecutiveRepeats(String track, int count) =>
+      'You played “$track” $count times in a row.';
+  String insightLongestDay(String dateLabel, String duration) =>
+      'You listened for $duration on $dateLabel — your biggest music day.';
+  String insightTopArtistShare(int pct, String artist) =>
+      '$pct% of your listening time in this period belonged to $artist.';
+  String insightRediscovered(int days, String track) =>
+      'You came back to “$track” after $days days.';
+  String insightHabitMoreListening(int pct) =>
+      'You listened to $pct% more music than the previous period.';
+  String insightHabitLessListening(int pct) =>
+      'You listened to $pct% less music than the previous period.';
+  String insightHabitNightShift(int pctDelta) =>
+      'Your late-night listening jumped by +$pctDelta% compared to before.';
+  String insightHabitMoreVariety(int extraArtists) =>
+      'You explored $extraArtists more artists than the previous period.';
+  String get insightHabitOfflineSurge =>
+      'Your offline listening nearly doubled compared to the previous period.';
+
+  // Activity chart & drill-down (§4)
+  String get statsActivityTitle => 'Listening activity';
+  String get statsMetricTime => 'Time';
+  String get statsMetricPlays => 'Plays';
+  String get statsBusiestDay => 'Busiest day';
+  String get statsTotalActiveDays => 'Active days';
+  String get statsDrillDownTitle => 'Period details';
+  String get statsTopArtistLabel => 'Top artist';
+  String get statsTopAlbumLabel => 'Top album';
+  String get statsSaveAsPlaylist => 'Save as playlist';
+  String get statsGroupRepeated => 'Combine repeats';
+  String get statsChronologicalView => 'Chronological';
+  String statsPlaylistCreatedToast(String title) => 'Created playlist “$title”';
+
+  // Top Tracks / Artists / Albums (§5, §6, §7)
+  String get statsCreateTopPlaylist => 'Create playlist';
+  String statsTopN(int count) => 'Top $count';
+  String get statsAllTracks => 'All tracks';
+  String statsShareOfListening(int pct) => '$pct% of total listening time';
+  String statsFirstListened(String date) => 'First: $date';
+  String statsLastListened(String date) => 'Last: $date';
+  String get statsTopSongOfArtist => 'Your top song';
+  String get statsArtistStatsAction => 'View artist statistics';
+  String get statsTrackStatsAction => 'View track statistics';
+  String get statsCollabShareTooltip =>
+      'Collaborative tracks credit each artist individually without double-counting your total listening time.';
+  String get statsTopAlbumsTitle => 'Top albums';
+  String get statsTopAlbumsSubtitle =>
+      'Most listened albums in the selected period';
+  String statsAlbumDiscoveryProgress(int played, int total) =>
+      'Listened to $played of $total tracks';
+  String statsAlbumTracksPlayed(int played) =>
+      played == 1 ? '1 track played' : '$played tracks played';
+  String get statsArtistDetailTitle => 'Artist statistics';
+  String get statsTimelineOverTime => 'Listening over time';
+  String get statsMostActiveHours => 'Most active hours';
+  String get statsRankNew => 'NEW';
+
+  // Habits & Heatmap (§8)
+  String get statsHabitsTitle => 'Listening habits';
+  String get statsViewHourly => 'Hourly';
+  String get statsViewHeatmap => 'Heatmap';
+  String get statsPeakHour => 'Peak hour';
+  String get statsAvgPerHour => 'Avg / hour';
+  String get statsBusiestWeekday => 'Busiest day of week';
+  String get statsScaleLow => 'Low';
+  String get statsScaleHigh => 'High';
+  String get statsTodMorning => 'Morning';
+  String get statsTodAfternoon => 'Afternoon';
+  String get statsTodEvening => 'Evening';
+  String get statsTodNight => 'Night';
+  String get statsListenerMorning => 'Morning listener';
+  String get statsListenerMorningDesc =>
+      'You listen to music most between 06:00 and 12:00.';
+  String get statsListenerAfternoon => 'Afternoon listener';
+  String get statsListenerAfternoonDesc =>
+      'You listen to music most between 12:00 and 17:00.';
+  String get statsListenerEvening => 'Evening listener';
+  String get statsListenerEveningDesc =>
+      'You listen to music most between 17:00 and 22:00.';
+  String get statsListenerNight => 'Night listener';
+  String get statsListenerNightDesc =>
+      'You listen to music most between 22:00 and 06:00.';
+  String get statsListenerAllDay => 'All-day listener';
+  String get statsListenerAllDayDesc =>
+      'Music flows steadily throughout your entire day.';
+  String get statsListenerWeekend => 'Weekend listener';
+  String get statsListenerWeekendDesc =>
+      'Most of your listening happens on Saturdays and Sundays.';
+  String get statsListenerBalanced => 'Balanced listener';
+  String get statsListenerBalancedDesc =>
+      'Your listening is evenly spread across the day.';
+
+  // Memories & Time Machine (§9)
+  String get statsMemoriesTitle => 'Listening memories';
+  String get statsMemoriesSubtitle =>
+      'Revisit past days and songs you haven’t heard in a while';
+  String get memoryOneWeekAgo => 'One week ago today';
+  String get memoryOneMonthAgo => 'One month ago today';
+  String get memoryThreeMonthsAgo => 'Three months ago today';
+  String get memorySixMonthsAgo => 'Six months ago today';
+  String get memoryOneYearAgo => 'One year ago today';
+  String memoryDaySummary(String duration, String artist) =>
+      'You listened for $duration that day. You mostly played $artist.';
+  String get memoryReplayDay => 'Replay that day';
+  String get memoryForgottenTitle => 'Forgotten tracks';
+  String memoryForgottenSubtitle(int plays, int days) =>
+      'Played $plays times · $days days since last listen';
+  String get memoryTimeMachineTitle => 'Musical time machine';
+  String get memoryTimeMachineHint =>
+      'Pick any highlighted date to revisit what you listened to.';
+  String get memoryNoDataForDay =>
+      'No listening activity recorded on this day.';
+
+  // Your Colors (§10)
+  String get statsYourColorsTitle => 'Your colors';
+  String get statsYourColorsSubtitle =>
+      'Generated from the album art of the music you listened to';
+  String statsMonthColorsTitle(String monthName) => 'Colors of $monthName';
+  String get statsCopyHex => 'Copy HEX';
+  String statsHexCopiedToast(String hex) => 'Copied $hex';
+  String get statsSetAsThemeColor => 'Set as theme color';
+  String statsThemeColorAppliedToast(String hex) =>
+      'Applied $hex as your theme color';
+  String get statsCompareMonths => 'Compare months';
+  String get statsSelectedPeriodLabel => 'Selected period';
+
+  // Recent Sessions filters & details (§11)
+  String get sessionSearchHint => 'Search song, artist, or album…';
+  String get sessionFilterAll => 'All';
+  String get sessionFilterCompleted => 'Completed';
+  String get sessionFilterSkipped => 'Skipped';
+  String get sessionFilterAbandoned => 'Abandoned';
+  String get sessionFilterReplaced => 'Replaced';
+  String get sessionFilterInterrupted => 'Interrupted';
+  String get sessionFilterError => 'Error';
+  String get sessionOriginAll => 'All sources';
+  String get sessionOriginOnline => 'Online';
+  String get sessionOriginOffline => 'Offline';
+  String get sessionOriginLocal => 'Local files';
+  String get sessionDetailTitle => 'Session details';
+  String get sessionDetailStart => 'Started';
+  String get sessionDetailEnd => 'Ended';
+  String get sessionDetailActive => 'Listened time';
+  String get sessionDetailTrackDuration => 'Track length';
+  String get sessionDetailCompletion => 'Completion';
+  String get sessionDetailReason => 'Outcome';
+  String get sessionDetailMode => 'Playback mode';
+  String get sessionDetailPlaylist => 'Started from';
+
+  // Calendar / Localized Months & Weekdays
+  List<String> get monthNames => const [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  List<String> get weekdayNames => const [
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+    'Sunday',
+  ];
+  List<String> get weekdayShortNames => const [
+    'Mon',
+    'Tue',
+    'Wed',
+    'Thu',
+    'Fri',
+    'Sat',
+    'Sun',
+  ];
+
+  String formatDayMonth(DateTime d) => '${monthNames[d.month - 1]} ${d.day}';
+  String formatFullDate(DateTime d) =>
+      '${monthNames[d.month - 1]} ${d.day}, ${d.year}';
+  String formatDateTimeShort(DateTime d) =>
+      '${formatDayMonth(d)}, ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+
+  // ── Enhanced Library (§12–§18) ────────────────────────────────────────────
+  String get libCatAll => 'All';
+  String get libCatPlaylists => 'Playlists';
+  String get libCatAlbums => 'Albums';
+  String get libCatArtists => 'Artists';
+  String get libCatSongs => 'Songs';
+  String get libCatLiked => 'Liked';
+  String get libCatDownloads => 'Downloads';
+  String get libCatLocal => 'Local';
+
+  String get libSearchHint => 'Search in your library…';
+  String get libCustomizeTitle => 'Customize library categories';
+  String get libCustomizeDefaultCategory => 'Default opening category';
+  String get libCustomizeRememberLast => 'Remember last opened category';
+  String get libCustomizeReset => 'Reset to defaults';
+  String get libCustomizeHiddenHint =>
+      'Reorder or hide categories you don’t use.';
+
+  // Library All sections
+  String get libSectionQuickAccess => 'Quick access';
+  String get libSectionRecentlyPlayed => 'Recently played';
+  String get libSectionPinned => 'Pinned';
+  String get libSectionPlaylists => 'Playlists';
+  String get libSectionAlbums => 'Saved albums';
+  String get libSectionArtists => 'Followed artists';
+  String get libSectionLiked => 'Liked songs';
+  String get libSectionDownloads => 'Recent downloads';
+  String get libSectionLocal => 'Local music';
+
+  // Library Sub-filters
+  String get libFilterAll => 'All';
+  String get libFilterCreated => 'Created by me';
+  String get libFilterSaved => 'Saved';
+  String get libFilterPinned => 'Pinned';
+  String get libFilterDownloaded => 'Downloaded';
+  String get libFilterAlbums => 'Albums';
+  String get libFilterSingles => 'Singles';
+  String get libFilterEps => 'EPs';
+  String get libFilterFollowed => 'Followed';
+  String get libFilterLibraryArtists => 'Library artists';
+  String get libFilterMostPlayed => 'Most listened';
+
+  // Library View & Sort options (§14–§15)
+  String get libViewLargeCards => 'Large cards';
+  String get libViewMediumCards => 'Medium cards';
+  String get libViewSmallCards => 'Small cards';
+  String get libViewList => 'List';
+  String get libViewCompactList => 'Compact list';
+  String get libCardSizeLabel => 'Card size';
+
+  String get libSortCustom => 'Custom order';
+  String get libSortRecentAdded => 'Recently added';
+  String get libSortOldestAdded => 'First added';
+  String get libSortRecentPlayed => 'Recently played';
+  String get libSortMostPlayed => 'Most played';
+  String get libSortLongestListening => 'Longest listening time';
+  String get libSortAlphaAsc => 'Alphabetical A–Z';
+  String get libSortAlphaDesc => 'Alphabetical Z–A';
+  String get libSortReleaseYear => 'Release year';
+  String get libSortTrackCount => 'Track count';
+  String get libSortTotalDuration => 'Total duration';
+
+  // Library Songs table columns & actions (§13.5–§13.8)
+  String get libColTitle => 'Title';
+  String get libColArtist => 'Artist';
+  String get libColAlbum => 'Album';
+  String get libColDateAdded => 'Date added';
+  String get libColDuration => 'Duration';
+  String get libActionRemoveFromLibrary => 'Remove from library';
+  String get libActionOpenInExplorer => 'Show in File Explorer';
+  String get libActionFollow => 'Follow';
+  String get libActionUnfollow => 'Following';
+  String get libToastRemovedFromLibrary => 'Removed from library';
+  String get libEmptyCategory => 'Nothing here yet.';
+
+  // Local Music (§13.8)
+  String get libLocalAddFolder => 'Add folder';
+  String get libLocalRescan => 'Rescan';
+  String get libLocalScanning => 'Scanning folders…';
+  String get libLocalFoldersTitle => 'Music folders';
+  String get libLocalNoFoldersTitle => 'No local music folders yet';
+  String get libLocalNoFoldersBody =>
+      'Add a folder or drag and drop MP3, FLAC, WAV, M4A, AAC, OGG, OPUS, WMA, and WEBM files or folders to listen inside Sona.';
+  String get libLocalDropHint =>
+      'Drag and drop audio files or folders anywhere here';
+  String get libLocalDropOverlayTitle => 'Drop audio files or folders to add';
+  String get libLocalDropOverlaySubtitle =>
+      'Supports MP3, FLAC, WAV, M4A, AAC, OGG, OPUS, WMA, WEBM and folders';
+  String get libLocalDropUnsupportedToast =>
+      'Only supported audio files or folders can be dropped here.';
+  String libLocalDropAddedToast(int folders, int files) {
+    if (folders > 0 && files > 0) {
+      return 'Added ${formatInt(folders)} folder(s) and ${formatInt(files)} audio file(s).';
+    }
+    if (folders > 0) {
+      return folders == 1
+          ? 'Added 1 music folder.'
+          : 'Added ${formatInt(folders)} music folders.';
+    }
+    return files == 1
+        ? 'Added 1 audio file.'
+        : 'Added ${formatInt(files)} audio files.';
+  }
+
+  String get libLocalEnterFolderPath => 'Enter folder path';
+  String get libLocalGroupSongs => 'Songs';
+  String get libLocalGroupArtists => 'By artist';
+  String get libLocalGroupAlbums => 'By album';
+  String get libLocalRemoveSafeNote =>
+      'Removing a song only hides it from Sona; the file stays safe on your computer.';
+
+  // Locale-aware numeric formatting & Analytics detail labels (§3, §7, §10, §12)
+  String get decimalSeparator => '.';
+  String get thousandsSeparator => ',';
+
+  String formatInt(int value) {
+    final neg = value < 0;
+    final digits = value.abs().toString();
+    if (digits.length <= 3) return neg ? '-$digits' : digits;
+    final buf = StringBuffer();
+    if (neg) buf.write('-');
+    final rem = digits.length % 3;
+    if (rem > 0) {
+      buf.write(digits.substring(0, rem));
+      if (digits.length > rem) buf.write(thousandsSeparator);
+    }
+    for (var i = rem; i < digits.length; i += 3) {
+      if (i > rem) buf.write(thousandsSeparator);
+      buf.write(digits.substring(i, i + 3));
+    }
+    return buf.toString();
+  }
+
+  String formatDecimal(double value, {int fractionDigits = 1}) {
+    if (!value.isFinite) return '0';
+    final fixed = value.toStringAsFixed(fractionDigits);
+    final parts = fixed.split('.');
+    final intPart = int.tryParse(parts[0]) ?? 0;
+    final sign = (intPart == 0 && fixed.startsWith('-')) ? '-' : '';
+    final formattedInt = '$sign${formatInt(intPart)}';
+    if (parts.length < 2 || fractionDigits <= 0) return formattedInt;
+    return '$formattedInt$decimalSeparator${parts[1]}';
+  }
+
+  String showMoreAction(int remaining) => 'Show more (${formatInt(remaining)})';
+  String get statsTrackStatsTitle => 'Track statistics';
+  String statsLongestConsecutiveRun(int count) =>
+      'Longest consecutive repeat: $count in a row';
+  String get statsInsightDetailsTitle => 'Listening insight';
+  String get statsPreviousPeriodLabel => 'Previous period';
+  String get statsRankReturning => 'RETURNING';
+  String formatDateRange(DateTime start, DateTime endInclusive) {
+    if (start.year == endInclusive.year &&
+        start.month == endInclusive.month &&
+        start.day == endInclusive.day) {
+      return formatFullDate(start);
+    }
+    if (start.year == endInclusive.year) {
+      return '${formatDayMonth(start)} – ${formatFullDate(endInclusive)}';
+    }
+    return '${formatFullDate(start)} – ${formatFullDate(endInclusive)}';
+  }
+
+  String formatQuarterShort(int quarter, int year) => 'Q$quarter $year';
+  String formatHalfYearShort(int half, int year) => 'H$half $year';
+  String get statsSelectCalendarDayHint =>
+      'Select a day on the calendar to preview what you listened to.';
+  String get statsInspectFullDay => 'View full day';
+  String get statsLoadErrorTitle => "Couldn't load statistics";
+  String get statsLoadErrorAccountBody =>
+      "We couldn't load the listening data for this account. Please try again.";
+  String get statsLoadErrorPeriodBody =>
+      "We couldn't load the listening data for this timeframe. Please try again.";
+  String get sessionsEmptySearch => 'No sessions match your search.';
+  String get sessionsEmptyFilters => 'No sessions match the selected filters.';
+  String get sessionsEmptySearchAndFilters =>
+      'No sessions match your search and selected filters.';
+  String get sessionsClearSearch => 'Clear search';
+  String get sessionsClearFilters => 'Clear filters';
+  String get sessionsClearAllFilters => 'Clear all filters';
+  String get sessionsLoadError =>
+      "Couldn't load listening sessions. Please try again.";
+  String get statsSearchTracksHint => 'Search tracks, artists, or albums...';
+  String get statsSearchArtistsHint => 'Search artists...';
+  String get statsSearchAlbumsHint => 'Search albums or artists...';
+  String get statsNoSearchMatches => 'No matching results.';
 }

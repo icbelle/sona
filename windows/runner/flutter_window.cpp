@@ -170,6 +170,24 @@ bool HasImageExtension(const std::wstring& path) {
          ext == L".tiff";
 }
 
+bool HasAudioExtension(const std::wstring& path) {
+  const size_t dot = path.find_last_of(L'.');
+  if (dot == std::wstring::npos || dot + 1 >= path.size()) return false;
+  std::wstring ext = path.substr(dot);
+  std::transform(ext.begin(), ext.end(), ext.begin(),
+                 [](wchar_t c) { return static_cast<wchar_t>(::towlower(c)); });
+  return ext == L".mp3" || ext == L".flac" || ext == L".wav" ||
+         ext == L".m4a" || ext == L".aac" || ext == L".ogg" ||
+         ext == L".opus" || ext == L".wma" || ext == L".webm";
+}
+
+bool IsExistingDirectoryPath(const std::wstring& path) {
+  if (path.empty()) return false;
+  const DWORD attrs = ::GetFileAttributesW(path.c_str());
+  return attrs != INVALID_FILE_ATTRIBUTES &&
+         (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
 std::wstring ExtractFileExtensionLower(const std::wstring& path) {
   const size_t dot = path.find_last_of(L'.');
   if (dot == std::wstring::npos || dot + 1 >= path.size()) return {};
@@ -930,40 +948,60 @@ std::vector<std::wstring> ExtractDroppedUrlCandidates(IDataObject* data_object) 
   return out;
 }
 
-bool HasSupportedDropCandidate(const std::vector<std::wstring>& candidates) {
+bool HasSupportedDropCandidate(const std::vector<std::wstring>& candidates,
+                               bool accept_images,
+                               bool accept_audio_and_folders) {
   for (const auto& item : candidates) {
-    if (HasImageExtension(item)) return true;
-    const std::string utf8 = WideToUtf8(item);
-    if (IsSafeDroppedImageUrl(utf8) || IsSafeDataImageUri(utf8)) return true;
+    if (accept_audio_and_folders) {
+      if (HasAudioExtension(item) || IsExistingDirectoryPath(item)) {
+        return true;
+      }
+    }
+    if (accept_images) {
+      if (HasImageExtension(item)) return true;
+      const std::string utf8 = WideToUtf8(item);
+      if (IsSafeDroppedImageUrl(utf8) || IsSafeDataImageUri(utf8)) return true;
+    }
   }
   return false;
 }
 
-std::vector<std::wstring> ExtractAllDropCandidates(IDataObject* data_object,
-                                                   bool materialize) {
+std::vector<std::wstring> ExtractAllDropCandidates(
+    IDataObject* data_object,
+    bool materialize,
+    bool accept_images,
+    bool accept_audio_and_folders) {
   std::vector<std::wstring> unsupported_fallback;
 
-  // 1. Standard Windows Explorer local file paths (CF_HDROP).
-  //    Only return immediately when at least one path is a supported image/GIF;
-  //    if CF_HDROP only holds a .url shortcut or non-image file, keep checking
-  //    browser HTML/URL and raw image clipboard formats before falling back.
+  // 1. Standard Windows Explorer local file/folder paths (CF_HDROP).
   auto paths = ExtractDroppedWidePaths(data_object);
   if (!paths.empty()) {
-    if (HasSupportedDropCandidate(paths)) return paths;
+    if (HasSupportedDropCandidate(paths, accept_images,
+                                  accept_audio_and_folders)) {
+      return paths;
+    }
     unsupported_fallback = std::move(paths);
+  }
+
+  if (!accept_images) {
+    return unsupported_fallback;
   }
 
   // 2. Virtual files from Windows Photos, ZIP archives, Phone Link, OneDrive, or browsers.
   auto virtual_files = ExtractVirtualFileDrops(data_object, materialize);
-  if (HasSupportedDropCandidate(virtual_files)) return virtual_files;
+  if (HasSupportedDropCandidate(virtual_files, accept_images, false)) {
+    return virtual_files;
+  }
 
   // 3. Browser / Discord / web image & GIF URLs (HTML <img src> / URL / file://).
   auto urls = ExtractDroppedUrlCandidates(data_object);
-  if (HasSupportedDropCandidate(urls)) return urls;
+  if (HasSupportedDropCandidate(urls, accept_images, false)) return urls;
 
   // 4. Raw image payloads (GIF / PNG / JPEG / WebP / DIB from Snipping Tool or editors).
   auto raw_images = ExtractRawImageDrops(data_object, materialize);
-  if (HasSupportedDropCandidate(raw_images)) return raw_images;
+  if (HasSupportedDropCandidate(raw_images, accept_images, false)) {
+    return raw_images;
+  }
 
   return unsupported_fallback;
 }
@@ -983,6 +1021,8 @@ void AllowDragDropWindowMessages(HWND hwnd) {
 // Flutter client surface never emits a spurious onFileDragLeave.
 struct FileDropSession {
   bool enabled = false;
+  bool accept_images = true;
+  bool accept_audio_and_folders = false;
   WindowFileDropTarget* active_owner = nullptr;
   bool drag_has_supported = false;
   ULONGLONG last_update_tick = 0;
@@ -1047,8 +1087,9 @@ class WindowFileDropTarget final : public IDropTarget {
       *effect = DROPEFFECT_NONE;
       return S_OK;
     }
-    const auto candidates =
-        ExtractAllDropCandidates(data_object, /*materialize=*/false);
+    const auto candidates = ExtractAllDropCandidates(
+        data_object, /*materialize=*/false, session_->accept_images,
+        session_->accept_audio_and_folders);
     if (candidates.empty()) {
       if (session_->active_owner == this) {
         session_->active_owner = nullptr;
@@ -1058,7 +1099,9 @@ class WindowFileDropTarget final : public IDropTarget {
       return S_OK;
     }
     session_->active_owner = this;
-    session_->drag_has_supported = HasSupportedDropCandidate(candidates);
+    session_->drag_has_supported = HasSupportedDropCandidate(
+        candidates, session_->accept_images,
+        session_->accept_audio_and_folders);
     *effect = session_->drag_has_supported ? ChooseDropEffect(allowed)
                                            : DROPEFFECT_NONE;
     session_->last_update_tick = ::GetTickCount64();
@@ -1111,13 +1154,16 @@ class WindowFileDropTarget final : public IDropTarget {
       *effect = DROPEFFECT_NONE;
       return S_OK;
     }
-    const auto candidates =
-        ExtractAllDropCandidates(data_object, /*materialize=*/true);
+    const auto candidates = ExtractAllDropCandidates(
+        data_object, /*materialize=*/true, session_->accept_images,
+        session_->accept_audio_and_folders);
     if (candidates.empty()) {
       *effect = DROPEFFECT_NONE;
       return S_OK;
     }
-    const bool has_supported = HasSupportedDropCandidate(candidates);
+    const bool has_supported = HasSupportedDropCandidate(
+        candidates, session_->accept_images,
+        session_->accept_audio_and_folders);
     *effect = has_supported ? ChooseDropEffect(allowed) : DROPEFFECT_NONE;
     NotifyWithPaths("onFileDrop", pt, candidates);
     return S_OK;
@@ -1267,11 +1313,50 @@ void FlutterWindow::SetupWindowChannel() {
           } else {
             result->Success();
           }
+        } else if (call.method_name() == "pickFolder") {
+          auto picked = PickFolder();
+          if (picked.has_value()) {
+            result->Success(flutter::EncodableValue(*picked));
+          } else {
+            result->Success();
+          }
+        } else if (call.method_name() == "revealInExplorer") {
+          const auto* file_path = std::get_if<std::string>(call.arguments());
+          if (!file_path || file_path->empty()) {
+            result->Error("INVALID_PATH", "Expected a non-empty file path");
+            return;
+          }
+          const std::wstring wide_path = Utf8ToWide(*file_path);
+          const std::wstring params = L"/select,\"" + wide_path + L"\"";
+          const HINSTANCE launched =
+              ::ShellExecuteW(GetHandle(), L"open", L"explorer.exe",
+                              params.c_str(), nullptr, SW_SHOWNORMAL);
+          const bool ok = reinterpret_cast<INT_PTR>(launched) > 32;
+          result->Success(flutter::EncodableValue(ok));
         } else if (call.method_name() == "setFileDropEnabled") {
-          const auto* enabled = std::get_if<bool>(call.arguments());
-          const bool active = enabled != nullptr && *enabled;
+          bool active = false;
+          bool accept_images = true;
+          bool accept_audio_and_folders = false;
+          if (const auto* enabled = std::get_if<bool>(call.arguments())) {
+            active = *enabled;
+          } else if (const auto* map =
+                         std::get_if<flutter::EncodableMap>(call.arguments())) {
+            auto read_bool = [&](const char* key, bool fallback) {
+              const auto it = map->find(flutter::EncodableValue(key));
+              if (it == map->end()) return fallback;
+              if (const auto* b = std::get_if<bool>(&it->second)) return *b;
+              return fallback;
+            };
+            active = read_bool("enabled", false);
+            accept_images = read_bool("acceptImages", false);
+            accept_audio_and_folders =
+                read_bool("acceptAudioAndFolders", false);
+          }
           if (drop_session_) {
             drop_session_->enabled = active;
+            drop_session_->accept_images = active && accept_images;
+            drop_session_->accept_audio_and_folders =
+                active && accept_audio_and_folders;
             if (!active) {
               drop_session_->active_owner = nullptr;
               drop_session_->drag_has_supported = false;
@@ -1756,6 +1841,44 @@ std::optional<std::string> FlutterWindow::PickImageFile() {
   WideCharToMultiByte(CP_UTF8, 0, file_buffer.data(), -1, utf8_path.data(),
                       utf8_len, nullptr, nullptr);
   return utf8_path;
+}
+
+std::optional<std::string> FlutterWindow::PickFolder() {
+  IFileOpenDialog* dialog = nullptr;
+  HRESULT hr = ::CoCreateInstance(CLSID_FileOpenDialog, nullptr,
+                                  CLSCTX_ALL, IID_PPV_ARGS(&dialog));
+  if (FAILED(hr) || dialog == nullptr) {
+    return std::nullopt;
+  }
+
+  DWORD options = 0;
+  if (SUCCEEDED(dialog->GetOptions(&options))) {
+    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM |
+                       FOS_PATHMUSTEXIST);
+  }
+
+  std::optional<std::string> out;
+  if (SUCCEEDED(dialog->Show(GetHandle()))) {
+    IShellItem* item = nullptr;
+    if (SUCCEEDED(dialog->GetResult(&item)) && item != nullptr) {
+      PWSTR wide_path = nullptr;
+      if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &wide_path)) &&
+          wide_path != nullptr) {
+        const int utf8_len = ::WideCharToMultiByte(
+            CP_UTF8, 0, wide_path, -1, nullptr, 0, nullptr, nullptr);
+        if (utf8_len > 1) {
+          std::string utf8_path(static_cast<size_t>(utf8_len - 1), '\0');
+          ::WideCharToMultiByte(CP_UTF8, 0, wide_path, -1, utf8_path.data(),
+                                utf8_len, nullptr, nullptr);
+          out = std::move(utf8_path);
+        }
+        ::CoTaskMemFree(wide_path);
+      }
+      item->Release();
+    }
+  }
+  dialog->Release();
+  return out;
 }
 
 void FlutterWindow::OnDestroy() {

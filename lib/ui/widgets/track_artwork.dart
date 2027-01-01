@@ -511,6 +511,9 @@ final class _TrackArtworkState extends State<TrackArtwork>
         ? TrackArtwork.imageCandidates(cleanUrl, edge)
         : const <String>[];
 
+    final nextCanonicalKey = hasUrl
+        ? TrackArtwork.canonicalArtKey(cleanUrl)
+        : null;
     if (!force &&
         cleanUrl == _lastCleanUrl &&
         decodeWidth == _lastDecodeWidth &&
@@ -518,8 +521,23 @@ final class _TrackArtworkState extends State<TrackArtwork>
       return;
     }
 
+    // If a compact tile already decoded the exact same canonical artwork at
+    // the same decode bucket (e.g. YouTube refreshed a signed `?sqp=` / `rs=`
+    // token on `hq720.jpg`), keep the live bitmap with zero flash or re-fetch.
+    if (!force &&
+        !_isLargeCover &&
+        nextCanonicalKey != null &&
+        nextCanonicalKey == _lastCanonicalKey &&
+        _hasResolvedForCurrentUrl &&
+        _currentInfo != null &&
+        decodeWidth == _lastDecodeWidth) {
+      _lastCleanUrl = cleanUrl;
+      _candidates = candidates;
+      return;
+    }
+
     _lastCleanUrl = cleanUrl;
-    _lastCanonicalKey = hasUrl ? TrackArtwork.canonicalArtKey(cleanUrl) : null;
+    _lastCanonicalKey = nextCanonicalKey;
     _lastDecodeWidth = decodeWidth;
     _candidates = candidates;
     _candidateIndex = 0;

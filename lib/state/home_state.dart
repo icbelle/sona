@@ -22,8 +22,53 @@ final class HomeState extends ChangeNotifier {
 
   static const String _cachedHomeFeedKey = 'cachedHomeFeed';
   static const int _maxCachedRows = 5;
-  static const int _maxCachedItemsPerRow = 12;
+  static const int _maxCachedItemsPerRow = 20;
   static const int _maxAutoContinuationPages = 6;
+  static const int _quickAccessPageSize = 9;
+
+  /// Tier-1 personal replay shelves (always prioritized ahead of Quick picks
+  /// so YouTube Music row shuffling never replaces personal replay tracks).
+  static const Set<String> replayQuickAccessShelfKeys = {
+    'shelf:listen_again',
+    'shelf:replay',
+    'shelf:keep_listening',
+    'shelf:jump_back_in',
+    'shelf:on_repeat',
+    'shelf:recently_played',
+  };
+
+  /// Tier-2 personal discovery/library shelves used to supplement Tier 1.
+  static const Set<String> secondaryQuickAccessShelfKeys = {
+    'shelf:quick_picks',
+    'shelf:your_top_songs',
+    'shelf:favorites',
+    'shelf:forgotten_favorites',
+    'shelf:from_your_library',
+  };
+
+  static bool _hasCompleteQuickAccessPage(List<FeedRow> rows) {
+    var count = 0;
+    final seen = <String>{};
+    for (final row in rows) {
+      final canonical = HomeShelfKey.canonicalKeyForTitle(row.title);
+      if (!replayQuickAccessShelfKeys.contains(canonical) &&
+          !secondaryQuickAccessShelfKeys.contains(canonical)) {
+        continue;
+      }
+      for (final item in row.items) {
+        final id = switch (item) {
+          FeedTrack(:final track) => track.videoId,
+          FeedPlaylist(:final browseId) => browseId,
+          FeedAlbum(:final browseId) => browseId,
+          FeedArtist() => null,
+        };
+        if (id == null || id.isEmpty || !seen.add(id)) continue;
+        count++;
+        if (count >= _quickAccessPageSize) return true;
+      }
+    }
+    return false;
+  }
 
   final HomeAdapter _homeAdapter;
   final QueueState _queueState;
@@ -32,6 +77,7 @@ final class HomeState extends ChangeNotifier {
 
   HomeSnapshot _snapshot = HomeSnapshot.initial;
   HomeFeed? _unfilteredFeed;
+  List<FeedRow>? _quickAccessPage1Rows;
   CommandResult? _lastResult;
   int _generation = 0;
   int _moodGeneration = 0;
@@ -51,12 +97,32 @@ final class HomeState extends ChangeNotifier {
   bool get isShowingCachedFeed => _isShowingCachedFeed;
 
   /// Monotonic counter incremented only when a fresh top-level Home feed or
-  /// mood filter finishes loading — never on background continuation appends.
+  /// mood filter finishes loading — never on background continuation appends
+  /// or silent startup warmups that keep the cached Quick Access anchored.
   int get refreshEpoch => _refreshEpoch;
 
   /// Row count returned by Page 1 of the current Home feed, before background
   /// continuation shelves are appended.
   int get initialPageRowCount => _initialPageRowCount;
+
+  /// Stable Page-1 rows backing Quick Access.
+  ///
+  /// When a complete cached Quick Access page was already rendered on Frame 0,
+  /// the silent post-splash background refresh keeps these rows anchored so
+  /// Quick Access never flashes or swaps tracks right after Sona opens. A
+  /// manual refresh, account switch, or mood filter updates them immediately.
+  List<FeedRow> get quickAccessPage1Rows {
+    final anchored = _quickAccessPage1Rows;
+    if (anchored != null && anchored.isNotEmpty) {
+      return anchored;
+    }
+    final feed = _snapshot.feed;
+    if (feed == null || feed.rows.isEmpty) return const <FeedRow>[];
+    if (_initialPageRowCount > 0 && _initialPageRowCount <= feed.rows.length) {
+      return feed.rows.take(_initialPageRowCount).toList(growable: false);
+    }
+    return feed.rows;
+  }
 
   void clearAccountFeed() {
     _generation++;
@@ -64,6 +130,7 @@ final class HomeState extends ChangeNotifier {
     _refreshEpoch++;
     _initialPageRowCount = 0;
     _unfilteredFeed = null;
+    _quickAccessPage1Rows = null;
     _snapshot = HomeSnapshot.initial;
     _lastResult = null;
     _isShowingCachedFeed = false;
@@ -97,6 +164,7 @@ final class HomeState extends ChangeNotifier {
       final restored = _decodeCachedFeed(raw);
       if (restored == null || restored.rows.isEmpty) return false;
       _unfilteredFeed = restored;
+      _quickAccessPage1Rows = restored.rows;
       _initialPageRowCount = restored.rows.length;
       _snapshot = HomeSnapshot(
         loading: false,
@@ -152,9 +220,18 @@ final class HomeState extends ChangeNotifier {
       if (_disposed || generation != _generation) {
         return const CommandSuccess<void>();
       }
+      final wasSilentStartupRefresh = silent && hadFeed && _isShowingCachedFeed;
+      final keepAnchoredQuickAccess =
+          wasSilentStartupRefresh &&
+          _quickAccessPage1Rows != null &&
+          _hasCompleteQuickAccessPage(_quickAccessPage1Rows!);
+
       _unfilteredFeed = feed;
       _initialPageRowCount = feed.rows.length;
-      _refreshEpoch++;
+      if (!keepAnchoredQuickAccess) {
+        _quickAccessPage1Rows = feed.rows;
+        _refreshEpoch++;
+      }
       _snapshot = HomeSnapshot(
         loading: false,
         feed: feed,
@@ -187,8 +264,14 @@ final class HomeState extends ChangeNotifier {
 
   /// Automatically fetches remaining YouTube Music Home continuation pages in
   /// the background so every shelf in the user's feed is discovered and cached.
+  ///
+  /// Commits accumulated continuation pages in a SINGLE notification once the
+  /// background batch finishes so top Home shelves never flicker/rebuild up to
+  /// 6 times in a row while the user is browsing.
   Future<void> _autoFetchContinuations(int generation, HomeFeed initial) async {
     var currentFeed = initial;
+    var appendedAny = false;
+    var clearedContinuation = false;
     final seenTokens = <String>{};
     for (var page = 0; page < _maxAutoContinuationPages; page++) {
       if (_disposed ||
@@ -197,7 +280,7 @@ final class HomeState extends ChangeNotifier {
         return;
       }
       final token = currentFeed.continuation?.trim() ?? '';
-      if (token.isEmpty || !seenTokens.add(token)) return;
+      if (token.isEmpty || !seenTokens.add(token)) break;
       try {
         final nextPage = await _homeAdapter.fetchContinuation(token);
         if (_disposed ||
@@ -211,10 +294,8 @@ final class HomeState extends ChangeNotifier {
             continuation: null,
             moodChips: currentFeed.moodChips,
           );
-          _unfilteredFeed = currentFeed;
-          _snapshot = _snapshot.copyWith(feed: currentFeed);
-          notifyListeners();
-          return;
+          clearedContinuation = true;
+          break;
         }
         currentFeed = HomeFeed(
           rows: List<FeedRow>.unmodifiable([
@@ -226,17 +307,28 @@ final class HomeState extends ChangeNotifier {
               ? currentFeed.moodChips
               : nextPage.moodChips,
         );
-        _unfilteredFeed = currentFeed;
-        _snapshot = _snapshot.copyWith(
-          feed: currentFeed,
-          moodChips: currentFeed.moodChips,
-        );
-        notifyListeners();
-        _onRowsDiscovered?.call(currentFeed.rows);
+        appendedAny = true;
       } catch (_) {
         // Keep all already-loaded shelves intact if a continuation request fails.
-        return;
+        break;
       }
+    }
+
+    if (_disposed ||
+        generation != _generation ||
+        _snapshot.activeMoodChipParams != null) {
+      return;
+    }
+    if (!appendedAny && !clearedContinuation) return;
+
+    _unfilteredFeed = currentFeed;
+    _snapshot = _snapshot.copyWith(
+      feed: currentFeed,
+      moodChips: currentFeed.moodChips,
+    );
+    notifyListeners();
+    if (appendedAny) {
+      _onRowsDiscovered?.call(currentFeed.rows);
     }
   }
 

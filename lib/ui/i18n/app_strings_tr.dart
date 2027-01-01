@@ -555,7 +555,7 @@ final class _TrStrings extends AppStrings {
   @override
   String get noSessionsYet => 'Bu zaman aralığında oturum kaydı yok.';
   @override
-  String playsCount(int count) => '$count çalma';
+  String playsCount(int count) => '${formatInt(count)} çalma';
   @override
   String minutesUnit(int mins) => '$mins dk';
 
@@ -576,7 +576,7 @@ final class _TrStrings extends AppStrings {
     final hours = totalSeconds ~/ 3600;
     final minutes = (totalSeconds % 3600) ~/ 60;
     final seconds = totalSeconds % 60;
-    if (hours > 0) return '$hours sa $minutes dk';
+    if (hours > 0) return '${formatInt(hours)} sa $minutes dk';
     if (minutes > 0 && seconds > 0) return '$minutes dk $seconds sn';
     if (minutes > 0) return '$minutes dk';
     return '$seconds sn';
@@ -1709,4 +1709,679 @@ final class _TrStrings extends AppStrings {
   String get sleepTimerCancel => 'Zamanlayıcıyı iptal et';
   @override
   String get sleepTimerRemainingLabel => 'Kalan süre';
+
+  // ── Gelişmiş İstatistikler (§1–§11) ───────────────────────────────────────
+  @override
+  String get statsUnitHour => 'sa';
+  @override
+  String get statsUnitMinute => 'dk';
+  @override
+  String get statsUnitSecond => 'sn';
+  @override
+  String get rangeToday => 'Bugün';
+  @override
+  String get range3m => '3 Ay';
+  @override
+  String get range12m => '12 Ay';
+  @override
+  String get rangeCustom => 'Özel';
+  @override
+  String get customDateRangeTitle => 'Özel tarih aralığı';
+  @override
+  String get customDateStart => 'Başlangıç tarihi';
+  @override
+  String get customDateEnd => 'Bitiş tarihi';
+  @override
+  String get customDateApply => 'Uygula';
+  @override
+  String get customDateClear => 'Temizle';
+  @override
+  String get customDateInvalid =>
+      'Bitiş tarihi başlangıç tarihinden önce olamaz.';
+
+  @override
+  String statsHeroRangeCaption(String rangeLabel) =>
+      '$rangeLabel döneminde dinlediğin toplam süre.';
+  @override
+  String get statsHeroRangeAllTime => 'Tüm zamanlarda dinlediğin toplam süre.';
+  @override
+  String get statsHeroRangeToday => 'Bugün dinlediğin toplam süre.';
+  @override
+  String get statsHeroRange7d => 'Son 7 günde dinlediğin toplam süre.';
+  @override
+  String get statsHeroRange30d => 'Son 30 günde dinlediğin toplam süre.';
+  @override
+  String get statsHeroRange3m => 'Son 3 ayda dinlediğin toplam süre.';
+  @override
+  String get statsHeroRange12m => 'Son 12 ayda dinlediğin toplam süre.';
+  @override
+  String statsSingleDayCaption(DateTime day) {
+    const suffixes = [
+      'ta',
+      'ta',
+      'ta',
+      'da',
+      'ta',
+      'da',
+      'da',
+      'ta',
+      'de',
+      'de',
+      'da',
+      'ta',
+    ];
+    return "${formatDayMonth(day)}'${suffixes[day.month - 1]} dinlediğin toplam süre.";
+  }
+
+  @override
+  String get statsYesterdaySoFar => 'Düne göre bu saate kadar';
+  @override
+  String statsPreviousDays(int days) => 'Önceki $days güne göre';
+  @override
+  String statsHeroDeltaMore(String amount, String reference) =>
+      '$reference $amount daha fazla müzik dinledin.';
+  @override
+  String statsHeroDeltaLess(String amount, String reference) =>
+      '$reference $amount daha az müzik dinledin.';
+  @override
+  String statsHeroDeltaSame(String reference) =>
+      '$reference dinleme süren yaklaşık aynı.';
+  @override
+  String statsPercent(int pct) => '%$pct';
+  @override
+  String statsDateReference(String dates) =>
+      dates.contains('–') ? '$dates aralığına göre' : '$dates gününe göre';
+  @override
+  String statsDeltaMoreCompact(int pct) => '↑ %$pct daha fazla';
+  @override
+  String statsDeltaLessCompact(int pct) => '↓ %$pct daha az';
+  @override
+  String statsDeltaNewArtists(int count) => '↑ $count yeni sanatçı';
+  @override
+  String statsDeltaFewerArtists(int count) => '↓ $count daha az sanatçı';
+
+  @override
+  String get kpiTotalPlays => 'Toplam oynatma';
+  @override
+  String get kpiDailyAverage => 'Günlük ortalama';
+  @override
+  String get kpiListeningStreak => 'Dinleme serisi';
+  @override
+  String get kpiCompletionRate => 'Tamamlama oranı';
+  @override
+  String statsDailyAvgPlays(String playsPerDay) => 'Günde $playsPerDay oynatma';
+  @override
+  String statsActiveDaysSummary(int active, int total) =>
+      '$total günün $active gününde dinlendi';
+  @override
+  String statsPeakDayLabel(String dateLabel) => 'En yoğun gün: $dateLabel';
+  @override
+  String statsLongestStreakLabel(int days) => 'En uzun: $days gün';
+  @override
+  String statsPeriodBestStreak(int days) => 'Dönem en uzunu: $days gün';
+  @override
+  String statsStreakStarted(String dateLabel) => '$dateLabel tarihinden beri';
+  @override
+  String get statsNewRecordBadge => 'Yeni rekor!';
+  @override
+  String statsSessionBreakdownTooltip(
+    int completed,
+    int skipped,
+    int interrupted,
+  ) =>
+      'Tamamlanan: $completed · Atlanan: $skipped · Yarıda bırakılan: $interrupted';
+  @override
+  String statsCompletionDetail(int skipped, int offline, int interrupted) =>
+      '$skipped atlanan · $offline çevrimdışı · $interrupted yarıda';
+
+  @override
+  String get statsInsightsTitle => 'Dinleme keşifleri';
+  @override
+  String get statsInsightsSubtitle =>
+      'Dinleme geçmişinden yerel olarak çıkarılan kişisel alışkanlıklar';
+  @override
+  String insightTrackFixation(String artist, int pct, String track) =>
+      '$artist dinlediğin zamanın %$pct\'ini $track ile geçirdin.';
+  @override
+  String insightFavoriteHour(String startHour, String endHour) =>
+      'Müziği en çok $startHour ile $endHour arasında dinliyorsun.';
+  @override
+  String insightNewDiscoveries(int artists, int tracks) =>
+      'Bu dönemde $artists yeni sanatçı ve $tracks yeni şarkı keşfettin.';
+  @override
+  String insightConsecutiveRepeats(String track, int count) =>
+      '$track şarkısını art arda $count kez dinledin.';
+  @override
+  String insightLongestDay(String dateLabel, String duration) =>
+      '$dateLabel tarihinde $duration müzik dinledin. Bu senin en yoğun günündü.';
+  @override
+  String insightTopArtistShare(int pct, String artist) =>
+      'Bu dönemde dinlediğin müziğin %$pct\'i $artist sanatçısına aitti.';
+  @override
+  String insightRediscovered(int days, String track) =>
+      '$days gün sonra $track şarkısını yeniden dinlemeye başladın.';
+  @override
+  String insightHabitMoreListening(int pct) =>
+      'Bu dönemde geçen döneme göre %$pct daha fazla müzik dinledin.';
+  @override
+  String insightHabitLessListening(int pct) =>
+      'Bu dönemde geçen döneme göre %$pct daha az müzik dinledin.';
+  @override
+  String insightHabitNightShift(int pctDelta) =>
+      'Son zamanlarda gece dinlemelerin +%$pctDelta arttı.';
+  @override
+  String insightHabitMoreVariety(int extraArtists) =>
+      'Bu dönemde $extraArtists daha fazla farklı sanatçı dinledin.';
+  @override
+  String get insightHabitOfflineSurge =>
+      'Bu dönemde çevrimdışı dinleme süren neredeyse iki katına çıktı.';
+
+  @override
+  String get statsActivityTitle => 'Günlük dinleme aktivitesi';
+  @override
+  String get statsMetricTime => 'Süre';
+  @override
+  String get statsMetricPlays => 'Oynatma';
+  @override
+  String get statsBusiestDay => 'En yoğun gün';
+  @override
+  String get statsTotalActiveDays => 'Aktif gün';
+  @override
+  String get statsDrillDownTitle => 'Dönem ayrıntıları';
+  @override
+  String get statsTopArtistLabel => 'En çok dinlenen sanatçı';
+  @override
+  String get statsTopAlbumLabel => 'En çok dinlenen albüm';
+  @override
+  String get statsSaveAsPlaylist => 'Çalma listesi oluştur';
+  @override
+  String get statsGroupRepeated => 'Tekrarları birleştir';
+  @override
+  String get statsChronologicalView => 'Kronolojik';
+  @override
+  String statsPlaylistCreatedToast(String title) =>
+      '“$title” çalma listesi oluşturuldu';
+
+  @override
+  String get statsCreateTopPlaylist => 'Çalma listesi oluştur';
+  @override
+  String statsTopN(int count) => 'İlk $count';
+  @override
+  String get statsAllTracks => 'Tümü';
+  @override
+  String statsShareOfListening(int pct) =>
+      'Toplam dinleme sürenin %$pct\'ini oluşturuyor.';
+  @override
+  String statsFirstListened(String date) => 'İlk dinleme: $date';
+  @override
+  String statsLastListened(String date) => 'Son dinleme: $date';
+  @override
+  String get statsTopSongOfArtist => 'En çok dinlediğin şarkısı';
+  @override
+  String get statsArtistStatsAction => 'Sanatçı istatistikleri';
+  @override
+  String get statsTrackStatsAction => 'Şarkı istatistikleri';
+  @override
+  String get statsCollabShareTooltip =>
+      'İş birliği şarkılarında süre ilgili sanatçılara ayrı ayrı yansıtılır; ancak toplam dinleme süren asla çift sayılmaz.';
+  @override
+  String get statsTopAlbumsTitle => 'En çok dinlenen albümler';
+  @override
+  String get statsTopAlbumsSubtitle =>
+      'Seçili dönemde en çok dinlediğin albümler';
+  @override
+  String statsAlbumDiscoveryProgress(int played, int total) =>
+      '$total şarkının $played tanesini dinledin.';
+  @override
+  String statsAlbumTracksPlayed(int played) => '$played farklı şarkı dinlendi';
+  @override
+  String get statsArtistDetailTitle => 'Sanatçı istatistikleri';
+  @override
+  String get statsTimelineOverTime => 'Zaman içindeki dinleme';
+  @override
+  String get statsMostActiveHours => 'En sık dinlendiği saatler';
+  @override
+  String get statsRankNew => 'YENİ';
+
+  @override
+  String get statsHabitsTitle => 'Dinleme alışkanlıkları';
+  @override
+  String get statsViewHourly => 'Saatlik';
+  @override
+  String get statsViewHeatmap => 'Isı Haritası';
+  @override
+  String get statsPeakHour => 'En yoğun saat';
+  @override
+  String get statsAvgPerHour => 'Saatlik ortalama';
+  @override
+  String get statsBusiestWeekday => 'Haftanın en yoğun günü';
+  @override
+  String get statsScaleLow => 'Az';
+  @override
+  String get statsScaleHigh => 'Yoğun';
+  @override
+  String get statsTodMorning => 'Sabah';
+  @override
+  String get statsTodAfternoon => 'Öğle';
+  @override
+  String get statsTodEvening => 'Akşam';
+  @override
+  String get statsTodNight => 'Gece';
+  @override
+  String get statsListenerMorning => 'Sabah dinleyicisi';
+  @override
+  String get statsListenerMorningDesc =>
+      'Müziği en çok 06.00 ile 12.00 arasında dinliyorsun.';
+  @override
+  String get statsListenerAfternoon => 'Öğle dinleyicisi';
+  @override
+  String get statsListenerAfternoonDesc =>
+      'Müziği en çok 12.00 ile 17.00 arasında dinliyorsun.';
+  @override
+  String get statsListenerEvening => 'Akşam dinleyicisi';
+  @override
+  String get statsListenerEveningDesc =>
+      'Müziği en çok 17.00 ile 22.00 arasında dinliyorsun.';
+  @override
+  String get statsListenerNight => 'Gece dinleyicisi';
+  @override
+  String get statsListenerNightDesc =>
+      'Müziği en çok 22.00 ile 06.00 arasında dinliyorsun.';
+  @override
+  String get statsListenerAllDay => 'Gün boyu dinleyici';
+  @override
+  String get statsListenerAllDayDesc =>
+      'Müzik günün her saatine dengeli şekilde yayılıyor.';
+  @override
+  String get statsListenerWeekend => 'Hafta sonu dinleyicisi';
+  @override
+  String get statsListenerWeekendDesc =>
+      'Müziğin büyük kısmını Cumartesi ve Pazar günleri dinliyorsun.';
+  @override
+  String get statsListenerBalanced => 'Dengeli dinleyici';
+  @override
+  String get statsListenerBalancedDesc =>
+      'Günün farklı saat dilimlerinde dengeli bir dinleme alışkanlığın var.';
+
+  @override
+  String get statsMemoriesTitle => 'Dinleme anıları';
+  @override
+  String get statsMemoriesSubtitle =>
+      'Geçmiş günlere dön ve uzun süredir dinlemediğin şarkıları yeniden keşfet';
+  @override
+  String get memoryOneWeekAgo => 'Bir hafta önce bugün';
+  @override
+  String get memoryOneMonthAgo => 'Bir ay önce bugün';
+  @override
+  String get memoryThreeMonthsAgo => 'Üç ay önce bugün';
+  @override
+  String get memorySixMonthsAgo => 'Altı ay önce bugün';
+  @override
+  String get memoryOneYearAgo => 'Bir yıl önce bugün';
+  @override
+  String memoryDaySummary(String duration, String artist) =>
+      'O gün $duration müzik dinledin. En çok $artist dinliyordun.';
+  @override
+  String get memoryReplayDay => 'O günü tekrar dinle';
+  @override
+  String get memoryForgottenTitle => 'Unuttuğun şarkılar';
+  @override
+  String memoryForgottenSubtitle(int plays, int days) =>
+      'Bu şarkıyı $plays kez dinledin. Son dinlemenin üzerinden $days gün geçti.';
+  @override
+  String get memoryTimeMachineTitle => 'Müzikal zaman makinesi';
+  @override
+  String get memoryTimeMachineHint =>
+      'O günkü dinleme geçmişini görmek için takvimden bir gün seç.';
+  @override
+  String get memoryNoDataForDay => 'Bu tarihte kayıtlı dinleme verisi yok.';
+
+  @override
+  String get statsYourColorsTitle => 'Müziğinin renkleri';
+  @override
+  String get statsYourColorsSubtitle =>
+      'Seçili dönemde dinlediğin müziklerin kapaklarından oluşturuldu';
+  @override
+  String statsMonthColorsTitle(String monthName) =>
+      '$monthName ayının renkleri';
+  @override
+  String get statsCopyHex => 'HEX kodunu kopyala';
+  @override
+  String statsHexCopiedToast(String hex) => '$hex kopyalandı';
+  @override
+  String get statsSetAsThemeColor => 'Tema rengi olarak ayarla';
+  @override
+  String statsThemeColorAppliedToast(String hex) =>
+      '$hex sabit tema rengi olarak uygulandı';
+  @override
+  String get statsCompareMonths => 'Ayları karşılaştır';
+  @override
+  String get statsSelectedPeriodLabel => 'Seçili dönem';
+
+  @override
+  String get sessionSearchHint => 'Şarkı, sanatçı veya albüm ara…';
+  @override
+  String get sessionFilterAll => 'Tümü';
+  @override
+  String get sessionFilterCompleted => 'Tamamlanan';
+  @override
+  String get sessionFilterSkipped => 'Atlanan';
+  @override
+  String get sessionFilterAbandoned => 'Yarıda bırakılan';
+  @override
+  String get sessionFilterReplaced => 'Değiştirilen';
+  @override
+  String get sessionFilterInterrupted => 'Kesintiye uğrayan';
+  @override
+  String get sessionFilterError => 'Hatalı';
+  @override
+  String get sessionOriginAll => 'Tüm kaynaklar';
+  @override
+  String get sessionOriginOnline => 'Çevrimiçi';
+  @override
+  String get sessionOriginOffline => 'Çevrimdışı';
+  @override
+  String get sessionOriginLocal => 'Yerel dosyalar';
+  @override
+  String get sessionDetailTitle => 'Oturum ayrıntıları';
+  @override
+  String get sessionDetailStart => 'Başlangıç';
+  @override
+  String get sessionDetailEnd => 'Bitiş';
+  @override
+  String get sessionDetailActive => 'Dinlenen süre';
+  @override
+  String get sessionDetailTrackDuration => 'Şarkı süresi';
+  @override
+  String get sessionDetailCompletion => 'Tamamlama';
+  @override
+  String get sessionDetailReason => 'Bitiş nedeni';
+  @override
+  String get sessionDetailMode => 'Oynatma modu';
+  @override
+  String get sessionDetailPlaylist => 'Başlatıldığı liste';
+
+  @override
+  List<String> get monthNames => const [
+    'Ocak',
+    'Şubat',
+    'Mart',
+    'Nisan',
+    'Mayıs',
+    'Haziran',
+    'Temmuz',
+    'Ağustos',
+    'Eylül',
+    'Ekim',
+    'Kasım',
+    'Aralık',
+  ];
+  @override
+  List<String> get weekdayNames => const [
+    'Pazartesi',
+    'Salı',
+    'Çarşamba',
+    'Perşembe',
+    'Cuma',
+    'Cumartesi',
+    'Pazar',
+  ];
+  @override
+  List<String> get weekdayShortNames => const [
+    'Pzt',
+    'Sal',
+    'Çar',
+    'Per',
+    'Cum',
+    'Cmt',
+    'Paz',
+  ];
+
+  @override
+  String formatDayMonth(DateTime d) => '${d.day} ${monthNames[d.month - 1]}';
+  @override
+  String formatFullDate(DateTime d) =>
+      '${d.day} ${monthNames[d.month - 1]} ${d.year}';
+
+  // ── Gelişmiş Kitaplık (§12–§18) ───────────────────────────────────────────
+  @override
+  String get libCatAll => 'Hepsi';
+  @override
+  String get libCatPlaylists => 'Çalma Listeleri';
+  @override
+  String get libCatAlbums => 'Albümler';
+  @override
+  String get libCatArtists => 'Sanatçılar';
+  @override
+  String get libCatSongs => 'Şarkılar';
+  @override
+  String get libCatLiked => 'Beğenilenler';
+  @override
+  String get libCatDownloads => 'İndirilenler';
+  @override
+  String get libCatLocal => 'Yerel';
+
+  @override
+  String get libSearchHint => 'Kitaplığında ara…';
+  @override
+  String get libCustomizeTitle => 'Kitaplık kategorilerini düzenle';
+  @override
+  String get libCustomizeDefaultCategory => 'Varsayılan açılış kategorisi';
+  @override
+  String get libCustomizeRememberLast => 'Son açık kategoriyi hatırla';
+  @override
+  String get libCustomizeReset => 'Varsayılana döndür';
+  @override
+  String get libCustomizeHiddenHint =>
+      'Kategorileri sırala veya kullanmadıklarını gizle.';
+
+  @override
+  String get libSectionQuickAccess => 'Hızlı erişim';
+  @override
+  String get libSectionRecentlyPlayed => 'Son dinlenenler';
+  @override
+  String get libSectionPinned => 'Sabitlenenler';
+  @override
+  String get libSectionPlaylists => 'Çalma listeleri';
+  @override
+  String get libSectionAlbums => 'Kaydedilen albümler';
+  @override
+  String get libSectionArtists => 'Takip edilen sanatçılar';
+  @override
+  String get libSectionLiked => 'Beğenilen şarkılar';
+  @override
+  String get libSectionDownloads => 'Son indirilenler';
+  @override
+  String get libSectionLocal => 'Yerel müzikler';
+
+  @override
+  String get libFilterAll => 'Tümü';
+  @override
+  String get libFilterCreated => 'Oluşturduklarım';
+  @override
+  String get libFilterSaved => 'Kaydedilenler';
+  @override
+  String get libFilterPinned => 'Sabitlenenler';
+  @override
+  String get libFilterDownloaded => 'İndirilenler';
+  @override
+  String get libFilterAlbums => 'Albümler';
+  @override
+  String get libFilterSingles => 'Single';
+  @override
+  String get libFilterEps => 'EP';
+  @override
+  String get libFilterFollowed => 'Takip Edilenler';
+  @override
+  String get libFilterLibraryArtists => 'Kitaplıktaki Sanatçılar';
+  @override
+  String get libFilterMostPlayed => 'En Çok Dinlenenler';
+
+  @override
+  String get libViewLargeCards => 'Büyük kartlar';
+  @override
+  String get libViewMediumCards => 'Orta boy kartlar';
+  @override
+  String get libViewSmallCards => 'Küçük kartlar';
+  @override
+  String get libViewList => 'Liste görünümü';
+  @override
+  String get libViewCompactList => 'Kompakt liste';
+  @override
+  String get libCardSizeLabel => 'Kart boyutu';
+
+  @override
+  String get libSortCustom => 'Özel sıralama';
+  @override
+  String get libSortRecentAdded => 'Son eklenenler';
+  @override
+  String get libSortOldestAdded => 'İlk eklenenler';
+  @override
+  String get libSortRecentPlayed => 'Son dinlenenler';
+  @override
+  String get libSortMostPlayed => 'En çok dinlenenler';
+  @override
+  String get libSortLongestListening => 'En uzun dinleme süresi';
+  @override
+  String get libSortAlphaAsc => 'Alfabetik A–Z';
+  @override
+  String get libSortAlphaDesc => 'Alfabetik Z–A';
+  @override
+  String get libSortReleaseYear => 'Yayın yılı';
+  @override
+  String get libSortTrackCount => 'Şarkı sayısı';
+  @override
+  String get libSortTotalDuration => 'Toplam süre';
+
+  @override
+  String get libColTitle => 'Başlık';
+  @override
+  String get libColArtist => 'Sanatçı';
+  @override
+  String get libColAlbum => 'Albüm';
+  @override
+  String get libColDateAdded => 'Eklenme Tarihi';
+  @override
+  String get libColDuration => 'Süre';
+  @override
+  String get libActionRemoveFromLibrary => 'Kitaplıktan kaldır';
+  @override
+  String get libActionOpenInExplorer => 'Dosya Gezgini’nde göster';
+  @override
+  String get libActionFollow => 'Takip et';
+  @override
+  String get libActionUnfollow => 'Takip ediliyor';
+  @override
+  String get libToastRemovedFromLibrary => 'Kitaplıktan kaldırıldı';
+  @override
+  String get libEmptyCategory => 'Burada henüz içerik yok.';
+
+  @override
+  String get libLocalAddFolder => 'Klasör ekle';
+  @override
+  String get libLocalRescan => 'Yeniden tara';
+  @override
+  String get libLocalScanning => 'Klasörler taranıyor…';
+  @override
+  String get libLocalFoldersTitle => 'Müzik klasörleri';
+  @override
+  String get libLocalNoFoldersTitle => 'Henüz yerel müzik klasörü eklenmedi';
+  @override
+  String get libLocalNoFoldersBody =>
+      'Bilgisayarındaki MP3, FLAC, WAV, M4A, AAC, OGG, OPUS, WMA ve WEBM dosyalarını Sona içinde dinlemek için klasör ekle veya dosya/klasör sürükleyip bırak.';
+  @override
+  String get libLocalDropHint =>
+      'Ses dosyalarını veya klasörleri doğrudan buraya sürükleyip bırakabilirsin';
+  @override
+  String get libLocalDropOverlayTitle =>
+      'Eklemek için ses dosyalarını veya klasörleri bırak';
+  @override
+  String get libLocalDropOverlaySubtitle =>
+      'MP3, FLAC, WAV, M4A, AAC, OGG, OPUS, WMA, WEBM dosyaları ve klasörler desteklenir';
+  @override
+  String get libLocalDropUnsupportedToast =>
+      'Buraya yalnızca desteklenen ses dosyaları veya klasörler bırakılabilir.';
+  @override
+  String libLocalDropAddedToast(int folders, int files) {
+    if (folders > 0 && files > 0) {
+      return '${formatInt(folders)} klasör ve ${formatInt(files)} ses dosyası eklendi.';
+    }
+    if (folders > 0) {
+      return '${formatInt(folders)} müzik klasörü eklendi.';
+    }
+    return '${formatInt(files)} ses dosyası eklendi.';
+  }
+
+  @override
+  String get libLocalEnterFolderPath => 'Klasör yolu gir';
+  @override
+  String get libLocalGroupSongs => 'Şarkılar';
+  @override
+  String get libLocalGroupArtists => 'Sanatçıya göre';
+  @override
+  String get libLocalGroupAlbums => 'Albüme göre';
+  @override
+  String get libLocalRemoveSafeNote =>
+      'Kaldırılan şarkı yalnızca Sona kitaplığından gizlenir; bilgisayarındaki dosya silinmez.';
+
+  @override
+  String get decimalSeparator => ',';
+  @override
+  String get thousandsSeparator => '.';
+  @override
+  String showMoreAction(int remaining) =>
+      'Daha fazla göster (${formatInt(remaining)})';
+  @override
+  String get statsTrackStatsTitle => 'Şarkı istatistikleri';
+  @override
+  String statsLongestConsecutiveRun(int count) =>
+      'En uzun tekrar: art arda ${formatInt(count)} kez';
+  @override
+  String get statsInsightDetailsTitle => 'Dinleme keşfi';
+  @override
+  String get statsPreviousPeriodLabel => 'Önceki dönem';
+  @override
+  String get statsRankReturning => 'GERİ DÖNDÜ';
+  @override
+  String formatQuarterShort(int quarter, int year) => 'Ç$quarter $year';
+  @override
+  String formatHalfYearShort(int half, int year) => 'Y$half $year';
+  @override
+  String get statsSelectCalendarDayHint =>
+      'O gün neler dinlediğini görmek için takvimden bir gün seç.';
+  @override
+  String get statsInspectFullDay => 'Günü ayrıntılı gör';
+  @override
+  String get statsLoadErrorTitle => 'İstatistikler yüklenemedi';
+  @override
+  String get statsLoadErrorAccountBody =>
+      'Bu hesabın dinleme verileri alınamadı. Lütfen tekrar deneyin.';
+  @override
+  String get statsLoadErrorPeriodBody =>
+      'Bu zaman aralığının dinleme verileri alınamadı. Lütfen tekrar deneyin.';
+  @override
+  String get sessionsEmptySearch => 'Aramanla eşleşen oturum bulunamadı.';
+  @override
+  String get sessionsEmptyFilters =>
+      'Seçili filtrelerle eşleşen oturum bulunamadı.';
+  @override
+  String get sessionsEmptySearchAndFilters =>
+      'Aramanla ve seçili filtrelerle eşleşen oturum bulunamadı.';
+  @override
+  String get sessionsClearSearch => 'Aramayı temizle';
+  @override
+  String get sessionsClearFilters => 'Filtreleri temizle';
+  @override
+  String get sessionsClearAllFilters => 'Tüm filtreleri temizle';
+  @override
+  String get sessionsLoadError =>
+      'Oturum kayıtları yüklenemedi. Lütfen tekrar deneyin.';
+  @override
+  String get statsSearchTracksHint => 'Şarkı, sanatçı veya albüm ara...';
+  @override
+  String get statsSearchArtistsHint => 'Sanatçı ara...';
+  @override
+  String get statsSearchAlbumsHint => 'Albüm veya sanatçı ara...';
+  @override
+  String get statsNoSearchMatches => 'Eşleşen sonuç bulunamadı.';
 }

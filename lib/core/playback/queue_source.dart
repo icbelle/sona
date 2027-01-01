@@ -11,6 +11,8 @@ import 'dart:io';
 import 'package:ytmusic_client/core/innertube/models/models.dart';
 import 'package:ytmusic_client/core/innertube/player_adapter.dart';
 import 'package:ytmusic_client/core/downloads/download_models.dart';
+import 'package:ytmusic_client/core/local_music/local_music_dao.dart';
+import 'package:ytmusic_client/core/local_music/local_music_models.dart';
 import 'package:ytmusic_client/core/storage/download_dao.dart';
 import 'package:ytmusic_client/core/storage/track_dao.dart';
 
@@ -33,6 +35,7 @@ final class QueueSource {
   final Duration expirySafetyMargin;
   DownloadDao? _downloadDao;
   TrackDao? _trackDao;
+  LocalMusicDao? _localMusicDao;
   final Future<bool> Function(String path) _fileExists;
 
   final Map<String, StreamInfo> _cache = <String, StreamInfo>{};
@@ -46,10 +49,18 @@ final class QueueSource {
   void attachLocalStores({
     required DownloadDao downloadDao,
     required TrackDao trackDao,
+    LocalMusicDao? localMusicDao,
   }) {
     clear();
     _downloadDao = downloadDao;
     _trackDao = trackDao;
+    if (localMusicDao != null) {
+      _localMusicDao = localMusicDao;
+    }
+  }
+
+  void attachLocalMusicDao(LocalMusicDao? localMusicDao) {
+    _localMusicDao = localMusicDao;
   }
 
   static Future<bool> _defaultNonEmptyFileExists(String path) async {
@@ -99,6 +110,17 @@ final class QueueSource {
     late final Future<StreamInfo> future;
     future = () async {
       try {
+        if (isLocalTrackVideoId(track.videoId)) {
+          final localFile = await _tryResolveLocalMusicFile(track);
+          if (localFile != null) {
+            return localFile;
+          }
+          throw FileSystemException(
+            'Local audio file is missing on disk.',
+            track.subtitle ?? track.videoId,
+          );
+        }
+
         final local = await _tryResolveOfflineDownload(track.videoId);
         if (local != null) {
           if (gen == _storeGeneration && scope == _downloadDao) {
@@ -201,6 +223,55 @@ final class QueueSource {
     } catch (_) {
       return null;
     }
+  }
+
+  Future<StreamInfo?> _tryResolveLocalMusicFile(Track track) async {
+    String? filePath;
+    final dao = _localMusicDao;
+    if (dao != null) {
+      final entry = await dao.findByVideoId(track.videoId);
+      filePath = entry?.filePath;
+    }
+    filePath ??= track.subtitle;
+    if (filePath == null ||
+        filePath.trim().isEmpty ||
+        !await _fileExists(filePath)) {
+      return null;
+    }
+    final localUri = Uri.file(filePath).toString();
+    final lower = filePath.toLowerCase();
+    final mime = lower.endsWith('.flac')
+        ? 'audio/flac'
+        : lower.endsWith('.wav')
+        ? 'audio/wav'
+        : lower.endsWith('.m4a') || lower.endsWith('.aac')
+        ? 'audio/mp4'
+        : lower.endsWith('.ogg') || lower.endsWith('.opus')
+        ? 'audio/ogg'
+        : 'audio/mpeg';
+    final format = AudioFormat(
+      itag: 0,
+      mime: mime,
+      codec: mime.split('/').last,
+      bitrate: 0,
+      sampleRate: 48000,
+      channels: 2,
+      url: localUri,
+    );
+    return StreamInfo(
+      videoId: track.videoId,
+      audioFormats: List<AudioFormat>.unmodifiable([format]),
+      loudness: const LoudnessInfo(),
+      origin: StreamOrigin.download,
+      resolvedAt: _now().toUtc(),
+      expiresAt: null,
+      playbackTracking: null,
+      resolvedByClient: 'LOCAL_FILE',
+      httpHeaders: const {},
+      resolutionLogs: List<String>.unmodifiable([
+        '[local] resolved local file ($filePath)',
+      ]),
+    );
   }
 
   Future<StreamInfo?> _tryResolveOfflineDownload(String videoId) async {

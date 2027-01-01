@@ -77,6 +77,59 @@ final class HomeAdapter {
     );
   }
 
+  // History can continue with entire date shelves or individual tracks.
+  static HomeFeed parseHistoryResponse(Map<String, dynamic> json) {
+    final cont = asJsonMap(json['continuationContents']);
+    final section =
+        _findSectionList(json) ??
+        asJsonMap(cont?['musicShelfContinuation']) ??
+        asJsonMap(cont?['musicPlaylistShelfContinuation']);
+    var contents = asJsonList(section?['contents']);
+    if (section == null) {
+      for (final action in [
+        ...asJsonList(json['onResponseReceivedActions']),
+        ...asJsonList(json['onResponseReceivedCommands']),
+      ]) {
+        final append = asJsonMap(
+          asJsonMap(action)?['appendContinuationItemsAction'],
+        );
+        if (append == null) continue;
+        contents = asJsonList(append['continuationItems']);
+        if (contents.isNotEmpty) break;
+      }
+    }
+    final rows = <FeedRow>[];
+    String? shelfToken;
+    for (final item in contents) {
+      final wrapper = asJsonMap(item);
+      if (wrapper == null) continue;
+      final shelf =
+          asJsonMap(wrapper['musicShelfRenderer']) ??
+          asJsonMap(wrapper['musicPlaylistShelfRenderer']);
+      if (shelf != null) {
+        shelfToken =
+            extractContinuationToken(shelf['continuations']) ??
+            extractContinuationItemToken(shelf['contents']);
+      }
+      final row = shelf == null
+          ? _parseShelf(wrapper)
+          : _parseShelf({'musicShelfRenderer': shelf});
+      final tracks = (row?.items ?? parseShelfItems([item]))
+          .whereType<FeedTrack>()
+          .toList(growable: false);
+      if (tracks.isNotEmpty) {
+        rows.add(FeedRow(title: row?.title ?? '', items: tracks));
+      }
+    }
+    return HomeFeed(
+      rows: List.unmodifiable(rows),
+      continuation:
+          extractContinuationToken(section?['continuations']) ??
+          extractContinuationItemToken(contents) ??
+          shelfToken,
+    );
+  }
+
   static List<HomeMoodChip> _parseMoodChips(
     Map<String, dynamic> root,
     Map<String, dynamic> sectionList,

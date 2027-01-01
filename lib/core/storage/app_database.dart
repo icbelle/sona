@@ -167,6 +167,62 @@ final class AppDatabase {
       'CREATE INDEX IF NOT EXISTS idx_pending_scrobbles_profile '
       'ON pending_scrobbles(profile_id, started_at_sec, created_at_ms)',
     );
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS play_event_context (
+        event_id       TEXT PRIMARY KEY REFERENCES play_events(id) ON DELETE CASCADE,
+        playlist_id    TEXT,
+        playlist_title TEXT,
+        album_id       TEXT,
+        album_name     TEXT
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS local_music_tracks (
+        video_id             TEXT PRIMARY KEY,
+        file_path            TEXT NOT NULL UNIQUE,
+        folder_path          TEXT NOT NULL,
+        title                TEXT NOT NULL,
+        artist               TEXT,
+        album                TEXT,
+        album_artist         TEXT,
+        year                 INTEGER,
+        disc_number          INTEGER,
+        track_number         INTEGER,
+        is_compilation       INTEGER NOT NULL DEFAULT 0,
+        musicbrainz_album_id TEXT,
+        duration_ms          INTEGER NOT NULL DEFAULT 0,
+        file_size_bytes      INTEGER NOT NULL DEFAULT 0,
+        modified_ms          INTEGER NOT NULL DEFAULT 0,
+        cover_path           TEXT,
+        added_at_ms          INTEGER NOT NULL,
+        hidden               INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+    // Additive, non-destructive columns for pre-existing local_music_tracks tables.
+    final localCols = await db.rawQuery(
+      'PRAGMA table_info(local_music_tracks)',
+    );
+    final localColNames = {
+      for (final row in localCols) row['name']?.toString() ?? '',
+    };
+    for (final col in const [
+      ('album_artist', 'TEXT'),
+      ('year', 'INTEGER'),
+      ('disc_number', 'INTEGER'),
+      ('track_number', 'INTEGER'),
+      ('is_compilation', 'INTEGER NOT NULL DEFAULT 0'),
+      ('musicbrainz_album_id', 'TEXT'),
+    ]) {
+      if (!localColNames.contains(col.$1)) {
+        await db.execute(
+          'ALTER TABLE local_music_tracks ADD COLUMN ${col.$1} ${col.$2}',
+        );
+      }
+    }
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_local_music_folder '
+      'ON local_music_tracks(folder_path, hidden)',
+    );
     final effectiveDeviceId = await _ensureDeviceId(
       db,
       preferredDeviceId: deviceId,

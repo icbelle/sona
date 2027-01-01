@@ -40,6 +40,10 @@ abstract class SoundCanvas extends StatefulWidget {
     this.hasTrack = true,
     this.reducedMotion = false,
     this.isTransitioning = false,
+    this.pausedByVisibility = false,
+    this.calmMode = false,
+    this.useSceneMemory = true,
+    this.colorLerpDuration = const Duration(seconds: 2),
   });
 
   final TrackPalette palette;
@@ -47,6 +51,10 @@ abstract class SoundCanvas extends StatefulWidget {
   final bool enabled;
   final Widget fallback;
   final bool isPlaying, hasTrack, reducedMotion, isTransitioning;
+  final bool pausedByVisibility;
+  final bool calmMode;
+  final bool useSceneMemory;
+  final Duration colorLerpDuration;
 
   /// Calm, heavily damped audio envelope constants for fullscreen Now Playing
   /// so rhythm subtly lifts speed (~1.00x .. 1.20x) with zero beat trembling.
@@ -186,6 +194,7 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
       widget.enabled &&
       debugIsAppVisible &&
       _enabled &&
+      !widget.pausedByVisibility &&
       !widget.reducedMotion &&
       !widget.isTransitioning;
 
@@ -194,9 +203,10 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
       (!_player || widget.isPlaying) &&
       debugIsAppVisible &&
       _enabled &&
+      !widget.pausedByVisibility &&
       !widget.reducedMotion &&
       !widget.isTransitioning;
-  Duration get debugColorLerpDuration => const Duration(seconds: 2);
+  Duration get debugColorLerpDuration => widget.colorLerpDuration;
   Color get debugCurrentHorizonColor => inks[0];
   Color get debugFromHorizonColor => start[0];
   Color get debugCurrentVibrantColor => inks[1];
@@ -224,7 +234,7 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     if (!_player) focus = widget.scene.pointer;
     end = readPalette();
-    start = widget.scene.memory ?? end;
+    start = widget.useSceneMemory ? (widget.scene.memory ?? end) : end;
     inks = List.of(start);
     _progress = listEquals(start, end) ? 1.0 : 0.0;
     if (widget.enabled &&
@@ -356,7 +366,11 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
 
   void _blend(double elapsed) {
     if (_progress >= 1) return;
-    _progress = (_progress + elapsed / 2).clamp(0, 1);
+    final lerpSec = math.max(
+      0.05,
+      widget.colorLerpDuration.inMicroseconds / Duration.microsecondsPerSecond,
+    );
+    _progress = (_progress + elapsed / lerpSec).clamp(0, 1);
     final curve = _player ? Curves.easeInOut : Curves.easeInOutCubic;
     final v = curve.transform(_progress);
     for (var i = 0; i < 3; i++) {
@@ -389,7 +403,7 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
     _pulse = 0;
     _presence += ((_inside ? 1.0 : 0.0) - _presence) * (6 * dt);
     _age += dt;
-    widget.scene.seconds += dt;
+    widget.scene.seconds += widget.calmMode ? dt * 0.42 : dt;
     _blend(seconds);
     frame.value++;
   }
@@ -437,7 +451,9 @@ class _CanvasState extends State<SoundCanvas> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    widget.scene.memory = List.of(inks);
+    if (widget.useSceneMemory) {
+      widget.scene.memory = List.of(inks);
+    }
     _session++;
     if (_meter) unawaited(_control('stopAudioMeter'));
     _clock.setInterval(null);

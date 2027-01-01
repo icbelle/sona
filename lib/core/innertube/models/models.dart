@@ -38,22 +38,84 @@ final class ArtistRef {
   String toString() => 'ArtistRef(id: $id, name: $name)';
 }
 
+/// Provenance / trust source for an [AlbumRef].
+enum AlbumMetadataSource {
+  verifiedYoutubeId('yt_id'),
+  verifiedAlbumPage('yt_album_page'),
+  localAudioTag('local_tag'),
+  structuredTrackMeta('structured_track'),
+  playlistContext('playlist_ctx'),
+  legacyUnknown('legacy');
+
+  const AlbumMetadataSource(this.storageKey);
+
+  final String storageKey;
+
+  bool get isTrusted => switch (this) {
+    AlbumMetadataSource.verifiedYoutubeId ||
+    AlbumMetadataSource.verifiedAlbumPage ||
+    AlbumMetadataSource.localAudioTag ||
+    AlbumMetadataSource.structuredTrackMeta => true,
+    AlbumMetadataSource.playlistContext ||
+    AlbumMetadataSource.legacyUnknown => false,
+  };
+
+  static AlbumMetadataSource fromStorageKey(String? raw) {
+    return switch (raw?.trim()) {
+      'yt_id' => AlbumMetadataSource.verifiedYoutubeId,
+      'yt_album_page' => AlbumMetadataSource.verifiedAlbumPage,
+      'local_tag' => AlbumMetadataSource.localAudioTag,
+      'structured_track' => AlbumMetadataSource.structuredTrackMeta,
+      'playlist_ctx' => AlbumMetadataSource.playlistContext,
+      _ => AlbumMetadataSource.legacyUnknown,
+    };
+  }
+}
+
 final class AlbumRef {
-  const AlbumRef({this.id, required this.name, this.year});
+  const AlbumRef({
+    this.id,
+    required this.name,
+    this.year,
+    this.albumArtist,
+    this.isCompilation = false,
+    this.musicBrainzAlbumId,
+    this.source = AlbumMetadataSource.legacyUnknown,
+  });
 
   final String? id;
   final String name;
   final int? year;
+  final String? albumArtist;
+  final bool isCompilation;
+  final String? musicBrainzAlbumId;
+  final AlbumMetadataSource source;
+
+  bool get hasTrustedSource =>
+      source.isTrusted ||
+      (musicBrainzAlbumId != null && musicBrainzAlbumId!.trim().isNotEmpty);
 
   @override
   bool operator ==(Object other) =>
       other is AlbumRef &&
       other.id == id &&
       other.name == name &&
-      other.year == year;
+      other.year == year &&
+      other.albumArtist == albumArtist &&
+      other.isCompilation == isCompilation &&
+      other.musicBrainzAlbumId == musicBrainzAlbumId &&
+      other.source == source;
 
   @override
-  int get hashCode => Object.hash(id, name, year);
+  int get hashCode => Object.hash(
+    id,
+    name,
+    year,
+    albumArtist,
+    isCompilation,
+    musicBrainzAlbumId,
+    source,
+  );
 
   @override
   String toString() => 'AlbumRef(id: $id, name: $name, year: $year)';
@@ -1177,4 +1239,128 @@ final class AccountProfile {
   @override
   String toString() =>
       'AccountProfile(displayName: $displayName, handle: $accountHandle, hasAvatar: ${avatarUrl != null})';
+}
+
+/// Album entry stored in the signed-in user's YouTube Music Library (`FEmusic_liked_albums`).
+enum LibraryAlbumType { album, single, ep, unknown }
+
+final class LibraryAlbum {
+  const LibraryAlbum({
+    required this.browseId,
+    required this.title,
+    this.artistName = '',
+    this.artistBrowseId,
+    this.year,
+    this.albumType = LibraryAlbumType.album,
+    this.trackCount,
+    this.subtitle = '',
+    this.thumbnails = const [],
+    this.removeFeedbackToken,
+    this.addedOrder = 0,
+  });
+
+  final String browseId;
+  final String title;
+  final String artistName;
+  final String? artistBrowseId;
+  final int? year;
+  final LibraryAlbumType albumType;
+  final int? trackCount;
+  final String subtitle;
+  final List<Thumbnail> thumbnails;
+  final String? removeFeedbackToken;
+  final int addedOrder;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LibraryAlbum &&
+      other.browseId == browseId &&
+      other.title == title &&
+      other.artistName == artistName &&
+      other.year == year &&
+      other.albumType == albumType &&
+      other.trackCount == trackCount;
+
+  @override
+  int get hashCode =>
+      Object.hash(browseId, title, artistName, year, albumType, trackCount);
+}
+
+/// Artist entry in the signed-in user's Library (followed or library track artists).
+final class LibraryArtist {
+  const LibraryArtist({
+    required this.browseId,
+    required this.name,
+    this.subtitle = '',
+    this.thumbnails = const [],
+    this.isFollowed = false,
+    this.libraryTrackCount,
+    this.addedOrder = 0,
+  });
+
+  final String browseId;
+  final String name;
+  final String subtitle;
+  final List<Thumbnail> thumbnails;
+  final bool isFollowed;
+  final int? libraryTrackCount;
+  final int addedOrder;
+
+  LibraryArtist copyWith({
+    bool? isFollowed,
+    int? libraryTrackCount,
+    List<Thumbnail>? thumbnails,
+  }) => LibraryArtist(
+    browseId: browseId,
+    name: name,
+    subtitle: subtitle,
+    thumbnails: thumbnails ?? this.thumbnails,
+    isFollowed: isFollowed ?? this.isFollowed,
+    libraryTrackCount: libraryTrackCount ?? this.libraryTrackCount,
+    addedOrder: addedOrder,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is LibraryArtist &&
+      other.browseId == browseId &&
+      other.name == name &&
+      other.isFollowed == isFollowed &&
+      other.libraryTrackCount == libraryTrackCount;
+
+  @override
+  int get hashCode =>
+      Object.hash(browseId, name, isFollowed, libraryTrackCount);
+}
+
+/// Song entry in the user's Library Songs collection (`FEmusic_liked_videos`).
+final class LibrarySong {
+  const LibrarySong({
+    required this.track,
+    this.addedOrder = 0,
+    this.addedDateLabel,
+    this.removeFeedbackToken,
+  });
+
+  final Track track;
+  final int addedOrder;
+  final String? addedDateLabel;
+  final String? removeFeedbackToken;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LibrarySong &&
+      other.track.videoId == track.videoId &&
+      other.addedOrder == addedOrder;
+
+  @override
+  int get hashCode => Object.hash(track.videoId, addedOrder);
+}
+
+/// Paginated response for a Library section (albums, artists, or songs).
+final class LibrarySectionPage<T> {
+  const LibrarySectionPage({required this.items, this.continuation});
+
+  final List<T> items;
+  final String? continuation;
 }

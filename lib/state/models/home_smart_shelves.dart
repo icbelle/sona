@@ -58,9 +58,62 @@ abstract final class HomeSmartShelvesBuilder {
       'p:${browseId.isNotEmpty ? browseId : _norm(title)}',
   };
 
+  static bool _isValidCollectionAlbumId(String? rawId) {
+    final trimmed = rawId?.trim() ?? '';
+    if (trimmed.length < 3) return false;
+    final lower = trimmed.toLowerCase();
+    if (lower == 'null' ||
+        lower == 'undefined' ||
+        lower == 'unknown' ||
+        lower == 'none' ||
+        lower == 'n/a' ||
+        lower == 'local' ||
+        lower.startsWith('local_') ||
+        trimmed.startsWith('VL') ||
+        trimmed.startsWith('PL') ||
+        trimmed.startsWith('RD') ||
+        trimmed.startsWith('FE') ||
+        trimmed == 'LM' ||
+        trimmed.startsWith('UU') ||
+        trimmed.startsWith('LL') ||
+        trimmed.startsWith('WL') ||
+        trimmed.startsWith('UC') ||
+        trimmed.startsWith('MPLA') ||
+        trimmed.startsWith('MPAD')) {
+      return false;
+    }
+    return true;
+  }
+
+  /// True for genuine listens (completed plays or >= 30s active listening,
+  /// never playback errors or accidental 2-second skips).
+  static bool _isMeaningfulSession(ListeningSessionRecord s) {
+    if (s.outcome == PlayEventOutcome.error) return false;
+    return s.outcome == PlayEventOutcome.completed || s.activeMs >= 30000;
+  }
+
+  static List<ListeningSessionRecord> _meaningfulSessionsOrFallback(
+    List<ListeningSessionRecord> sessions,
+  ) {
+    final meaningful = sessions
+        .where(_isMeaningfulSession)
+        .toList(growable: false);
+    if (meaningful.isNotEmpty) return meaningful;
+    return sessions
+        .where(
+          (s) => s.outcome != PlayEventOutcome.error && s.activeMs >= 10000,
+        )
+        .toList(growable: false);
+  }
+
   /// Computes all 7 smart local shelves synchronously from in-memory local state.
+  ///
+  /// When [initialPageRowCount] is > 0, Page-1-anchored shelves (`highlights`
+  /// and `recent_collections`) never churn as background continuation pages
+  /// arrive later.
   static Map<String, SmartHomeShelfData> build({
     required HomeFeed? feed,
+    int initialPageRowCount = 0,
     HomeFeed? exploreFeed,
     required List<ListeningSessionRecord> homeSessions,
     required AnalyticsSummary analyticsSummary,
@@ -75,6 +128,16 @@ abstract final class HomeSmartShelvesBuilder {
     DateTime? now,
   }) {
     final currentNow = now ?? DateTime.now();
+    final page1Feed =
+        (feed != null &&
+            initialPageRowCount > 0 &&
+            initialPageRowCount < feed.rows.length)
+        ? HomeFeed(
+            rows: feed.rows.take(initialPageRowCount).toList(growable: false),
+            continuation: feed.continuation,
+            moodChips: feed.moodChips,
+          )
+        : feed;
 
     // Build lookup indexes from all known local/cached tracks so sessions and
     // top tracks can resolve rich album metadata and thumbnails cleanly.
@@ -131,7 +194,7 @@ abstract final class HomeSmartShelvesBuilder {
       }
     }
 
-    indexFeed(feed);
+    indexFeed(page1Feed);
     indexFeed(listeningHistory);
     indexFeed(exploreFeed);
     for (final track in likedTracks) {
@@ -149,8 +212,8 @@ abstract final class HomeSmartShelvesBuilder {
       pinnedTracks: pinnedTracks,
     );
 
-    // 1. Öne çıkanlar (`local:highlights`): round-robin picks from YT shelves below.
-    final highlightsItems = _buildHighlights(feed);
+    // 1. Öne çıkanlar (`local:highlights`): round-robin picks from Page-1 YT shelves.
+    final highlightsItems = _buildHighlights(page1Feed);
 
     // 2. Yeniden dinleyin (`local:recent_collections`): recently listened albums & playlists.
     final recentCollections = _buildRecentCollections(
@@ -388,48 +451,116 @@ abstract final class HomeSmartShelvesBuilder {
     final result = <FeedItem>[];
     final seenAlbums = <String>{};
 
-    void maybeAddAlbumFromTrack(Track track) {
+    void maybeAddAlbum({
+      required String albumId,
+      required String albumName,
+      required List<Thumbnail> thumbnails,
+      String? artistName,
+      String? artistBrowseId,
+      int? year,
+    }) {
       if (result.length >= _maxItemsPerShelf) return;
-      final album = track.album;
-      if (album == null) return;
-      final albumId = album.id?.trim() ?? '';
-      final albumName = album.name.trim();
-      if (albumId.isEmpty || albumName.isEmpty) return;
-      if (!seenAlbums.add(albumId)) return;
+      final cleanId = albumId.trim();
+      final cleanName = albumName.trim();
+      if (!_isValidCollectionAlbumId(cleanId) || cleanName.isEmpty) return;
+      if (!seenAlbums.add(cleanId)) return;
       result.add(
         FeedAlbum(
-          browseId: albumId,
-          album: album,
-          thumbnails: track.thumbnails,
-          artistName: track.artistLabel.isNotEmpty ? track.artistLabel : null,
-          artistBrowseId: track.artists.firstOrNull?.id,
+          browseId: cleanId,
+          album: AlbumRef(id: cleanId, name: cleanName, year: year),
+          thumbnails: thumbnails,
+          artistName: (artistName != null && artistName.trim().isNotEmpty)
+              ? artistName.trim()
+              : null,
+          artistBrowseId: artistBrowseId,
         ),
       );
     }
 
-    // 1. Recent listening sessions enriched with known album refs.
-    final sortedSessions = List<ListeningSessionRecord>.of(homeSessions)
+    void maybeAddAlbumFromTrack(Track track) {
+      final album = track.album;
+      if (album == null) return;
+      maybeAddAlbum(
+        albumId: album.id ?? '',
+        albumName: album.name,
+        thumbnails: track.thumbnails,
+        artistName: track.artistLabel,
+        artistBrowseId: track.artists.firstOrNull?.id,
+        year: album.year,
+      );
+    }
+
+    // 1. Primary source: meaningful local Sona listening sessions (completed
+    //    or >= 30s active, never errors or 2-second skips). Reads verified
+    //    `session.albumId` / `session.albumName` / `session.thumbnailUrl`
+    //    DIRECTLY from SQLite so the shelf is complete on Frame 0 and NEVER
+    //    rewrites itself across staggered startup hydration waves!
+    final meaningful = _meaningfulSessionsOrFallback(homeSessions);
+    final sortedSessions = List<ListeningSessionRecord>.of(meaningful)
       ..sort((a, b) => b.startedAtMs.compareTo(a.startedAtMs));
     for (final session in sortedSessions) {
+      if (result.length >= _maxItemsPerShelf) break;
+      final directAlbumId = session.albumId?.trim() ?? '';
+      final directAlbumName = session.albumName?.trim() ?? '';
       final known = knownTracksByVideoId[session.videoId];
-      if (known != null) {
+      if (_isValidCollectionAlbumId(directAlbumId) &&
+          directAlbumName.isNotEmpty) {
+        final thumbUrl = session.thumbnailUrl?.trim() ?? '';
+        final thumbs = thumbUrl.isNotEmpty
+            ? [Thumbnail(url: thumbUrl, width: 226, height: 226)]
+            : (known != null && known.thumbnails.isNotEmpty
+                  ? known.thumbnails
+                  : const <Thumbnail>[]);
+        maybeAddAlbum(
+          albumId: directAlbumId,
+          albumName: directAlbumName,
+          thumbnails: thumbs,
+          artistName: session.artistLabel ?? known?.artistLabel,
+          artistBrowseId: known?.artists.firstOrNull?.id,
+          year: known?.album?.year,
+        );
+      } else if (known != null) {
         maybeAddAlbumFromTrack(known);
       }
     }
 
-    // 2. Remote YouTube Music listening history albums.
-    if (listeningHistory != null) {
+    final localAlbumCount = result.length;
+
+    // 2. Fallback ONLY when local Sona listening history hasn't accumulated
+    //    enough albums yet (e.g. brand-new install): supplement from remote
+    //    YouTube Music listening history, prioritizing albums that appear 2+
+    //    times so random one-off clicks or ambient sleep noise don't crowd the
+    //    front of the shelf, and NEVER mutating an already-populated shelf!
+    if (localAlbumCount < 4 && listeningHistory != null) {
+      final historyAlbumCounts = <String, int>{};
+      final historyTracks = <Track>[];
       for (final row in listeningHistory.rows) {
         for (final item in row.items) {
-          if (item is FeedTrack) {
-            maybeAddAlbumFromTrack(item.track);
-          }
+          if (item is! FeedTrack) continue;
+          final t = item.track;
+          final aid = t.album?.id?.trim() ?? '';
+          if (!_isValidCollectionAlbumId(aid)) continue;
+          historyAlbumCounts[aid] = (historyAlbumCounts[aid] ?? 0) + 1;
+          historyTracks.add(t);
         }
+      }
+      // First pass: albums played 2+ times in remote history.
+      for (final track in historyTracks) {
+        if (result.length >= _maxItemsPerShelf) break;
+        final aid = track.album?.id?.trim() ?? '';
+        if ((historyAlbumCounts[aid] ?? 0) >= 2) {
+          maybeAddAlbumFromTrack(track);
+        }
+      }
+      // Second pass: remaining remote history albums only until we have 6 total.
+      for (final track in historyTracks) {
+        if (result.length >= 6) break;
+        maybeAddAlbumFromTrack(track);
       }
     }
 
-    // 3. Recently engaged playlists once listening activity exists.
-    if (homeSessions.isNotEmpty || result.isNotEmpty) {
+    // 3. Append user-owned or pinned playlists when listening activity exists.
+    if (meaningful.isNotEmpty || result.isNotEmpty) {
       final seenPlaylists = <String>{};
       for (final pl in allPlaylists) {
         if (result.length >= _maxItemsPerShelf) break;
@@ -559,10 +690,39 @@ abstract final class HomeSmartShelvesBuilder {
       );
     }
 
-    // 1. Local active listening sessions (highest signal).
-    for (final session in homeSessions) {
+    // 1. Local active meaningful listening sessions (direct verified albumId
+    //    first, falling back to knownTracksByVideoId).
+    for (final session in _meaningfulSessionsOrFallback(homeSessions)) {
+      final directAlbumId = session.albumId?.trim() ?? '';
+      final directAlbumName = session.albumName?.trim() ?? '';
       final known = knownTracksByVideoId[session.videoId];
-      if (known != null) {
+      if (_isValidCollectionAlbumId(directAlbumId) &&
+          directAlbumName.isNotEmpty) {
+        final thumbUrl = session.thumbnailUrl?.trim() ?? '';
+        final thumbs = thumbUrl.isNotEmpty
+            ? [Thumbnail(url: thumbUrl, width: 226, height: 226)]
+            : (known != null && known.thumbnails.isNotEmpty
+                  ? known.thumbnails
+                  : const <Thumbnail>[]);
+        final prev = counts[directAlbumId];
+        counts[directAlbumId] = (
+          album:
+              prev?.album ??
+              FeedAlbum(
+                browseId: directAlbumId,
+                album: AlbumRef(id: directAlbumId, name: directAlbumName),
+                thumbnails: thumbs,
+                artistName:
+                    (session.artistLabel != null &&
+                        session.artistLabel!.trim().isNotEmpty)
+                    ? session.artistLabel!.trim()
+                    : known?.artistLabel,
+                artistBrowseId: known?.artists.firstOrNull?.id,
+              ),
+          score: (prev?.score ?? 0) + 2,
+          ms: (prev?.ms ?? 0) + session.activeMs,
+        );
+      } else if (known != null) {
         countTrack(known, weight: 2, activeMs: session.activeMs);
       }
     }

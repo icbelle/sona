@@ -1721,4 +1721,657 @@ final class _RuStrings extends AppStrings {
   String get sleepTimerCancel => 'Отменить таймер';
   @override
   String get sleepTimerRemainingLabel => 'Осталось';
+
+  // ── Расширенная статистика (§1–§11) ───────────────────────────────────────
+  @override
+  String get statsUnitHour => 'ч';
+  @override
+  String get statsUnitMinute => 'мин';
+  @override
+  String get statsUnitSecond => 'с';
+  @override
+  String get rangeToday => 'Сегодня';
+  @override
+  String get range3m => '3 мес.';
+  @override
+  String get range12m => '12 мес.';
+  @override
+  String get rangeCustom => 'Период';
+  @override
+  String get customDateRangeTitle => 'Свой период';
+  @override
+  String get customDateStart => 'Дата начала';
+  @override
+  String get customDateEnd => 'Дата конца';
+  @override
+  String get customDateApply => 'Применить';
+  @override
+  String get customDateClear => 'Сбросить';
+  @override
+  String get customDateInvalid =>
+      'Конечная дата не может быть раньше начальной.';
+
+  @override
+  String statsHeroRangeCaption(String rangeLabel) =>
+      'Общее время прослушивания за $rangeLabel.';
+  @override
+  String get statsHeroRangeAllTime => 'Общее время прослушивания за всё время.';
+  @override
+  String get statsHeroRangeToday => 'Общее время прослушивания за сегодня.';
+  @override
+  String get statsHeroRange7d => 'Общее время за последние 7 дней.';
+  @override
+  String get statsHeroRange30d => 'Общее время за последние 30 дней.';
+  @override
+  String get statsHeroRange3m => 'Общее время за последние 3 месяца.';
+  @override
+  String get statsHeroRange12m => 'Общее время за последние 12 месяцев.';
+  @override
+  String statsSingleDayCaption(DateTime day) =>
+      'Время прослушивания за ${formatDayMonth(day)}.';
+  @override
+  String get statsYesterdaySoFar => 'вчера к этому времени';
+  @override
+  String statsPreviousDays(int days) => 'за предыдущие $days дней';
+  @override
+  String statsHeroDeltaMore(String amount, String reference) =>
+      'Вы слушали музыку на $amount больше, чем $reference.';
+  @override
+  String statsHeroDeltaLess(String amount, String reference) =>
+      'Вы слушали музыку на $amount меньше, чем $reference.';
+  @override
+  String statsHeroDeltaSame(String reference) =>
+      'Время прослушивания примерно такое же, как $reference.';
+  @override
+  String statsPercent(int pct) => '$pct%';
+  @override
+  String statsDateReference(String dates) => 'за $dates';
+  @override
+  String statsDeltaMoreCompact(int pct) => '↑ на $pct% больше';
+  @override
+  String statsDeltaLessCompact(int pct) => '↓ на $pct% меньше';
+  @override
+  String statsDeltaNewArtists(int count) => '↑ +$count исполн.';
+  @override
+  String statsDeltaFewerArtists(int count) => '↓ -$count исполн.';
+
+  @override
+  String get kpiTotalPlays => 'Прослушивания';
+  @override
+  String get kpiDailyAverage => 'Среднее в день';
+  @override
+  String get kpiListeningStreak => 'Серия дней';
+  @override
+  String get kpiCompletionRate => 'Дослушивание';
+  @override
+  String statsDailyAvgPlays(String playsPerDay) => '$playsPerDay / день';
+  @override
+  String statsActiveDaysSummary(int active, int total) =>
+      '$active из $total активных дней';
+  @override
+  String statsPeakDayLabel(String dateLabel) => 'Пик: $dateLabel';
+  @override
+  String statsLongestStreakLabel(int days) => 'Рекорд: $days дн.';
+  @override
+  String statsPeriodBestStreak(int days) => 'За период: $days дн.';
+  @override
+  String statsStreakStarted(String dateLabel) => 'С $dateLabel';
+  @override
+  String get statsNewRecordBadge => 'Новый рекорд!';
+  @override
+  String statsSessionBreakdownTooltip(
+    int completed,
+    int skipped,
+    int interrupted,
+  ) => 'Завершено: $completed · Пропущено: $skipped · Прервано: $interrupted';
+  @override
+  String statsCompletionDetail(int skipped, int offline, int interrupted) =>
+      '$skipped пропущ. · $offline офлайн · $interrupted прерв.';
+
+  @override
+  String get statsInsightsTitle => 'Находки прослушивания';
+  @override
+  String get statsInsightsSubtitle =>
+      'Личные закономерности, рассчитанные локально';
+  @override
+  String insightTrackFixation(String artist, int pct, String track) =>
+      '$pct% времени с $artist пришлось на трек «$track».';
+  @override
+  String insightFavoriteHour(String startHour, String endHour) =>
+      'Чаще всего вы слушаете музыку с $startHour до $endHour.';
+  @override
+  String insightNewDiscoveries(int artists, int tracks) =>
+      'Вы открыли $artists новых исполнителей и $tracks новых треков.';
+  @override
+  String insightConsecutiveRepeats(String track, int count) =>
+      'Вы прослушали «$track» $count раз подряд.';
+  @override
+  String insightLongestDay(String dateLabel, String duration) =>
+      '$dateLabel вы слушали музыку $duration — ваш самый насыщенный день.';
+  @override
+  String insightTopArtistShare(int pct, String artist) =>
+      '$pct% всей музыки в этом периоде принадлежало $artist.';
+  @override
+  String insightRediscovered(int days, String track) =>
+      'Вы снова вернулись к «$track» спустя $days дней.';
+  @override
+  String insightHabitMoreListening(int pct) =>
+      'Вы слушали на $pct% больше музыки, чем раньше.';
+  @override
+  String insightHabitLessListening(int pct) =>
+      'Вы слушали на $pct% меньше музыки, чем раньше.';
+  @override
+  String insightHabitNightShift(int pctDelta) =>
+      'Ночные прослушивания выросли на +$pctDelta%.';
+  @override
+  String insightHabitMoreVariety(int extraArtists) =>
+      'Вы послушали на $extraArtists исполнителей больше.';
+  @override
+  String get insightHabitOfflineSurge =>
+      'Офлайн-прослушивание выросло почти вдвое.';
+
+  @override
+  String get statsActivityTitle => 'Активность прослушивания';
+  @override
+  String get statsMetricTime => 'Время';
+  @override
+  String get statsMetricPlays => 'Прослушивания';
+  @override
+  String get statsBusiestDay => 'Самый активный день';
+  @override
+  String get statsTotalActiveDays => 'Активных дней';
+  @override
+  String get statsDrillDownTitle => 'Подробности периода';
+  @override
+  String get statsTopArtistLabel => 'Главный исполнитель';
+  @override
+  String get statsTopAlbumLabel => 'Главный альбом';
+  @override
+  String get statsSaveAsPlaylist => 'Сохранить как плейлист';
+  @override
+  String get statsGroupRepeated => 'Объединить повторы';
+  @override
+  String get statsChronologicalView => 'Хронологически';
+  @override
+  String statsPlaylistCreatedToast(String title) => 'Плейлист «$title» создан';
+
+  @override
+  String get statsCreateTopPlaylist => 'Создать плейлист';
+  @override
+  String statsTopN(int count) => 'Топ $count';
+  @override
+  String get statsAllTracks => 'Все';
+  @override
+  String statsShareOfListening(int pct) => '$pct% общего времени прослушивания';
+  @override
+  String statsFirstListened(String date) => 'Впервые: $date';
+  @override
+  String statsLastListened(String date) => 'Последний раз: $date';
+  @override
+  String get statsTopSongOfArtist => 'Ваш главный трек';
+  @override
+  String get statsArtistStatsAction => 'Статистика исполнителя';
+  @override
+  String get statsTrackStatsAction => 'Статистика трека';
+  @override
+  String get statsCollabShareTooltip =>
+      'Совместные треки учитываются для каждого участника без удвоения общего времени.';
+  @override
+  String get statsTopAlbumsTitle => 'Популярные альбомы';
+  @override
+  String get statsTopAlbumsSubtitle => 'Самые прослушиваемые альбомы за период';
+  @override
+  String statsAlbumDiscoveryProgress(int played, int total) =>
+      'Прослушано $played из $total треков';
+  @override
+  String statsAlbumTracksPlayed(int played) => 'Прослушано треков: $played';
+  @override
+  String get statsArtistDetailTitle => 'Статистика исполнителя';
+  @override
+  String get statsTimelineOverTime => 'Динамика по времени';
+  @override
+  String get statsMostActiveHours => 'Любимые часы';
+  @override
+  String get statsRankNew => 'НОВ.';
+
+  @override
+  String get statsHabitsTitle => 'Привычки прослушивания';
+  @override
+  String get statsViewHourly => 'По часам';
+  @override
+  String get statsViewHeatmap => 'Тепловая карта';
+  @override
+  String get statsPeakHour => 'Пиковый час';
+  @override
+  String get statsAvgPerHour => 'В среднем / ч';
+  @override
+  String get statsBusiestWeekday => 'Самый активный день недели';
+  @override
+  String get statsScaleLow => 'Мало';
+  @override
+  String get statsScaleHigh => 'Много';
+  @override
+  String get statsTodMorning => 'Утро';
+  @override
+  String get statsTodAfternoon => 'День';
+  @override
+  String get statsTodEvening => 'Вечер';
+  @override
+  String get statsTodNight => 'Ночь';
+  @override
+  String get statsListenerMorning => 'Утренний слушатель';
+  @override
+  String get statsListenerMorningDesc =>
+      'Чаще всего вы слушаете музыку с 06:00 до 12:00.';
+  @override
+  String get statsListenerAfternoon => 'Дневной слушатель';
+  @override
+  String get statsListenerAfternoonDesc =>
+      'Чаще всего вы слушаете музыку с 12:00 до 17:00.';
+  @override
+  String get statsListenerEvening => 'Вечерний слушатель';
+  @override
+  String get statsListenerEveningDesc =>
+      'Чаще всего вы слушаете музыку с 17:00 до 22:00.';
+  @override
+  String get statsListenerNight => 'Ночной слушатель';
+  @override
+  String get statsListenerNightDesc =>
+      'Чаще всего вы слушаете музыку с 22:00 до 06:00.';
+  @override
+  String get statsListenerAllDay => 'Слушатель на весь день';
+  @override
+  String get statsListenerAllDayDesc =>
+      'Музыка сопровождает вас равномерно в течение дня.';
+  @override
+  String get statsListenerWeekend => 'Слушатель выходного дня';
+  @override
+  String get statsListenerWeekendDesc =>
+      'Больше всего музыки вы слушаете в субботу и воскресенье.';
+  @override
+  String get statsListenerBalanced => 'Сбалансированный слушатель';
+  @override
+  String get statsListenerBalancedDesc =>
+      'Ваши прослушивания равномерно распределены по времени суток.';
+
+  @override
+  String get statsMemoriesTitle => 'Музыкальные воспоминания';
+  @override
+  String get statsMemoriesSubtitle =>
+      'Вернитесь к прошлым дням и забытым трекам';
+  @override
+  String get memoryOneWeekAgo => 'Неделю назад';
+  @override
+  String get memoryOneMonthAgo => 'Месяц назад';
+  @override
+  String get memoryThreeMonthsAgo => 'Три месяца назад';
+  @override
+  String get memorySixMonthsAgo => 'Полгода назад';
+  @override
+  String get memoryOneYearAgo => 'Год назад';
+  @override
+  String memoryDaySummary(String duration, String artist) =>
+      'В тот день вы слушали $duration, чаще всего $artist.';
+  @override
+  String get memoryReplayDay => 'Повторить тот день';
+  @override
+  String get memoryForgottenTitle => 'Забытые треки';
+  @override
+  String memoryForgottenSubtitle(int plays, int days) =>
+      'Слушали $plays раз · прошло $days дней';
+  @override
+  String get memoryTimeMachineTitle => 'Музыкальная машина времени';
+  @override
+  String get memoryTimeMachineHint =>
+      'Выберите дату в календаре, чтобы открыть историю того дня.';
+  @override
+  String get memoryNoDataForDay => 'За этот день нет записей.';
+
+  @override
+  String get statsYourColorsTitle => 'Цвета вашей музыки';
+  @override
+  String get statsYourColorsSubtitle =>
+      'Собрано из обложек вашей любимой музыки';
+  @override
+  String statsMonthColorsTitle(String monthName) => 'Цвета ($monthName)';
+  @override
+  String get statsCopyHex => 'Копировать HEX';
+  @override
+  String statsHexCopiedToast(String hex) => '$hex скопирован';
+  @override
+  String get statsSetAsThemeColor => 'Сделать цветом темы';
+  @override
+  String statsThemeColorAppliedToast(String hex) =>
+      '$hex установлен цветом темы';
+  @override
+  String get statsCompareMonths => 'Сравнить месяцы';
+  @override
+  String get statsSelectedPeriodLabel => 'Выбранный период';
+
+  @override
+  String get sessionSearchHint => 'Поиск трека, исполнителя или альбома…';
+  @override
+  String get sessionFilterAll => 'Все';
+  @override
+  String get sessionFilterCompleted => 'Завершено';
+  @override
+  String get sessionFilterSkipped => 'Пропущено';
+  @override
+  String get sessionFilterAbandoned => 'Не дослушано';
+  @override
+  String get sessionFilterReplaced => 'Заменено';
+  @override
+  String get sessionFilterInterrupted => 'Прервано';
+  @override
+  String get sessionFilterError => 'Ошибка';
+  @override
+  String get sessionOriginAll => 'Все источники';
+  @override
+  String get sessionOriginOnline => 'Онлайн';
+  @override
+  String get sessionOriginOffline => 'Офлайн';
+  @override
+  String get sessionOriginLocal => 'Локальные файлы';
+  @override
+  String get sessionDetailTitle => 'Детали сессии';
+  @override
+  String get sessionDetailStart => 'Начало';
+  @override
+  String get sessionDetailEnd => 'Окончание';
+  @override
+  String get sessionDetailActive => 'Прослушано';
+  @override
+  String get sessionDetailTrackDuration => 'Длительность';
+  @override
+  String get sessionDetailCompletion => 'Завершённость';
+  @override
+  String get sessionDetailReason => 'Причина';
+  @override
+  String get sessionDetailMode => 'Режим';
+  @override
+  String get sessionDetailPlaylist => 'Источник';
+
+  @override
+  List<String> get monthNames => const [
+    'Январь',
+    'Февраль',
+    'Март',
+    'Апрель',
+    'Май',
+    'Июнь',
+    'Июль',
+    'Август',
+    'Сентябрь',
+    'Октябрь',
+    'Ноябрь',
+    'Декабрь',
+  ];
+  @override
+  List<String> get weekdayNames => const [
+    'Понедельник',
+    'Вторник',
+    'Среда',
+    'Четверг',
+    'Пятница',
+    'Суббота',
+    'Воскресенье',
+  ];
+  @override
+  List<String> get weekdayShortNames => const [
+    'Пн',
+    'Вт',
+    'Ср',
+    'Чт',
+    'Пт',
+    'Сб',
+    'Вс',
+  ];
+  @override
+  String formatDayMonth(DateTime d) => '${d.day} ${monthNames[d.month - 1]}';
+  @override
+  String formatFullDate(DateTime d) =>
+      '${d.day} ${monthNames[d.month - 1]} ${d.year}';
+
+  // ── Расширенная медиатека (§12–§18) ───────────────────────────────────────
+  @override
+  String get libCatAll => 'Все';
+  @override
+  String get libCatPlaylists => 'Плейлисты';
+  @override
+  String get libCatAlbums => 'Альбомы';
+  @override
+  String get libCatArtists => 'Исполнители';
+  @override
+  String get libCatSongs => 'Треки';
+  @override
+  String get libCatLiked => 'Понравившиеся';
+  @override
+  String get libCatDownloads => 'Загрузки';
+  @override
+  String get libCatLocal => 'Локальные';
+
+  @override
+  String get libSearchHint => 'Поиск в медиатеке…';
+  @override
+  String get libCustomizeTitle => 'Настройка категорий';
+  @override
+  String get libCustomizeDefaultCategory => 'Категория по умолчанию';
+  @override
+  String get libCustomizeRememberLast => 'Запоминать последнюю категорию';
+  @override
+  String get libCustomizeReset => 'Сбросить';
+  @override
+  String get libCustomizeHiddenHint =>
+      'Меняйте порядок или скрывайте ненужные категории.';
+
+  @override
+  String get libSectionQuickAccess => 'Быстрый доступ';
+  @override
+  String get libSectionRecentlyPlayed => 'Недавно прослушанные';
+  @override
+  String get libSectionPinned => 'Закреплённые';
+  @override
+  String get libSectionPlaylists => 'Плейлисты';
+  @override
+  String get libSectionAlbums => 'Сохранённые альбомы';
+  @override
+  String get libSectionArtists => 'Подписки на исполнителей';
+  @override
+  String get libSectionLiked => 'Понравившиеся треки';
+  @override
+  String get libSectionDownloads => 'Недавние загрузки';
+  @override
+  String get libSectionLocal => 'Локальная музыка';
+
+  @override
+  String get libFilterAll => 'Все';
+  @override
+  String get libFilterCreated => 'Созданные мной';
+  @override
+  String get libFilterSaved => 'Сохранённые';
+  @override
+  String get libFilterPinned => 'Закреплённые';
+  @override
+  String get libFilterDownloaded => 'Скачанные';
+  @override
+  String get libFilterAlbums => 'Альбомы';
+  @override
+  String get libFilterSingles => 'Синглы';
+  @override
+  String get libFilterEps => 'EP';
+  @override
+  String get libFilterFollowed => 'Подписки';
+  @override
+  String get libFilterLibraryArtists => 'Из медиатеки';
+  @override
+  String get libFilterMostPlayed => 'Часто слушаемые';
+
+  @override
+  String get libViewLargeCards => 'Крупные карточки';
+  @override
+  String get libViewMediumCards => 'Средние карточки';
+  @override
+  String get libViewSmallCards => 'Малые карточки';
+  @override
+  String get libViewList => 'Список';
+  @override
+  String get libViewCompactList => 'Компактный список';
+  @override
+  String get libCardSizeLabel => 'Размер';
+
+  @override
+  String get libSortCustom => 'Свой порядок';
+  @override
+  String get libSortRecentAdded => 'Недавно добавленные';
+  @override
+  String get libSortOldestAdded => 'Сначала старые';
+  @override
+  String get libSortRecentPlayed => 'Недавно прослушанные';
+  @override
+  String get libSortMostPlayed => 'По числу прослушиваний';
+  @override
+  String get libSortLongestListening => 'По времени прослушивания';
+  @override
+  String get libSortAlphaAsc => 'По алфавиту А–Я';
+  @override
+  String get libSortAlphaDesc => 'По алфавиту Я–А';
+  @override
+  String get libSortReleaseYear => 'По году выхода';
+  @override
+  String get libSortTrackCount => 'По числу треков';
+  @override
+  String get libSortTotalDuration => 'По длительности';
+
+  @override
+  String get libColTitle => 'Название';
+  @override
+  String get libColArtist => 'Исполнитель';
+  @override
+  String get libColAlbum => 'Альбом';
+  @override
+  String get libColDateAdded => 'Добавлен';
+  @override
+  String get libColDuration => 'Длительность';
+  @override
+  String get libActionRemoveFromLibrary => 'Удалить из медиатеки';
+  @override
+  String get libActionOpenInExplorer => 'Показать в Проводнике';
+  @override
+  String get libActionFollow => 'Подписаться';
+  @override
+  String get libActionUnfollow => 'Вы подписаны';
+  @override
+  String get libToastRemovedFromLibrary => 'Удалено из медиатеки';
+  @override
+  String get libEmptyCategory => 'Здесь пока пусто.';
+
+  @override
+  String get libLocalAddFolder => 'Добавить папку';
+  @override
+  String get libLocalRescan => 'Пересканировать';
+  @override
+  String get libLocalScanning => 'Сканирование папок…';
+  @override
+  String get libLocalFoldersTitle => 'Папки с музыкой';
+  @override
+  String get libLocalNoFoldersTitle => 'Локальные папки не добавлены';
+  @override
+  String get libLocalNoFoldersBody =>
+      'Добавьте папки или перетащите сюда файлы MP3, FLAC, WAV, M4A, AAC, OGG, OPUS, WMA и WEBM либо папки, чтобы слушать их в Sona.';
+  @override
+  String get libLocalDropHint => 'Перетащите аудиофайлы или папки прямо сюда';
+  @override
+  String get libLocalDropOverlayTitle =>
+      'Отпустите аудиофайлы или папки, чтобы добавить';
+  @override
+  String get libLocalDropOverlaySubtitle =>
+      'Поддерживаются MP3, FLAC, WAV, M4A, AAC, OGG, OPUS, WMA, WEBM и папки';
+  @override
+  String get libLocalDropUnsupportedToast =>
+      'Сюда можно перетаскивать только поддерживаемые аудиофайлы или папки.';
+  @override
+  String libLocalDropAddedToast(int folders, int files) {
+    if (folders > 0 && files > 0) {
+      return 'Добавлено папок: ${formatInt(folders)}, аудиофайлов: ${formatInt(files)}.';
+    }
+    if (folders > 0) {
+      return 'Добавлено музыкальных папок: ${formatInt(folders)}.';
+    }
+    return 'Добавлено аудиофайлов: ${formatInt(files)}.';
+  }
+
+  @override
+  String get libLocalEnterFolderPath => 'Введите путь к папке';
+  @override
+  String get libLocalGroupSongs => 'Треки';
+  @override
+  String get libLocalGroupArtists => 'По исполнителям';
+  @override
+  String get libLocalGroupAlbums => 'По альбомам';
+  @override
+  String get libLocalRemoveSafeNote =>
+      'Удаление скрывает трек только в Sona; файл на диске остаётся нетронутым.';
+
+  @override
+  String get decimalSeparator => ',';
+  @override
+  String get thousandsSeparator => ' ';
+  @override
+  String showMoreAction(int remaining) =>
+      'Показать ещё (${formatInt(remaining)})';
+  @override
+  String get statsTrackStatsTitle => 'Статистика трека';
+  @override
+  String statsLongestConsecutiveRun(int count) =>
+      'Самая длинная серия подряд: ${formatInt(count)}';
+  @override
+  String get statsInsightDetailsTitle => 'Наблюдение';
+  @override
+  String get statsPreviousPeriodLabel => 'Предыдущий период';
+  @override
+  String get statsRankReturning => 'СНОВА';
+  @override
+  String formatQuarterShort(int quarter, int year) => 'К$quarter $year';
+  @override
+  String formatHalfYearShort(int half, int year) => 'П$half $year';
+  @override
+  String get statsSelectCalendarDayHint =>
+      'Выберите день в календаре, чтобы посмотреть сводку.';
+  @override
+  String get statsInspectFullDay => 'Открыть весь день';
+  @override
+  String get statsLoadErrorTitle => 'Не удалось загрузить статистику';
+  @override
+  String get statsLoadErrorAccountBody =>
+      'Не удалось загрузить данные прослушивания для этого аккаунта. Пожалуйста, попробуйте снова.';
+  @override
+  String get statsLoadErrorPeriodBody =>
+      'Не удалось загрузить данные прослушивания за этот период. Пожалуйста, попробуйте снова.';
+  @override
+  String get sessionsEmptySearch =>
+      'Нет прослушиваний, соответствующих вашему запросу.';
+  @override
+  String get sessionsEmptyFilters =>
+      'Нет прослушиваний, соответствующих выбранным фильтрам.';
+  @override
+  String get sessionsEmptySearchAndFilters =>
+      'Нет прослушиваний, соответствующих запросу и выбранным фильтрам.';
+  @override
+  String get sessionsClearSearch => 'Очистить поиск';
+  @override
+  String get sessionsClearFilters => 'Сбросить фильтры';
+  @override
+  String get sessionsClearAllFilters => 'Сбросить все фильтры';
+  @override
+  String get sessionsLoadError =>
+      'Не удалось загрузить прослушивания. Попробуйте снова.';
+  @override
+  String get statsSearchTracksHint =>
+      'Поиск треков, исполнителей или альбомов...';
+  @override
+  String get statsSearchArtistsHint => 'Поиск исполнителей...';
+  @override
+  String get statsSearchAlbumsHint => 'Поиск альбомов или исполнителей...';
+  @override
+  String get statsNoSearchMatches => 'Совпадений не найдено.';
 }

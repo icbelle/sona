@@ -44,6 +44,7 @@ class FlutterWindow : public Win32Window {
   void TeardownFileDropTarget();
   void SetFullscreen(bool fullscreen);
   std::optional<std::string> PickImageFile();
+  std::optional<std::string> PickFolder();
 
   // The project to run.
   flutter::DartProject project_;

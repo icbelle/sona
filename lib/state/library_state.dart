@@ -68,18 +68,70 @@ final class LibraryState extends ChangeNotifier {
   bool _disposed = false;
   int _accountGeneration = 0;
   HomeFeed? _listeningHistory;
+  final _consumedHistoryTokens = <String>{};
+  bool _loadingHistory = false;
+  bool _historyFailed = false;
+  String? _failedHistoryToken;
+  int _historyRequest = 0;
 
   HomeFeed? get listeningHistory => _listeningHistory;
+  bool get loadingHistory => _loadingHistory;
+  bool get historyFailed => _historyFailed;
+  bool get hasMoreHistory =>
+      _listeningHistory?.continuation?.isNotEmpty == true;
 
-  Future<void> refreshListeningHistory() async {
+  Future<void> refreshListeningHistory() => _loadHistory(null);
+  Future<void> retryHistory() async {
+    if (_historyFailed && !_loadingHistory) {
+      await _loadHistory(_failedHistoryToken);
+    }
+  }
+
+  Future<void> loadMoreHistory() async {
+    if (_loadingHistory || !hasMoreHistory) return;
+    await _loadHistory(_listeningHistory!.continuation);
+  }
+
+  Future<void> _loadHistory(String? token) async {
+    if (_disposed) return;
     final generation = _accountGeneration;
+    final request = ++_historyRequest;
+    bool stale() =>
+        _disposed ||
+        generation != _accountGeneration ||
+        request != _historyRequest;
+    _loadingHistory = true;
+    _historyFailed = false;
+    _notify();
     try {
-      final history = await _browseAdapter.fetchListeningHistory();
-      if (_disposed || generation != _accountGeneration) return;
-      _listeningHistory = history;
-      _notify();
+      final page = await _browseAdapter.fetchListeningHistory(
+        continuation: token,
+      );
+      if (stale()) return;
+      if (token == null) {
+        _consumedHistoryTokens.clear();
+      } else {
+        _consumedHistoryTokens.add(token);
+      }
+      final next = page.continuation?.trim();
+      // Multiple listens to the same recording are distinct history entries.
+      _listeningHistory = HomeFeed(
+        rows: List.unmodifiable([
+          if (token != null) ...?_listeningHistory?.rows,
+          ...page.rows,
+        ]),
+        continuation: _consumedHistoryTokens.contains(next) ? null : next,
+      );
     } catch (_) {
-      // History is optional when the account or endpoint is unavailable.
+      if (!stale()) {
+        _historyFailed = true;
+        _failedHistoryToken = token;
+      }
+    } finally {
+      if (!stale()) {
+        _loadingHistory = false;
+        _notify();
+      }
     }
   }
 
@@ -93,6 +145,39 @@ final class LibraryState extends ChangeNotifier {
   HomeFeed? _libraryFeed;
   bool _libraryLoading = false;
   AppFailure? _libraryError;
+
+  // Library category collections (Albums, Artists, Songs) with pagination & race guards
+  List<LibraryAlbum> _libraryAlbums = const [];
+  bool _libraryAlbumsLoading = false;
+  bool _libraryAlbumsLoadingMore = false;
+  String? _libraryAlbumsContinuation;
+  AppFailure? _libraryAlbumsError;
+  int _libraryAlbumsGeneration = 0;
+
+  List<LibraryArtist> _libraryArtists = const [];
+  List<LibraryArtist> _followedArtists = const [];
+  bool _libraryArtistsLoading = false;
+  bool _libraryArtistsLoadingMore = false;
+  String? _libraryArtistsContinuation;
+  AppFailure? _libraryArtistsError;
+  int _libraryArtistsGeneration = 0;
+
+  List<LibrarySong> _librarySongs = const [];
+  bool _librarySongsLoading = false;
+  bool _librarySongsLoadingMore = false;
+  String? _librarySongsContinuation;
+  AppFailure? _librarySongsError;
+  int _librarySongsGeneration = 0;
+
+  // Preserved Library navigation & interaction state (`§18`)
+  LibraryCategory? activeLibraryCategory;
+  String librarySearchQuery = '';
+  LibraryPlaylistSubFilter playlistSubFilter = LibraryPlaylistSubFilter.all;
+  LibraryAlbumSubFilter albumSubFilter = LibraryAlbumSubFilter.all;
+  LibraryArtistSubFilter artistSubFilter = LibraryArtistSubFilter.all;
+  LibraryDownloadsSubFilter downloadsSubFilter = LibraryDownloadsSubFilter.all;
+  LibraryLocalGrouping localGrouping = LibraryLocalGrouping.songs;
+  final Map<LibraryCategory, double> libraryScrollOffsets = {};
 
   // Sidebar / saved playlists + user-pinned sidebar playlists
   List<LibraryPlaylist> _playlists = const [];
@@ -183,6 +268,62 @@ final class LibraryState extends ChangeNotifier {
   HomeFeed? get libraryFeed => _libraryFeed;
   bool get libraryLoading => _libraryLoading;
   AppFailure? get libraryError => _libraryError;
+
+  List<LibraryAlbum> get libraryAlbums => _libraryAlbums;
+  bool get libraryAlbumsLoading => _libraryAlbumsLoading;
+  bool get libraryAlbumsLoadingMore => _libraryAlbumsLoadingMore;
+  bool get libraryAlbumsHasMore =>
+      _libraryAlbumsContinuation != null &&
+      _libraryAlbumsContinuation!.isNotEmpty;
+  AppFailure? get libraryAlbumsError => _libraryAlbumsError;
+
+  List<LibraryArtist> get libraryArtists => _libraryArtists;
+  List<LibraryArtist> get followedArtists => _followedArtists;
+  bool get libraryArtistsLoading => _libraryArtistsLoading;
+  bool get libraryArtistsLoadingMore => _libraryArtistsLoadingMore;
+  bool get libraryArtistsHasMore =>
+      _libraryArtistsContinuation != null &&
+      _libraryArtistsContinuation!.isNotEmpty;
+  AppFailure? get libraryArtistsError => _libraryArtistsError;
+
+  /// Combined deduplicated library & followed artists with up-to-date follow flag.
+  List<LibraryArtist> get allLibraryArtists {
+    final byKey = <String, LibraryArtist>{};
+    for (final a in _followedArtists) {
+      final k = a.browseId.isNotEmpty
+          ? a.browseId.toLowerCase()
+          : a.name.toLowerCase();
+      final sub = isSubscribed(a.browseId);
+      byKey[k] = a.copyWith(isFollowed: sub ?? true);
+    }
+    for (final a in _libraryArtists) {
+      final k = a.browseId.isNotEmpty
+          ? a.browseId.toLowerCase()
+          : a.name.toLowerCase();
+      final existing = byKey[k];
+      final sub = isSubscribed(a.browseId);
+      if (existing != null) {
+        byKey[k] = existing.copyWith(
+          isFollowed: sub ?? existing.isFollowed,
+          libraryTrackCount: a.libraryTrackCount ?? existing.libraryTrackCount,
+          thumbnails: existing.thumbnails.isNotEmpty
+              ? existing.thumbnails
+              : a.thumbnails,
+        );
+      } else {
+        byKey[k] = a.copyWith(isFollowed: sub ?? a.isFollowed);
+      }
+    }
+    return List<LibraryArtist>.unmodifiable(byKey.values);
+  }
+
+  List<LibrarySong> get librarySongs => _librarySongs;
+  bool get librarySongsLoading => _librarySongsLoading;
+  bool get librarySongsLoadingMore => _librarySongsLoadingMore;
+  bool get librarySongsHasMore =>
+      _librarySongsContinuation != null &&
+      _librarySongsContinuation!.isNotEmpty;
+  AppFailure? get librarySongsError => _librarySongsError;
 
   List<LibraryPlaylist> get playlists => _playlists;
   bool get playlistsLoading => _playlistsLoading;
@@ -926,6 +1067,10 @@ final class LibraryState extends ChangeNotifier {
     _playlistPrivacies.clear();
     _artistGeneration++;
     _listeningHistory = null;
+    _failedHistoryToken = null;
+    _consumedHistoryTokens.clear();
+    _loadingHistory = false;
+    _historyFailed = false;
     _exploreFeed = null;
     _exploreLoading = false;
     _exploreLoadingMore = false;
@@ -949,6 +1094,27 @@ final class LibraryState extends ChangeNotifier {
     _libraryFeed = null;
     _playlistsError = null;
     _libraryError = null;
+    _libraryAlbumsGeneration++;
+    _libraryAlbums = const [];
+    _libraryAlbumsLoading = false;
+    _libraryAlbumsLoadingMore = false;
+    _libraryAlbumsContinuation = null;
+    _libraryAlbumsError = null;
+    _libraryArtistsGeneration++;
+    _libraryArtists = const [];
+    _followedArtists = const [];
+    _libraryArtistsLoading = false;
+    _libraryArtistsLoadingMore = false;
+    _libraryArtistsContinuation = null;
+    _libraryArtistsError = null;
+    _librarySongsGeneration++;
+    _librarySongs = const [];
+    _librarySongsLoading = false;
+    _librarySongsLoadingMore = false;
+    _librarySongsContinuation = null;
+    _librarySongsError = null;
+    librarySearchQuery = '';
+    libraryScrollOffsets.clear();
     _likedVideoIds.clear();
     _dislikedVideoIds.clear();
     _likedTracksCache = const [];
@@ -1794,6 +1960,32 @@ final class LibraryState extends ChangeNotifier {
       _subscriptions[_channel(page)] ??
       page.subscribed ??
       (_channel(page).startsWith('UC') ? false : null);
+
+  bool? isSubscribed(String browseId) =>
+      _subscriptions[BrowseAdapter.normalizeArtistChannelId(browseId)];
+
+  Future<bool> toggleSubscribe(
+    String browseId, {
+    String? name,
+    bool? currentlySubscribed,
+  }) {
+    final normalized = BrowseAdapter.normalizeArtistChannelId(browseId);
+    final current =
+        _subscriptions[normalized] ??
+        currentlySubscribed ??
+        _followedArtists.any(
+          (a) =>
+              BrowseAdapter.normalizeArtistChannelId(a.browseId) == normalized,
+        );
+    final page = ArtistPage(
+      browseId: browseId,
+      name: name ?? '',
+      channelId: normalized,
+      subscribed: current,
+    );
+    return followArtist(page, !current);
+  }
+
   bool subscriptionPending(ArtistPage page) =>
       _subscriptionPending.contains(_channel(page));
   Future<bool> followArtist(ArtistPage page, bool enabled) async {
@@ -2152,6 +2344,352 @@ final class LibraryState extends ChangeNotifier {
       _lastResult = CommandFailure(failure);
       _notify();
       return null;
+    }
+  }
+
+  /// Refreshes saved albums (`FEmusic_liked_albums`) with race protection.
+  Future<CommandResult> refreshLibraryAlbums() async {
+    if (_disposed) return const CommandSuccess<void>();
+    final accGen = _accountGeneration;
+    final gen = ++_libraryAlbumsGeneration;
+    _libraryAlbumsLoading = true;
+    _libraryAlbumsError = null;
+    _notify();
+    try {
+      final page = await _browseAdapter.fetchLibraryAlbums();
+      if (_disposed ||
+          accGen != _accountGeneration ||
+          gen != _libraryAlbumsGeneration) {
+        return const CommandSuccess<void>();
+      }
+      _libraryAlbums = page.items;
+      _libraryAlbumsContinuation = page.continuation;
+      _libraryAlbumsLoading = false;
+      final res = CommandSuccess<List<LibraryAlbum>>(page.items);
+      _lastResult = res;
+      _notify();
+      return res;
+    } catch (e) {
+      if (_disposed ||
+          accGen != _accountGeneration ||
+          gen != _libraryAlbumsGeneration) {
+        return CommandFailure(mapInnerTubeException(e));
+      }
+      final failure = mapInnerTubeException(e);
+      _libraryAlbumsLoading = false;
+      _libraryAlbumsError = failure;
+      final res = CommandFailure(failure);
+      _lastResult = res;
+      _notify();
+      return res;
+    }
+  }
+
+  Future<CommandResult> loadMoreLibraryAlbums() async {
+    final token = _libraryAlbumsContinuation;
+    if (_disposed ||
+        token == null ||
+        token.isEmpty ||
+        _libraryAlbumsLoadingMore) {
+      return const CommandSuccess<void>();
+    }
+    final accGen = _accountGeneration;
+    final gen = _libraryAlbumsGeneration;
+    _libraryAlbumsLoadingMore = true;
+    _notify();
+    try {
+      final page = await _browseAdapter.fetchLibraryAlbums(continuation: token);
+      if (_disposed ||
+          accGen != _accountGeneration ||
+          gen != _libraryAlbumsGeneration) {
+        return const CommandSuccess<void>();
+      }
+      final existingIds = {for (final a in _libraryAlbums) a.browseId};
+      final merged = [
+        ..._libraryAlbums,
+        for (final a in page.items)
+          if (existingIds.add(a.browseId))
+            LibraryAlbum(
+              browseId: a.browseId,
+              title: a.title,
+              artistName: a.artistName,
+              artistBrowseId: a.artistBrowseId,
+              year: a.year,
+              albumType: a.albumType,
+              trackCount: a.trackCount,
+              subtitle: a.subtitle,
+              thumbnails: a.thumbnails,
+              removeFeedbackToken: a.removeFeedbackToken,
+              addedOrder: _libraryAlbums.length + a.addedOrder,
+            ),
+      ];
+      _libraryAlbums = List<LibraryAlbum>.unmodifiable(merged);
+      _libraryAlbumsContinuation = page.continuation != token
+          ? page.continuation
+          : null;
+      _libraryAlbumsLoadingMore = false;
+      _notify();
+      return CommandSuccess<int>(page.items.length);
+    } catch (e) {
+      if (_disposed || accGen != _accountGeneration) {
+        return CommandFailure(mapInnerTubeException(e));
+      }
+      _libraryAlbumsLoadingMore = false;
+      _notify();
+      return CommandFailure(mapInnerTubeException(e));
+    }
+  }
+
+  Future<CommandResult> removeAlbumFromLibrary(LibraryAlbum album) async {
+    if (_disposed) return const CommandSuccess<void>();
+    final accGen = _accountGeneration;
+    try {
+      if (album.removeFeedbackToken != null &&
+          album.removeFeedbackToken!.isNotEmpty) {
+        await _browseAdapter.sendFeedbackToken(album.removeFeedbackToken!);
+      }
+      if (_disposed || accGen != _accountGeneration) {
+        return const CommandSuccess<void>();
+      }
+      _libraryAlbums = _libraryAlbums
+          .where((a) => a.browseId != album.browseId)
+          .toList(growable: false);
+      _notify();
+      return const CommandSuccess<void>();
+    } catch (e) {
+      return CommandFailure(mapInnerTubeException(e));
+    }
+  }
+
+  /// Refreshes followed and library artists with race protection.
+  Future<CommandResult> refreshLibraryArtists() async {
+    if (_disposed) return const CommandSuccess<void>();
+    final accGen = _accountGeneration;
+    final gen = ++_libraryArtistsGeneration;
+    _libraryArtistsLoading = true;
+    _libraryArtistsError = null;
+    _notify();
+    try {
+      final results = await Future.wait<LibrarySectionPage<LibraryArtist>>([
+        _browseAdapter
+            .fetchLibraryArtists(subscribedOnly: true)
+            .catchError(
+              (_) => const LibrarySectionPage<LibraryArtist>(items: []),
+            ),
+        _browseAdapter
+            .fetchLibraryArtists(subscribedOnly: false)
+            .catchError(
+              (_) => const LibrarySectionPage<LibraryArtist>(items: []),
+            ),
+      ]);
+      if (_disposed ||
+          accGen != _accountGeneration ||
+          gen != _libraryArtistsGeneration) {
+        return const CommandSuccess<void>();
+      }
+      _followedArtists = results[0].items;
+      _libraryArtists = results[1].items;
+      _libraryArtistsContinuation =
+          results[1].continuation ?? results[0].continuation;
+      _libraryArtistsLoading = false;
+      final res = CommandSuccess<int>(allLibraryArtists.length);
+      _lastResult = res;
+      _notify();
+      return res;
+    } catch (e) {
+      if (_disposed ||
+          accGen != _accountGeneration ||
+          gen != _libraryArtistsGeneration) {
+        return CommandFailure(mapInnerTubeException(e));
+      }
+      final failure = mapInnerTubeException(e);
+      _libraryArtistsLoading = false;
+      _libraryArtistsError = failure;
+      _notify();
+      return CommandFailure(failure);
+    }
+  }
+
+  Future<CommandResult> loadMoreLibraryArtists() async {
+    final token = _libraryArtistsContinuation;
+    if (_disposed ||
+        token == null ||
+        token.isEmpty ||
+        _libraryArtistsLoadingMore) {
+      return const CommandSuccess<void>();
+    }
+    final accGen = _accountGeneration;
+    final gen = _libraryArtistsGeneration;
+    _libraryArtistsLoadingMore = true;
+    _notify();
+    try {
+      final page = await _browseAdapter.fetchLibraryArtists(
+        continuation: token,
+      );
+      if (_disposed ||
+          accGen != _accountGeneration ||
+          gen != _libraryArtistsGeneration) {
+        return const CommandSuccess<void>();
+      }
+      final existingIds = {for (final a in _libraryArtists) a.browseId};
+      _libraryArtists = List<LibraryArtist>.unmodifiable([
+        ..._libraryArtists,
+        for (final a in page.items)
+          if (existingIds.add(a.browseId)) a,
+      ]);
+      _libraryArtistsContinuation = page.continuation != token
+          ? page.continuation
+          : null;
+      _libraryArtistsLoadingMore = false;
+      _notify();
+      return CommandSuccess<int>(page.items.length);
+    } catch (e) {
+      if (_disposed || accGen != _accountGeneration) {
+        return CommandFailure(mapInnerTubeException(e));
+      }
+      _libraryArtistsLoadingMore = false;
+      _notify();
+      return CommandFailure(mapInnerTubeException(e));
+    }
+  }
+
+  /// Refreshes Library Songs (`FEmusic_liked_videos`) with race protection.
+  Future<CommandResult> refreshLibrarySongs() async {
+    if (_disposed) return const CommandSuccess<void>();
+    final accGen = _accountGeneration;
+    final gen = ++_librarySongsGeneration;
+    _librarySongsLoading = true;
+    _librarySongsError = null;
+    _notify();
+    try {
+      final page = await _browseAdapter.fetchLibrarySongs();
+      if (_disposed ||
+          accGen != _accountGeneration ||
+          gen != _librarySongsGeneration) {
+        return const CommandSuccess<void>();
+      }
+      _librarySongs = page.items;
+      _librarySongsContinuation = page.continuation;
+      _librarySongsLoading = false;
+      mergeTrackRatings([for (final s in page.items) s.track]);
+      final res = CommandSuccess<List<LibrarySong>>(page.items);
+      _lastResult = res;
+      _notify();
+      return res;
+    } catch (e) {
+      if (_disposed ||
+          accGen != _accountGeneration ||
+          gen != _librarySongsGeneration) {
+        return CommandFailure(mapInnerTubeException(e));
+      }
+      final failure = mapInnerTubeException(e);
+      _librarySongsLoading = false;
+      _librarySongsError = failure;
+      _notify();
+      return CommandFailure(failure);
+    }
+  }
+
+  Future<CommandResult> loadMoreLibrarySongs() async {
+    final token = _librarySongsContinuation;
+    if (_disposed ||
+        token == null ||
+        token.isEmpty ||
+        _librarySongsLoadingMore) {
+      return const CommandSuccess<void>();
+    }
+    final accGen = _accountGeneration;
+    final gen = _librarySongsGeneration;
+    _librarySongsLoadingMore = true;
+    _notify();
+    try {
+      final page = await _browseAdapter.fetchLibrarySongs(continuation: token);
+      if (_disposed ||
+          accGen != _accountGeneration ||
+          gen != _librarySongsGeneration) {
+        return const CommandSuccess<void>();
+      }
+      final existingIds = {for (final s in _librarySongs) s.track.videoId};
+      final base = _librarySongs.length;
+      _librarySongs = List<LibrarySong>.unmodifiable([
+        ..._librarySongs,
+        for (final s in page.items)
+          if (existingIds.add(s.track.videoId))
+            LibrarySong(
+              track: s.track,
+              addedOrder: base + s.addedOrder,
+              addedDateLabel: s.addedDateLabel,
+              removeFeedbackToken: s.removeFeedbackToken,
+            ),
+      ]);
+      _librarySongsContinuation = page.continuation != token
+          ? page.continuation
+          : null;
+      _librarySongsLoadingMore = false;
+      mergeTrackRatings([for (final s in page.items) s.track]);
+      _notify();
+      return CommandSuccess<int>(page.items.length);
+    } catch (e) {
+      if (_disposed || accGen != _accountGeneration) {
+        return CommandFailure(mapInnerTubeException(e));
+      }
+      _librarySongsLoadingMore = false;
+      _notify();
+      return CommandFailure(mapInnerTubeException(e));
+    }
+  }
+
+  Future<CommandResult> removeSongFromLibrary(LibrarySong song) async {
+    if (_disposed) return const CommandSuccess<void>();
+    final accGen = _accountGeneration;
+    try {
+      if (song.removeFeedbackToken != null &&
+          song.removeFeedbackToken!.isNotEmpty) {
+        await _browseAdapter.sendFeedbackToken(song.removeFeedbackToken!);
+      }
+      if (_disposed || accGen != _accountGeneration) {
+        return const CommandSuccess<void>();
+      }
+      _librarySongs = _librarySongs
+          .where((s) => s.track.videoId != song.track.videoId)
+          .toList(growable: false);
+      _notify();
+      return const CommandSuccess<void>();
+    } catch (e) {
+      return CommandFailure(mapInnerTubeException(e));
+    }
+  }
+
+  /// Plays or enqueues an album or artist's tracks directly from Library cards.
+  Future<CommandResult> playAlbumById(
+    String browseId, {
+    String? title,
+    bool shuffle = false,
+    bool enqueueOnly = false,
+  }) async {
+    final playOrEnqueue = _playOrEnqueueTracks;
+    if (playOrEnqueue == null || _disposed) {
+      return const CommandFailure(InvalidState('Playback not attached.'));
+    }
+    try {
+      final page = await _browseAdapter.fetchAllPlaylistTracks(browseId);
+      if (_disposed) return const CommandSuccess<void>();
+      var tracks = List<Track>.of(page.tracks);
+      if (tracks.isEmpty) {
+        return const CommandFailure(
+          InvalidState('Album has no playable tracks.'),
+        );
+      }
+      if (shuffle && tracks.length > 1) {
+        tracks.shuffle();
+      }
+      return await playOrEnqueue(
+        tracks,
+        enqueueOnly: enqueueOnly,
+        sourceLabel: title ?? page.playlistTitle,
+      );
+    } catch (e) {
+      return CommandFailure(mapInnerTubeException(e));
     }
   }
 

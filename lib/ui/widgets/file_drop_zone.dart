@@ -1,7 +1,13 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ytmusic_client/state/models/models.dart'
+    show kSupportedLocalAudioExtensions;
+
+/// Category of OS file drops accepted by a [FileDropZone].
+enum FileDropKind { imageOrGif, localAudioAndFolders }
 
 /// Supported image and animated GIF file extensions for local playlist covers.
 const Set<String> kSupportedCoverFileExtensions = {
@@ -49,6 +55,42 @@ bool isSupportedCoverDropCandidate(String candidate) {
       uri.host.isNotEmpty;
 }
 
+/// Normalizes a local path or `file://` URI into a filesystem path string.
+String _normalizeDropFilePath(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  final uri = Uri.tryParse(trimmed);
+  if (uri != null && uri.isScheme('file')) {
+    try {
+      return uri.toFilePath();
+    } catch (_) {
+      return uri.path;
+    }
+  }
+  return trimmed;
+}
+
+/// Returns `true` when [candidate] is either a supported local audio file
+/// extension (`.mp3`, `.flac`, `.wav`, `.m4a`, `.aac`, `.ogg`, `.opus`,
+/// `.wma`, `.webm`) or an existing local directory.
+bool isSupportedLocalAudioDropCandidate(String candidate) {
+  final target = _normalizeDropFilePath(candidate);
+  if (target.isEmpty) return false;
+  final lower = target.toLowerCase();
+  final dot = lower.lastIndexOf('.');
+  if (dot >= 0 && dot < lower.length - 1) {
+    final ext = lower.substring(dot);
+    if (kSupportedLocalAudioExtensions.contains(ext)) {
+      return true;
+    }
+  }
+  try {
+    return Directory(target).existsSync();
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Coordinates native Windows OLE file drag-and-drop events from
 /// `ytmusic_client/window` to active [FileDropZone] widgets.
 final class NativeFileDropDispatcher {
@@ -65,11 +107,21 @@ final class NativeFileDropDispatcher {
   }
 
   static Future<void> _syncEnabled() async {
+    final modal = _activeModalZone();
+    final activeZones = modal != null ? [modal] : _zones;
+    final enabled = activeZones.isNotEmpty;
+    final acceptImages = activeZones.any(
+      (z) => z.widget.dropKind == FileDropKind.imageOrGif,
+    );
+    final acceptAudioAndFolders = activeZones.any(
+      (z) => z.widget.dropKind == FileDropKind.localAudioAndFolders,
+    );
     try {
-      await _channel.invokeMethod<void>(
-        'setFileDropEnabled',
-        _zones.isNotEmpty,
-      );
+      await _channel.invokeMethod<void>('setFileDropEnabled', <String, Object>{
+        'enabled': enabled,
+        'acceptImages': acceptImages,
+        'acceptAudioAndFolders': acceptAudioAndFolders,
+      });
     } on MissingPluginException {
       // Headless tests or non-Windows platforms without native drop support.
     } on PlatformException {
@@ -189,19 +241,23 @@ final class NativeFileDropDispatcher {
   }
 }
 
-/// Receives native OS image/GIF file drops within its rendered bounds
+/// Receives native OS file/folder drops within its rendered bounds
 /// (or anywhere in the window when [acceptWindowDrop] is `true`, e.g. modal dialogs).
 final class FileDropZone extends StatefulWidget {
   const FileDropZone({
     super.key,
-    required this.onFileDropped,
+    this.onFileDropped,
+    this.onFilesDropped,
     this.onUnsupportedFile,
+    this.dropKind = FileDropKind.imageOrGif,
     this.acceptWindowDrop = false,
     required this.builder,
-  });
+  }) : assert(onFileDropped != null || onFilesDropped != null);
 
-  final ValueChanged<String> onFileDropped;
+  final ValueChanged<String>? onFileDropped;
+  final ValueChanged<List<String>>? onFilesDropped;
   final VoidCallback? onUnsupportedFile;
+  final FileDropKind dropKind;
   final bool acceptWindowDrop;
   final Widget Function(BuildContext context, bool isDragHovering) builder;
 
@@ -220,9 +276,27 @@ final class _FileDropZoneState extends State<FileDropZone> {
   }
 
   @override
+  void didUpdateWidget(covariant FileDropZone oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.dropKind != widget.dropKind ||
+        oldWidget.acceptWindowDrop != widget.acceptWindowDrop) {
+      unawaited(NativeFileDropDispatcher._syncEnabled());
+    }
+  }
+
+  @override
   void dispose() {
     NativeFileDropDispatcher._unregister(this);
     super.dispose();
+  }
+
+  bool _isSupportedCandidate(String path) {
+    return switch (widget.dropKind) {
+      FileDropKind.imageOrGif => isSupportedCoverDropCandidate(path),
+      FileDropKind.localAudioAndFolders => isSupportedLocalAudioDropCandidate(
+        path,
+      ),
+    };
   }
 
   bool _containsGlobalPoint(Offset globalPosition) {
@@ -240,7 +314,7 @@ final class _FileDropZoneState extends State<FileDropZone> {
   }
 
   void _onDragEnter(Offset globalPosition, List<String> paths) {
-    _dragHasSupportedFile = paths.any(isSupportedCoverDropCandidate);
+    _dragHasSupportedFile = paths.any(_isSupportedCandidate);
     _setHover(_dragHasSupportedFile && _containsGlobalPoint(globalPosition));
   }
 
@@ -258,9 +332,12 @@ final class _FileDropZoneState extends State<FileDropZone> {
     _dragHasSupportedFile = false;
     _setHover(false);
     if (!inside || paths.isEmpty) return false;
-    final supported = paths.where(isSupportedCoverDropCandidate).firstOrNull;
-    if (supported != null) {
-      widget.onFileDropped(supported);
+    final supported = paths
+        .where(_isSupportedCandidate)
+        .toList(growable: false);
+    if (supported.isNotEmpty) {
+      widget.onFilesDropped?.call(supported);
+      widget.onFileDropped?.call(supported.first);
     } else {
       widget.onUnsupportedFile?.call();
     }

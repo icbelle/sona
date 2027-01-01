@@ -31,6 +31,7 @@ import 'package:ytmusic_client/core/innertube/radio_adapter.dart';
 import 'package:ytmusic_client/core/innertube/search_adapter.dart';
 import 'package:ytmusic_client/core/links/external_music_service.dart';
 import 'package:ytmusic_client/core/links/link_resolver.dart';
+import 'package:ytmusic_client/core/local_music/local_music_dao.dart';
 import 'package:ytmusic_client/core/lyrics/lrclib_client.dart';
 import 'package:ytmusic_client/core/lyrics/lyrics_service.dart';
 import 'package:ytmusic_client/core/lyrics/lyrics_translation_service.dart';
@@ -66,6 +67,7 @@ import 'package:ytmusic_client/state/home_state.dart';
 import 'package:ytmusic_client/state/hotkeys_state.dart';
 import 'package:ytmusic_client/state/library_state.dart';
 import 'package:ytmusic_client/state/links_state.dart';
+import 'package:ytmusic_client/state/local_music_state.dart';
 import 'package:ytmusic_client/state/lyrics_state.dart';
 import 'package:ytmusic_client/state/lyrics_translation_state.dart';
 import 'package:ytmusic_client/state/models/models.dart';
@@ -553,6 +555,21 @@ final class AppState {
       library: library,
       settings: settings,
     );
+    final localMusic = LocalMusicState(
+      settings: settings,
+      onMetadataChanged: () {
+        if (!appState._disposed) {
+          analytics.invalidateMetadataCache();
+        }
+      },
+      coverCacheDirProvider: () {
+        final base = downloadsDirectory?.trim();
+        if (base != null && base.isNotEmpty) {
+          return path.join(base, 'local_covers');
+        }
+        return null;
+      },
+    );
 
     appState = AppState._(
       uiMode: uiMode,
@@ -590,6 +607,7 @@ final class AppState {
       palette: palette,
       analytics: analytics,
       downloads: DownloadsState(),
+      localMusic: localMusic,
       links: LinksState(),
       playlistImport: playlistImport,
       settings: settings,
@@ -655,6 +673,7 @@ final class AppState {
     required this.palette,
     required this.analytics,
     required this.downloads,
+    required this.localMusic,
     required this.links,
     required this.playlistImport,
     required this.settings,
@@ -721,6 +740,7 @@ final class AppState {
   final PaletteState palette;
   final AnalyticsState analytics;
   final DownloadsState downloads;
+  final LocalMusicState localMusic;
   final LinksState links;
   final PlaylistImportState playlistImport;
   final SettingsState settings;
@@ -876,7 +896,17 @@ final class AppState {
 
     final trackDao = TrackDao(db, now: _now);
     final sessionDao = ListeningSessionDao(db);
-    final analyticsDao = AnalyticsDao(db, now: _now);
+    final analyticsDao = AnalyticsDao(
+      db,
+      now: _now,
+      knownAccountPlaylists: () => (
+        accountId: settings.activeAccount?.id,
+        titles: library.playlists.map((p) => p.title).toSet(),
+      ),
+    );
+    final localMusicDao = LocalMusicDao(db);
+    _queueSource.attachLocalMusicDao(localMusicDao);
+    localMusic.attachDao(localMusicDao);
     String effectiveDownloadsDir;
     if (_downloadsDirectory != null && _downloadsDirectory.trim().isNotEmpty) {
       effectiveDownloadsDir = _downloadsDirectory.trim();
@@ -956,6 +986,21 @@ final class AppState {
       appVersion: kAppVersion,
       now: _now,
       activeAccountId: () => settings.activeAccount?.id,
+      activePlaylistContext: () {
+        final label = queue.snapshot.sourceLabel?.trim();
+        if (label == null || label.isEmpty) return null;
+        // Local music queues are never YouTube playlists.
+        final items = queue.snapshot.items;
+        if (items.isNotEmpty &&
+            items.every((i) => isLocalTrackVideoId(i.track.videoId))) {
+          return null;
+        }
+        final activePl = library.activePlaylist;
+        final plId = activePl != null && activePl.title == label
+            ? activePl.playlistId
+            : null;
+        return (playlistId: plId, playlistTitle: label);
+      },
       onAccountListeningRecorded: (accountId, deltaMs) {
         if (!_disposed) {
           unawaited(analytics.recordAccountListeningMs(accountId, deltaMs));
@@ -1030,6 +1075,7 @@ final class AppState {
           now: _now,
         );
     palette.attach(service: effectivePaletteService, playback: playback);
+    analytics.attachPaletteService(effectivePaletteService);
 
     final linkResolver = LinkResolver(
       browseAdapter: _browseAdapter,
@@ -1115,15 +1161,17 @@ final class AppState {
       await settings.restoreAll(deferProfileRefresh: true);
       if (_disposed) return;
       final activeAccountId = settings.activeAccount?.id;
-      // Restore cached Home feed + cached sidebar playlists from local SQLite
-      // in ~2ms so Frame 0 already shows Quick Access, Listen Again, and ALL
-      // sidebar playlists without firing mid-splash network/Isolate storms.
+      // Restore cached Home feed, cached sidebar playlists, and active
+      // account's local recent sessions from SQLite in ~3ms so Frame 0 already
+      // renders Quick Access, Listen Again ("Yeniden dinleyin"), and sidebar
+      // playlists steadily without multi-wave startup reshuffling.
       await Future.wait<void>([
         home.restoreCachedFeed(accountId: activeAccountId),
         library.restorePinnedSidebarPlaylists(
           accountId: activeAccountId,
           migrateLegacy: true,
         ),
+        analytics.restoreHomeSessions(),
       ]);
       if (_disposed) return;
       // On a brand-new install / first sign-in with no local Home cache yet,
@@ -1153,8 +1201,9 @@ final class AppState {
     ]);
     if (_disposed) return;
     await downloadDao.reconcileOnStartup();
+    Future<void>? playlistsInit;
     if (settings.authStatus.isAuthenticated) {
-      unawaited(library.refreshPlaylists());
+      playlistsInit = library.refreshPlaylists();
       unawaited(library.hydrateLikedTracks());
       unawaited(library.refreshListeningHistory());
     }
@@ -1172,7 +1221,11 @@ final class AppState {
       sync.restore(),
     ]);
     if (_disposed) return;
-    await Future.wait<void>([analytics.refresh(), downloads.refresh()]);
+    await Future.wait<void>([
+      analytics.refresh(),
+      downloads.refresh(),
+      ?playlistsInit,
+    ]);
     if (sync.autoSyncEnabled && sync.isAuthenticated) {
       unawaited(sync.syncNow());
     }
@@ -1262,6 +1315,7 @@ final class AppState {
     palette.dispose();
     analytics.dispose();
     downloads.dispose();
+    localMusic.dispose();
     links.dispose();
     playlistImport.dispose();
     settings.dispose();

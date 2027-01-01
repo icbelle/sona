@@ -1805,8 +1805,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Play Queue'), findsOneWidget);
 
-      // Navigate Downloads (English)
-      await tester.tap(find.text('Downloads'));
+      // Navigate Downloads (English) — `.first` targets the sidebar nav item
+      // since LibraryScreen now also displays a Downloads category pill.
+      await tester.tap(find.text('Downloads').first);
       await tester.pumpAndSettle();
       expect(find.text('Play All Offline'), findsOneWidget);
       expect(find.text('Offline Library'), findsOneWidget);
@@ -1815,7 +1816,7 @@ void main() {
       await tester.tap(find.text('Statistics'));
       await tester.pumpAndSettle();
       expect(find.text('Listening Statistics'), findsOneWidget);
-      expect(find.text('Daily Listening'), findsOneWidget);
+      expect(find.text('Listening activity'), findsOneWidget);
       expect(find.text('7 Days'), findsOneWidget);
       expect(find.text('30 Days'), findsOneWidget);
       expect(find.text('All Time'), findsOneWidget);
@@ -1949,18 +1950,13 @@ void main() {
       await tester.tap(find.text('Statistics'));
       await tester.pumpAndSettle();
       expect(find.text('7 Days'), findsOneWidget);
-      expect(find.text('Total Time'), findsOneWidget);
+      expect(find.text('Total plays'), findsOneWidget);
       await tester.scrollUntilVisible(
-        find.text('Daily Listening'),
+        find.text('Listening activity'),
         200,
-        scrollable: find
-            .descendant(
-              of: find.byType(ListView).first,
-              matching: find.byType(Scrollable),
-            )
-            .first,
+        scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('Daily Listening'), findsOneWidget);
+      expect(find.text('Listening activity'), findsOneWidget);
 
       await tester.tap(find.text('Settings'));
       await tester.pumpAndSettle();
